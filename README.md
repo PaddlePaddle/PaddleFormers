@@ -212,14 +212,14 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     </tr>
     <!-- VLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="9" style="vertical-align: top;">VLM</td>
+      <td rowspan="10" style="vertical-align: top;">VLM</td>
       <td>Mistral-Small-3.1</td>
       <td>mistralai/Mistral-Small-3.1-24B-Instruct-2503</td>
       <td>mistral3</td>
       <td>DeepSeek-OCR-2</td>
       <td>deepseek-community/DeepSeek-OCR-2</td>
       <td>deepseek_ocr2_native</td>
-      <td rowspan="13" style="vertical-align: top;">VLM</td>
+      <td rowspan="14" style="vertical-align: top;">VLM</td>
       <td>FastVLM</td>
       <td>KamilaMila/FastVLM-0.5B（Transformers 原生格式）</td>
       <td>fast_vlm</td>
@@ -258,6 +258,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>🏛️PaddleOCR-VL</td>
       <td>PaddlePaddle/PaddleOCR-VL</td>
       <td>paddleocr_vl</td>
+    </tr>
+    <tr>
+      <td>LLaVA-NeXT</td>
+      <td>llava-hf/llava-v1.6-mistral-7b-hf、ibm-granite/granite-vision-3.2-2b</td>
+      <td>llava_next</td>
     </tr>
     <tr>
       <td>Molmo</td>
