@@ -200,6 +200,22 @@ import_structure = {
     "internvl.modeling": ["InternVisionModel", "InternVLChatModel", "InternVLChatForConditionalGeneration"],
     "internvl.image_processor": ["InternVLImageProcessor"],
     "internvl.processor": ["InternVLProcessor"],
+    "moondream2.configuration": [
+        "Moondream2Config",
+        "Moondream2RegionConfig",
+        "Moondream2TextConfig",
+        "Moondream2VisionConfig",
+    ],
+    "moondream2.modeling": [
+        "Moondream2CausalLMOutputWithPast",
+        "Moondream2ForConditionalGeneration",
+        "Moondream2Model",
+        "Moondream2ModelOutputWithPast",
+        "Moondream2PreTrainedModel",
+        "Moondream2VisionModel",
+    ],
+    "moondream2.image_processor": ["Moondream2ImageProcessor"],
+    "moondream2.processor": ["Moondream2Processor"],
     "gpt_oss.configuration": ["GptOssConfig"],
     "gpt_oss.modeling": ["GptOssModel", "GptOssForCausalLM", "GptOssForCausalLMPipe"],
     "mistral.configuration": ["MistralConfig"],
@@ -471,6 +487,7 @@ import_structure = {
     "ernie4_5_moe": ["Ernie4_5_MoeDecoderLayer", "Ernie4_5_MoeModel", "Ernie4_5_MoeForCausalLM"],
     "ernie4_5_moe_vl": [],
     "paddleocr_vl": [],
+    "moondream2": [],
     "qwen2_5_vl": [],
     "qwen3_vl": [],
     "qwen3_5": [],
@@ -710,6 +727,8 @@ if TYPE_CHECKING:
     from .kimi_k2 import *
     from .kimi_k3 import *
     from .kimi_k25 import *
+    from .paddleocr_vl import *
+    from .moondream2 import *
     from .llama import *
     from .minicpm import *
     from .minicpm3 import *
