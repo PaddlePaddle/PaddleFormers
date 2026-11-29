@@ -157,8 +157,9 @@ OLMo2 RMSNorm/test-entry changes. These numbers belong to that frozen experiment
 not an automatic claim about every later source revision or a fresh software installation.
 The initial checkpoint, model math and acceptance criteria are retained in this update.
 
-CPU entry/helper tests are collected through `tests/cinn` in `pyproject.toml`;
-they do not download model weights or start the GPU benchmark automatically:
+The repository's default pytest `testpaths` are unchanged. Run the CINN CPU
+entry/helper tests explicitly; they do not download model weights or start the
+GPU benchmark automatically:
 
 ```bash
 python -m pytest tests/cinn/olmo2 tests/cinn/test_checkpoint_utils.py
