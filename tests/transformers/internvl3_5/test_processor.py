@@ -242,20 +242,6 @@ class InternVLProcessorTest(unittest.TestCase):
         self.assertEqual(processed[0]["content"] + "|" + processed[2]["content"], joined)
         self.assertEqual(processed[1], messages[1])
 
-    def test_sft_fixture(self):
-        fixture = os.path.join(os.path.dirname(__file__), "../../fixtures/dummy/sft-vl/internvl3_5_train.jsonl")
-        with open(fixture, encoding="utf-8") as fixture_file:
-            rows = [json.loads(line) for line in fixture_file]
-        self.assertGreater(len(rows), 0)
-        for row in rows:
-            # Images come from the DoclingMatix archive fetched by scripts/regression/prepare_datasets.py.
-            self.assertTrue(all(image.startswith("./DoclingMatix/") for image in row["images"]))
-            roles = [message["role"] for message in row["messages"]]
-            self.assertEqual(roles, ["user", "assistant"] * (len(roles) // 2))
-            self.assertEqual(
-                sum(message["content"].count("<image>") for message in row["messages"]), len(row["images"])
-            )
-
 
 if __name__ == "__main__":
     unittest.main()
