@@ -351,6 +351,10 @@ class BasePlugin(MMPluginMixin):
         self._validate_input(processor, images, videos, audios)
         return messages
 
+    def validate_tokenizer(self, tokenizer, processor) -> None:
+        r"""Check that the training tokenizer is compatible with the processor. No-op by default."""
+        pass
+
     def process_tokens(self, tokens, processor, labels=None):
         r"""Pre-process input tokens for VLMs."""
 
@@ -550,7 +554,8 @@ class AyaVisionPlugin(BasePlugin):
 
 @dataclass
 class Florence2Plugin(BasePlugin):
-    def validate_tokenizer(self, tokenizer, processor):
+    @override
+    def validate_tokenizer(self, tokenizer, processor) -> None:
         r"""Check that the training tokenizer knows the task tokens (``<loc_*>``, ``<od>``, ...) the processor adds.
 
         Original ``microsoft/Florence-2-*`` checkpoints ship a plain BART tokenizer and rely on the processor to add

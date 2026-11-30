@@ -2,10 +2,12 @@
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 
+import json
 import os
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from paddleformers.datasets.template.mm_plugin import get_mm_plugin
 from paddleformers.datasets.template.template import (
@@ -13,6 +15,7 @@ from paddleformers.datasets.template.template import (
     get_template_and_fix_tokenizer,
 )
 from paddleformers.transformers import Florence2Processor
+from paddleformers.transformers.processing_utils import ProcessorMixin
 from tests.testing_utils import require_package, slow
 
 
@@ -172,6 +175,39 @@ class Florence2ProcessorTest(unittest.TestCase):
         source_ids, decoder_labels, _ = model._split_sft_inputs(input_ids, labels, None)
         self.assertEqual(source_ids.tolist(), [tokenizer.encode("ab", add_special_tokens=True)])
         self.assertEqual(decoder_labels.tolist(), [tokenizer.encode("xy", add_special_tokens=True)])
+
+    def test_sft_fixture(self):
+        import paddle
+
+        from paddleformers.transformers import (
+            Florence2Config,
+            Florence2ForConditionalGeneration,
+        )
+
+        fixture = os.path.join(os.path.dirname(__file__), "../../fixtures/dummy/sft-vl/florence2_train.jsonl")
+        with open(fixture) as f:
+            rows = [json.loads(line) for line in f]
+        # Real prompt tables, without loading an image processor or tokenizer.
+        with mock.patch.object(ProcessorMixin, "__init__", return_value=None):
+            processor = Florence2Processor(image_processor=object(), tokenizer=mock.MagicMock())
+        processor.image_processor = object()
+        template = TEMPLATES["florence2"]
+        tokenizer = _CharTokenizer()
+        model = object.__new__(Florence2ForConditionalGeneration)
+        model.config = Florence2Config(pad_token_id=1, bos_token_id=0, eos_token_id=2)
+
+        self.assertGreater(len(rows), 0)
+        for row in rows:
+            # Images come from the DoclingMatix archive fetched by scripts/regression/prepare_datasets.py.
+            self.assertEqual(len(row["images"]), 1)
+            self.assertTrue(row["images"][0].startswith("./DoclingMatix/"))
+            messages = template.mm_plugin.process_messages(row["messages"], row["images"], [], [], {}, processor)
+            # Task tokens are replaced by natural-language prompts; an unknown task would be left as is.
+            self.assertFalse(messages[0]["content"].startswith("<"), messages[0]["content"])
+            self.assertEqual(messages[1]["content"], row["messages"][1]["content"])
+
+            tokens, labels = _sft_row(template, tokenizer, messages)
+            self.assertTrue(model._is_sft_inputs(paddle.to_tensor([tokens]), paddle.to_tensor([labels])))
 
     @slow
     @require_package("PIL")

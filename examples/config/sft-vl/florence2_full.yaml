@@ -3,6 +3,7 @@
 # {"messages":[{"role":"user","content":"<image><CAPTION>"},{"role":"assistant","content":"A cat."}],
 #  "images":["/path/to/image.jpg"]}
 # packing / padding_free are not supported for this encoder-decoder model.
+# The demo data uses DoclingMatix images: run `python scripts/regression/prepare_datasets.py --train-type sft-vl` first.
 train_dataset_type: messages
 eval_dataset_type: messages
 train_dataset_path: ./tests/fixtures/dummy/sft-vl/florence2_train.jsonl

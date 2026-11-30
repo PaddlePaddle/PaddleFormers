@@ -681,8 +681,7 @@ def get_template_and_fix_tokenizer(dataset_config) -> "Template":
         template.suffix = [tokenizer.eos_token]
         logger.warning("suffix is not specified, using eos token as suffix.")
 
-    if hasattr(template.mm_plugin, "validate_tokenizer"):
-        template.mm_plugin.validate_tokenizer(tokenizer, dataset_config.get("processor"))
+    template.mm_plugin.validate_tokenizer(tokenizer, dataset_config.get("processor"))
     return template
 
 
