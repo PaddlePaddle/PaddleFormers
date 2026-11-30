@@ -406,6 +406,31 @@ class Florence2ModelTest(ModelTesterMixin, GenerationTesterMixin, unittest.TestC
         padded_loss = model(input_ids=input_ids, labels=paddle.to_tensor([[0, 20, 2, -100, -100]])).loss
         paddle.testing.assert_close(padded_loss, loss, atol=1e-6, rtol=1e-6)
 
+    def test_lora_target_modules_and_freeze_config(self):
+        import re
+
+        from paddleformers.cli.utils.llm_utils import get_lora_target_modules
+        from paddleformers.cli.utils.mllm_utils import (
+            freeze_model_parameters,
+            get_multimodel_lora_target_modules,
+        )
+
+        model = Florence2ForConditionalGeneration(self.model_tester.get_config())
+        targets = get_lora_target_modules(model)
+        linear_names = {name for name, layer in model.named_sublayers() if isinstance(layer, paddle.nn.Linear)}
+        matched = {name for name, _ in model.named_sublayers() if any(re.fullmatch(t, name) for t in targets)}
+        # Every Linear layer of the vision tower and the BART encoder-decoder, and nothing else.
+        self.assertEqual(matched, linear_names)
+        for target in targets:
+            self.assertTrue(any(re.fullmatch(target, name) for name in linear_names), target)
+
+        lora_targets = get_multimodel_lora_target_modules(model, targets, "freeze_vision freeze_aligner")
+        self.assertEqual(lora_targets, [t for t in targets if t.startswith("language_model")])
+
+        freeze_model_parameters(model, "freeze_vision freeze_aligner")
+        for name, param in model.named_parameters():
+            self.assertEqual(param.stop_gradient, not name.startswith("language_model"), name)
+
 
 class Florence2VisionModelTest(unittest.TestCase):
     def test_from_pretrained_uses_vision_config(self):
