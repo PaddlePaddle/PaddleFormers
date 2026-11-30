@@ -386,6 +386,110 @@ class InternVLModelTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match"):
             model(input_ids=input_ids, pixel_values=pixel_values, use_cache=False)
 
+    def get_gqa_config(self):
+        # Two key-value groups, so fused qkv weights are interleaved per group.
+        config = self.get_config()
+        llm_config = config.llm_config.to_dict()
+        llm_config.update({"num_attention_heads": 4, "num_key_value_heads": 2})
+        return self.get_config_with_llm_config(config, llm_config)
+
+    def test_text_config_and_conditional_generation_alias(self):
+        from paddleformers.transformers import InternVLChatForConditionalGeneration
+
+        config = self.get_config()
+        # VL-SFT loads models through AutoModelForConditionalGeneration and syncs settings to `text_config`.
+        self.assertIs(InternVLChatForConditionalGeneration, InternVLChatModel)
+        self.assertIs(config.text_config, config.llm_config)
+        self.assertNotIn("text_config", config.to_dict())
+
+    def test_vision_attention_matches_eager(self):
+        from paddleformers.transformers.internvl3_5.modeling import InternAttention
+
+        for qk_normalization in (False, True):
+            vision_config = self.get_config().vision_config
+            vision_config.qk_normalization = qk_normalization
+            attention = InternAttention(vision_config).eval()
+            hidden_states = paddle.randn([3, 5, vision_config.hidden_size])
+
+            batch_size, seq_len, channels = hidden_states.shape
+            qkv = attention.qkv(hidden_states).reshape(
+                [batch_size, seq_len, 3, attention.num_heads, attention.head_dim]
+            )
+            q, k, v = paddle.unbind(qkv.transpose([2, 0, 3, 1, 4]), axis=0)
+            if qk_normalization:
+                q = attention.q_norm(q.transpose([0, 2, 1, 3]).flatten(-2, -1))
+                q = q.reshape([batch_size, seq_len, attention.num_heads, attention.head_dim]).transpose([0, 2, 1, 3])
+                k = attention.k_norm(k.transpose([0, 2, 1, 3]).flatten(-2, -1))
+                k = k.reshape([batch_size, seq_len, attention.num_heads, attention.head_dim]).transpose([0, 2, 1, 3])
+            weights = F.softmax(paddle.matmul(q * attention.scale, k.transpose([0, 1, 3, 2])), axis=-1)
+            eager = paddle.matmul(weights, v).transpose([0, 2, 1, 3]).reshape([batch_size, seq_len, channels])
+            with paddle.no_grad():
+                paddle.testing.assert_close(attention(hidden_states), attention.proj(eager), atol=1e-5, rtol=1e-5)
+
+    def test_backward_and_vision_recompute(self):
+        inputs = self.get_inputs()
+        labels = paddle.to_tensor([[-100, -100, 11, 12]], dtype="int64")
+        results = []
+        for recompute in (False, True):
+            paddle.seed(7)
+            config = self.get_config()
+            if recompute:
+                config.vision_config.recompute_granularity = "full"
+                config.vision_config.recompute_method = "uniform"
+                config.vision_config.recompute_num_layers = 1
+            model = InternVLChatModel(config)
+            model.train()
+            loss = model(**inputs, labels=labels, use_cache=False).loss
+            loss.backward()
+            grads = {name: param.grad for name, param in model.named_parameters()}
+            for prefix in ("vision_model.", "mlp1.", "language_model."):
+                prefix_grads = [grad for name, grad in grads.items() if name.startswith(prefix)]
+                self.assertTrue(prefix_grads and all(grad is not None for grad in prefix_grads), prefix)
+            results.append((loss, grads))
+        paddle.testing.assert_close(results[1][0], results[0][0], atol=0.0, rtol=0.0)
+        for name, grad in results[0][1].items():
+            paddle.testing.assert_close(results[1][1][name], grad, atol=1e-6, rtol=1e-6)
+
+    def test_lora_target_modules_and_freeze_config(self):
+        import re
+
+        from paddleformers.cli.utils.llm_utils import get_lora_target_modules
+        from paddleformers.cli.utils.mllm_utils import (
+            freeze_model_parameters,
+            get_multimodel_lora_target_modules,
+        )
+
+        model = InternVLChatModel(self.get_config())
+        targets = get_lora_target_modules(model)
+        linear_names = {name for name, layer in model.named_sublayers() if isinstance(layer, paddle.nn.Linear)}
+        matched = {name for name, _ in model.named_sublayers() if any(re.fullmatch(t, name) for t in targets)}
+        # Every Linear layer of the vision encoder, the projector and the language model, and nothing else.
+        self.assertEqual(matched, linear_names - {"language_model.lm_head"})
+        for target in targets:
+            self.assertTrue(any(re.fullmatch(target, name) for name in linear_names), target)
+
+        lora_targets = get_multimodel_lora_target_modules(model, targets, "freeze_vision freeze_aligner")
+        self.assertEqual(lora_targets, [t for t in targets if t.startswith("language_model")])
+
+        freeze_model_parameters(model, "freeze_vision freeze_aligner")
+        for name, param in model.named_parameters():
+            self.assertEqual(param.stop_gradient, not name.startswith("language_model"), name)
+
+    def test_flex_checkpoint_save_load(self):
+        paddle.seed(42)
+        model = InternVLChatModel(self.get_gqa_config()).eval()
+        inputs = self.get_inputs()
+        with paddle.no_grad():
+            expected = model(**inputs, use_cache=False).logits
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model.save_pretrained(tmpdir, save_checkpoint_format="flex_checkpoint")
+            reloaded = InternVLChatModel.from_pretrained(
+                tmpdir, convert_from_hf=True, load_checkpoint_format="flex_checkpoint"
+            ).eval()
+            with paddle.no_grad():
+                actual = reloaded(**inputs, use_cache=False).logits
+        paddle.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-5)
+
 
 if __name__ == "__main__":
     unittest.main()

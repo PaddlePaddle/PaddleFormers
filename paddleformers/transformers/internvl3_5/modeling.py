@@ -10,6 +10,7 @@ from typing import Optional
 import paddle
 import paddle.nn.functional as F
 from paddle import nn
+from paddle.distributed.fleet.utils import recompute
 
 from ...nn.lm_head import LMHead as GeneralLMHead
 from ..activations import ACT2FN
@@ -23,7 +24,7 @@ from ..model_utils import PretrainedModel
 from ..qwen3_moe.configuration import Qwen3MoeConfig
 from .configuration import InternVisionConfig, InternVLChatConfig
 
-__all__ = ["InternVisionModel", "InternVLChatModel"]
+__all__ = ["InternVisionModel", "InternVLChatModel", "InternVLChatForConditionalGeneration"]
 
 
 class DropPath(nn.Layer):
@@ -126,20 +127,18 @@ class InternAttention(nn.Layer):
 
     def forward(self, hidden_states):
         batch_size, seq_len, channels = hidden_states.shape
-        qkv = self.qkv(hidden_states).reshape([batch_size, seq_len, 3, self.num_heads, channels // self.num_heads])
-        q, k, v = paddle.unbind(qkv.transpose([2, 0, 3, 1, 4]), axis=0)
+        qkv = self.qkv(hidden_states).reshape([batch_size, seq_len, 3, self.num_heads, self.head_dim])
+        q, k, v = paddle.unbind(qkv, axis=2)  # [batch, seq, heads, head_dim]
 
         if self.qk_normalization:
-            q = self.q_norm(q.transpose([0, 2, 1, 3]).flatten(-2, -1))
-            q = q.reshape([batch_size, seq_len, self.num_heads, self.head_dim]).transpose([0, 2, 1, 3])
-            k = self.k_norm(k.transpose([0, 2, 1, 3]).flatten(-2, -1))
-            k = k.reshape([batch_size, seq_len, self.num_heads, self.head_dim]).transpose([0, 2, 1, 3])
+            q = self.q_norm(q.flatten(-2, -1)).reshape([batch_size, seq_len, self.num_heads, self.head_dim])
+            k = self.k_norm(k.flatten(-2, -1)).reshape([batch_size, seq_len, self.num_heads, self.head_dim])
 
-        attn = paddle.matmul(q * self.scale, k.transpose([0, 1, 3, 2]))
-        attn = F.softmax(attn, axis=-1)
-        attn = self.attn_drop(attn)
-        x = paddle.matmul(attn, v).transpose([0, 2, 1, 3]).reshape([batch_size, seq_len, channels])
-        return self.proj_drop(self.proj(x))
+        # Fused attention keeps training memory linear in the number of image tiles.
+        x = F.scaled_dot_product_attention(
+            q, k, v, dropout_p=self.attn_drop.p if self.training else 0.0, training=self.training
+        )
+        return self.proj_drop(self.proj(x.reshape([batch_size, seq_len, channels])))
 
 
 class InternMLP(nn.Layer):
@@ -192,10 +191,16 @@ class InternVisionEncoder(nn.Layer):
     def forward(self, inputs_embeds, output_hidden_states=False, return_dict=True):
         encoder_states = () if output_hidden_states else None
         hidden_states = inputs_embeds
+        use_recompute = (
+            getattr(self.config, "recompute_granularity", None) == "full"
+            and getattr(self.config, "recompute_method", None) == "uniform"
+            and getattr(self.config, "recompute_num_layers", None) == 1
+            and not hidden_states.stop_gradient
+        )
         for layer in self.layers:
             if output_hidden_states:
                 encoder_states += (hidden_states,)
-            hidden_states = layer(hidden_states)
+            hidden_states = recompute(layer, hidden_states) if use_recompute else layer(hidden_states)
         if output_hidden_states:
             encoder_states += (hidden_states,)
         if not return_dict:
@@ -327,24 +332,29 @@ class InternVLChatPretrainedModel(PretrainedModel):
         return statement.replace("model.", "language_model.model.").replace("lm_head.", "language_model.lm_head.")
 
     @classmethod
-    def _get_language_model_aoa_statements(cls, llm_config):
+    def _get_language_model_aoa_statements(cls, llm_config, inverse=False):
         # Reuse the Qwen3 / Qwen3-MoE conversion rules so they stay in sync with the language model implementations.
         if isinstance(llm_config, Qwen3MoeConfig):
-            from ..qwen3_moe.modeling import Qwen3MoeForCausalLMDeprecated
-
-            aoa_config = Qwen3MoeForCausalLMDeprecated._gen_aoa_config(llm_config)
+            from ..qwen3_moe.modeling import (
+                Qwen3MoeForCausalLMDeprecated as language_model_class,
+            )
         else:
-            from ..qwen3.modeling import Qwen3ForCausalLMDeprecated
+            from ..qwen3.modeling import (
+                Qwen3ForCausalLMDeprecated as language_model_class,
+            )
 
-            aoa_config = Qwen3ForCausalLMDeprecated._gen_aoa_config(llm_config)
+        if inverse:
+            aoa_config = language_model_class._gen_inv_aoa_config(llm_config)
+        else:
+            aoa_config = language_model_class._gen_aoa_config(llm_config)
         return [
             cls._prefix_language_model_aoa_statement(statement) for statement in aoa_config.get("aoa_statements", [])
         ]
 
     @classmethod
-    def _gen_aoa_config(cls, config: InternVLChatConfig):
-        llm_config = config.llm_config
-        statements = [
+    def _get_vision_aoa_statements(cls):
+        # Every statement keeps the key name, so the list is its own inverse.
+        return [
             "vision_model.embeddings.class_embedding -> vision_model.embeddings.class_embedding",
             "vision_model.embeddings.position_embedding -> vision_model.embeddings.position_embedding",
             "vision_model.embeddings.patch_embedding.weight -> vision_model.embeddings.patch_embedding.weight",
@@ -370,7 +380,19 @@ class InternVLChatPretrainedModel(PretrainedModel):
             "mlp1.3.weight^T -> mlp1.3.weight",
             "mlp1.3.bias -> mlp1.3.bias",
         ]
-        statements.extend(cls._get_language_model_aoa_statements(llm_config))
+
+    @classmethod
+    def _gen_aoa_config(cls, config: InternVLChatConfig):
+        statements = cls._get_vision_aoa_statements()
+        statements.extend(cls._get_language_model_aoa_statements(config.llm_config))
+        return {"aoa_statements": statements}
+
+    @classmethod
+    def _gen_inv_aoa_config(cls, config: InternVLChatConfig):
+        # Use the explicit Qwen3 inverse: the one derived from `_gen_aoa_config` mixes up the gate/up rows of
+        # `up_gate_proj` when saving under tensor parallel.
+        statements = cls._get_vision_aoa_statements()
+        statements.extend(cls._get_language_model_aoa_statements(config.llm_config, inverse=True))
         return {"aoa_statements": statements}
 
 
@@ -499,6 +521,8 @@ class InternVLChatModel(InternVLChatPretrainedModel):
         labels: Optional[paddle.Tensor] = None,
         use_cache: Optional[bool] = None,
         return_dict: Optional[bool] = None,
+        loss_mask: Optional[paddle.Tensor] = None,
+        attn_mask_startend_row_indices: Optional[paddle.Tensor] = None,
     ):
         return_dict = True if return_dict is None else return_dict
         input_embeds = self.language_model.get_input_embeddings()(input_ids)
@@ -516,6 +540,8 @@ class InternVLChatModel(InternVLChatPretrainedModel):
             "labels": labels,
             "use_cache": use_cache,
             "return_dict": return_dict,
+            "loss_mask": loss_mask,
+            "attn_mask_startend_row_indices": attn_mask_startend_row_indices,
         }
         outputs = self.language_model(**language_model_kwargs)
 
@@ -626,3 +652,8 @@ class InternVLChatModel(InternVLChatPretrainedModel):
             new_output_embeddings.weight[:n] = old_output_embeddings.weight[:n]
         self.set_output_embeddings(new_output_embeddings)
         return new_input_embeddings
+
+
+# VL-SFT loads models through `AutoModelForConditionalGeneration`; keep the class itself (and the saved
+# `architectures`) as `InternVLChatModel`, the name used by the HF checkpoints.
+InternVLChatForConditionalGeneration = InternVLChatModel

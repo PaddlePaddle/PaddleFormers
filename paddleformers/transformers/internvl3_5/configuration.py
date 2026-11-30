@@ -129,3 +129,9 @@ class InternVLChatConfig(PretrainedConfig):
         self.pad_token_id = getattr(self.llm_config, "pad_token_id", getattr(self, "pad_token_id", None))
         self.eos_token_id = getattr(self.llm_config, "eos_token_id", getattr(self, "eos_token_id", None))
         self.bos_token_id = getattr(self.llm_config, "bos_token_id", getattr(self, "bos_token_id", None))
+
+    @property
+    def text_config(self):
+        # The HF checkpoints call the language model config `llm_config`; PaddleFormers trainers sync
+        # attention and parallel settings to `text_config`.
+        return self.llm_config

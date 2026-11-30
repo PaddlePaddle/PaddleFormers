@@ -10,7 +10,7 @@ from ...utils.lazy_import import _LazyModule
 import_structure = {
     "configuration": ["InternVisionConfig", "InternVLChatConfig"],
     "image_processor": ["InternVLImageProcessor"],
-    "modeling": ["InternVisionModel", "InternVLChatModel"],
+    "modeling": ["InternVisionModel", "InternVLChatModel", "InternVLChatForConditionalGeneration"],
     "processor": ["InternVLProcessor"],
 }
 

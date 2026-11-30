@@ -179,7 +179,7 @@ import_structure = {
     "paddleocr_vl.image_processor": ["PaddleOCRVLImageProcessor"],
     "paddleocr_vl.processor": ["PaddleOCRVLProcessor"],
     "internvl3_5.configuration": ["InternVisionConfig", "InternVLChatConfig"],
-    "internvl3_5.modeling": ["InternVisionModel", "InternVLChatModel"],
+    "internvl3_5.modeling": ["InternVisionModel", "InternVLChatModel", "InternVLChatForConditionalGeneration"],
     "internvl3_5.image_processor": ["InternVLImageProcessor"],
     "internvl3_5.processor": ["InternVLProcessor"],
     "gpt_oss.configuration": ["GptOssConfig"],

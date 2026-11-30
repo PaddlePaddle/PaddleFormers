@@ -193,6 +193,69 @@ class InternVLProcessorTest(unittest.TestCase):
         self.assertEqual(expanded[0].count("</img>"), 1)
         self.assertEqual(expanded[0].count("<IMG_CONTEXT>"), 12)
 
+    def test_sft_plugin_matches_processor(self):
+        import numpy as np
+
+        from paddleformers.datasets.template.template import TEMPLATES
+
+        images = [Image.new("RGB", (56, 28), (127, 64, 32)), Image.new("RGB", (28, 28), (1, 2, 3))]
+        messages = [
+            {"role": "user", "content": "<image>\nDescribe the image shortly."},
+            {"role": "assistant", "content": "Two blocks."},
+            {"role": "user", "content": "<image>\nAnd this one?"},
+            {"role": "assistant", "content": "One block."},
+        ]
+        plugin = TEMPLATES["internvl3_5"].mm_plugin
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._save_tiny_tokenizer(tmpdir)
+            with open(os.path.join(tmpdir, "processor_config.json"), "w", encoding="utf-8") as config_file:
+                json.dump({"processor_class": "InternVLProcessor", "image_seq_length": 4}, config_file)
+            with open(os.path.join(tmpdir, "preprocessor_config.json"), "w", encoding="utf-8") as config_file:
+                json.dump(
+                    {
+                        "image_processor_type": "InternVLImageProcessor",
+                        "size": {"height": 28, "width": 28},
+                        "max_patches": 2,
+                    },
+                    config_file,
+                )
+            processor = AutoProcessor.from_pretrained(tmpdir, download_hub="huggingface", local_files_only=True)
+            # SFT samples reference images by path.
+            image_paths = []
+            for index, image in enumerate(images):
+                image_paths.append(os.path.join(tmpdir, f"{index}.png"))
+                image.save(image_paths[-1])
+
+            mm_inputs = plugin.get_mm_inputs(image_paths, [], [], processor)
+            processed = plugin.process_messages(messages, image_paths, [], [], mm_inputs, processor)
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                plugin.process_messages(messages[:2], image_paths, [], [], mm_inputs, processor)
+
+        # Same tiles and the same expanded image tokens as InternVLProcessor.
+        expected = processor.image_processor(images)
+        np.testing.assert_allclose(mm_inputs["pixel_values"].numpy(), expected["pixel_values"])
+        self.assertEqual(mm_inputs["num_patches_list"], expected["num_patches_list"])
+        self.assertNotIn("image_flags", mm_inputs)
+        joined = processor._expand_image_tokens(
+            [messages[0]["content"] + "|" + messages[2]["content"]], expected["num_patches_list"]
+        )[0]
+        self.assertEqual(processed[0]["content"] + "|" + processed[2]["content"], joined)
+        self.assertEqual(processed[1], messages[1])
+
+    def test_sft_fixture(self):
+        fixture = os.path.join(os.path.dirname(__file__), "../../fixtures/dummy/sft-vl/internvl3_5_train.jsonl")
+        with open(fixture, encoding="utf-8") as fixture_file:
+            rows = [json.loads(line) for line in fixture_file]
+        self.assertGreater(len(rows), 0)
+        for row in rows:
+            # Images come from the DoclingMatix archive fetched by scripts/regression/prepare_datasets.py.
+            self.assertTrue(all(image.startswith("./DoclingMatix/") for image in row["images"]))
+            roles = [message["role"] for message in row["messages"]]
+            self.assertEqual(roles, ["user", "assistant"] * (len(roles) // 2))
+            self.assertEqual(
+                sum(message["content"].count("<image>") for message in row["messages"]), len(row["images"])
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
