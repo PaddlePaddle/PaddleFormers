@@ -33,7 +33,8 @@ from paddleformers.transformers.siglip_vision_model.modeling import (
     SiglipMLP,
 )
 from tests.cinn.checkpoint_utils import strict_set_state_dict
-from tests.transformers.lfm2_vl.test_modeling import get_config, hf_reference_weights
+from tests.transformers.lfm2.testing_utils import hf_reference_weights
+from tests.transformers.lfm2_vl.test_modeling import get_config
 
 
 def test_common_forward_methods_are_reused_without_parameter_aliases():

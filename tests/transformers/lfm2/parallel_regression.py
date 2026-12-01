@@ -15,7 +15,7 @@
 """Opt-in real two-rank TP/SP regression; not a mock of distributed collectives.
 
 Run from the repository root:
-    python -m tests.transformers.lfm2_vl.parallel_regression
+    python -m tests.transformers.lfm2.parallel_regression
 """
 
 import json
