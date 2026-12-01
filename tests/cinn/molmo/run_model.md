@@ -39,5 +39,7 @@ MODE=cinn RESULTS_DIR=tests/cinn/molmo/results/infer1 bash tests/cinn/molmo/infe
 
 按交付约定保留 run_model.sh / run_model_cinn.sh，底层调用同一 run_model_common.sh；该目录是显式 GPU 手工入口，未声称接入默认 CI。续跑会保存当前分段首步的梯度，而不是遗漏此文件。
 
+跨设备梯度复核可显式指定 `--grad-rtol`（默认仍为 0）。逐元素要求 `abs(CINN-dynamic) <= grad_atol + grad_rtol*abs(dynamic)`，并报告每项梯度的最大绝对差、参考幅值及相对 L2 差；全零、缺失、形状不匹配和非有限梯度仍失败。阈值须在验收前协商记录，不能只根据最大绝对差扩大到所有张量。该选项没有改变历史结果，短测通过也不代表最终收敛通过。
+
 
 外部资源暂不上传：CINN_RESOURCE_DIR 下需包含 assets/tokenizer.json、data/images24.npz 和 data/images_manifest.json，均按 asset_manifest.json 校验。图片使用遵守 ImageNet 数据条款。资源和权重请联系贡献者获取，公开下载入口待后续维护。上述历史结果不代表当前 checkout 已重新完成长跑。

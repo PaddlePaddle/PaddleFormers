@@ -61,3 +61,23 @@ class CompareResultsTest(unittest.TestCase):
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Gradient mismatch: weight", result.stderr)
+            # A caller may explicitly allow a relative error for large gradients.
+            # The old absolute-only default must still reject this example.
+            np.savez(root / "dynamic-train/grads.npz", weight=np.array([1000.0], dtype="float32"))
+            np.savez(root / "cinn-train/grads.npz", weight=np.array([1000.0078125], dtype="float32"))
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            relative_command = command + ["--grad-rtol", "1e-5"]
+            result = subprocess.run(relative_command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["tolerances"]["grad_rtol"], 1e-5)
+            self.assertEqual(report["gradient_diagnostics"]["weight"]["max_abs_diff"], 0.0078125)
+            for reference, actual in ((0.1, 0.1078125), (0.001, 0.0), (1.0, float("nan"))):
+                with self.subTest(reference=reference, actual=actual):
+                    np.savez(root / "dynamic-train/grads.npz", weight=np.array([reference], dtype="float32"))
+                    np.savez(root / "cinn-train/grads.npz", weight=np.array([actual], dtype="float32"))
+                    result = subprocess.run(relative_command, capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+            for invalid in ("-1", "nan", "inf"):
+                result = subprocess.run(command + ["--grad-rtol=" + invalid], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
