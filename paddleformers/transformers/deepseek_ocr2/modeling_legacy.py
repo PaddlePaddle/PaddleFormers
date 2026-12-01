@@ -45,7 +45,7 @@ from ..deepseek_v3 import DeepseekV3ForCausalLM, DeepseekV3Model
 from ..deepseek_v3.modeling import DeepseekV3PretrainedModel
 from ..model_outputs import BaseModelOutputWithPast, CausalLMOutputWithPast
 from ..qwen2 import Qwen2Config, Qwen2Model
-from .configuration import DeepseekOCR2Config
+from .configuration_legacy import DeepseekOCR2Config
 from .conversation import get_conv_template
 from .image_processing import dynamic_preprocess
 

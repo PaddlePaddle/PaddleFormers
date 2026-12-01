@@ -35,18 +35,8 @@ from ..model_outputs import (
 )
 from ..model_utils import PretrainedModel, register_base_model
 from ..qwen2.modeling import Qwen2Model
-from .configuration_native import DeepseekOcr2Config
-from .modeling_legacy import (
-    Attention,
-    DeepseekOCR2ForCausalLM,
-    DeepseekOCR2ForConditionalGeneration,
-    DeepseekOCR2Model,
-    ImageEncoderViT,
-    _parse_line_result,
-    dynamic_preprocess,
-    extract_coordinates_and_label,
-    load_image,
-)
+from .configuration import DeepseekOcr2Config
+from .modeling_legacy import ImageEncoderViT
 
 
 class DeepseekOcr2SamLayerNorm(nn.LayerNorm):
@@ -502,15 +492,6 @@ class DeepseekOcr2ForConditionalGeneration(DeepseekOcr2PreTrainedModel):
 DeepseekOcr2ForCausalLM = DeepseekOcr2ForConditionalGeneration
 
 __all__ = [
-    "DeepseekOCR2Model",
-    "DeepseekOCR2ForCausalLM",
-    "DeepseekOCR2ForConditionalGeneration",
-    "Attention",
-    "ImageEncoderViT",
-    "_parse_line_result",
-    "dynamic_preprocess",
-    "extract_coordinates_and_label",
-    "load_image",
     "DeepseekOcr2PreTrainedModel",
     "DeepseekOcr2Model",
     "DeepseekOcr2ForConditionalGeneration",

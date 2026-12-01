@@ -32,7 +32,7 @@ from paddleformers.transformers import (
     DeepseekOCR2Config,
     DeepseekOCR2ForConditionalGeneration,
 )
-from paddleformers.transformers.deepseek_ocr2.modeling import (
+from paddleformers.transformers.deepseek_ocr2.modeling_legacy import (
     DeepseekOCR2Model,
     _parse_line_result,
     extract_coordinates_and_label,
@@ -52,7 +52,7 @@ from tests.transformers.test_modeling_common import (
 class DeepseekOCR2ImageErrorsTest(unittest.TestCase):
     def test_sam_attention_backend_contract_and_relative_bias(self):
         from paddleformers.nn.attention.interface import ALL_ATTENTION_FUNCTIONS
-        from paddleformers.transformers.deepseek_ocr2.modeling import Attention
+        from paddleformers.transformers.deepseek_ocr2.modeling_legacy import Attention
 
         eager = ALL_ATTENTION_FUNCTIONS["eager"]
         for relative in (False, True):
@@ -91,7 +91,7 @@ class DeepseekOCR2PreprocessingTest(unittest.TestCase):
         from paddleformers.transformers.deepseek_ocr2.image_processing import (
             dynamic_preprocess,
         )
-        from paddleformers.transformers.deepseek_ocr2.modeling import (
+        from paddleformers.transformers.deepseek_ocr2.modeling_legacy import (
             dynamic_preprocess as inference_preprocess,
         )
 

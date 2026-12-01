@@ -58,7 +58,7 @@ class DeepseekV3RoutingDefaultsTest(unittest.TestCase):
         np.testing.assert_allclose(weights.numpy(), [[0.25]])
 
     def test_router_scores_and_bias_round_trip(self):
-        from paddleformers.transformers.deepseek_ocr2.configuration import (
+        from paddleformers.transformers.deepseek_ocr2.configuration_legacy import (
             DeepseekOCR2Config,
         )
         from paddleformers.transformers.deepseek_v3.modeling import DeepseekV3TopkRouter
@@ -119,7 +119,7 @@ class DeepseekV3RoutingDefaultsTest(unittest.TestCase):
             self.assertTrue(any("e_score_correction_bias" in item for item in mapping["aoa_statements"]))
 
     def test_ocr2_defaults_remain_independent(self):
-        from paddleformers.transformers.deepseek_ocr2.configuration import (
+        from paddleformers.transformers.deepseek_ocr2.configuration_legacy import (
             DeepseekOCR2Config,
         )
         from paddleformers.transformers.deepseek_v3.modeling import DeepseekV3TopkRouter

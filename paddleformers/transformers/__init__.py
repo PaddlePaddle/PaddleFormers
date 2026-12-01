@@ -97,9 +97,9 @@ import_structure = {
     "auto.tokenizer": ["AutoTokenizer", "TOKENIZER_MAPPING"],
     "auto.video_processing": ["AutoVideoProcessor", "VIDEO_PROCESSOR_MAPPING"],
     "auto.feature_extraction": ["AutoFeatureExtractor"],
-    "deepseek_ocr2.configuration": ["DeepseekOCR2Config"],
+    "deepseek_ocr2.configuration_legacy": ["DeepseekOCR2Config"],
     "deepseek_ocr2.processor": ["DeepseekOcr2ImageProcessor", "DeepseekOcr2Processor"],
-    "deepseek_ocr2.configuration_native": [
+    "deepseek_ocr2.configuration": [
         "DeepseekOcr2Config",
         "DeepseekOcr2TextConfig",
         "DeepseekOcr2VisionConfig",

@@ -19,7 +19,7 @@ from ...utils.lazy_import import _LazyModule
 
 import_structure = {
     "processor": ["DeepseekOcr2ImageProcessor", "DeepseekOcr2Processor"],
-    "configuration_native": [
+    "configuration": [
         "DeepseekOcr2Config",
         "DeepseekOcr2TextConfig",
         "DeepseekOcr2VisionConfig",
@@ -27,13 +27,13 @@ import_structure = {
         "DeepseekOcr2VisionEncoderConfig",
     ],
     "modeling": ["DeepseekOcr2Model", "DeepseekOcr2ForCausalLM", "DeepseekOcr2ForConditionalGeneration"],
-    "configuration": ["DeepseekOCR2Config"],
+    "configuration_legacy": ["DeepseekOCR2Config"],
     "modeling_legacy": ["DeepseekOCR2Model", "DeepseekOCR2ForCausalLM", "DeepseekOCR2ForConditionalGeneration"],
 }
 
 if TYPE_CHECKING:
     from .configuration import *
-    from .configuration_native import *
+    from .configuration_legacy import *
     from .modeling import *
     from .modeling_legacy import *
     from .processor import *

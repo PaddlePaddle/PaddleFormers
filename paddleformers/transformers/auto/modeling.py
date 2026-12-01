@@ -257,10 +257,10 @@ class _BaseAutoModelClass:
         try:
             model_class = getattr(import_class, init_class)
             return model_class
-        except AttributeError:
-            model_class = getattr(import_class, init_class + "Deprecated")
-            return model_class
         except AttributeError as err:
+            deprecated = getattr(import_class, init_class + "Deprecated", None)
+            if deprecated is not None:
+                return deprecated
             try:
                 new_import_class = importlib.import_module(f"paddleformers.transformers.{class_name}")
                 model_class = getattr(new_import_class, init_class)
