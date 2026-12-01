@@ -89,6 +89,22 @@ class FastVlmVisionModel(nn.Layer):
             inference_mode=True,
             num_classes=0,
         )
+        # The legacy tower uses torch-layout compat Linear. Native Paddle LoRA
+        # expects [in, out] weights, so normalize these projections at construction.
+        for name, layer in list(self.timm_model.named_sublayers()):
+            if isinstance(layer, paddle.compat.nn.Linear):
+                replacement = Linear.create(
+                    layer.weight.shape[1],
+                    layer.weight.shape[0],
+                    has_bias=layer.bias is not None,
+                    linear_type="default",
+                )
+                replacement.weight.set_value(layer.weight.transpose([1, 0]))
+                if layer.bias is not None:
+                    replacement.bias.set_value(layer.bias)
+                parent_name, _, child_name = name.rpartition(".")
+                parent = self.timm_model.get_sublayer(parent_name) if parent_name else self.timm_model
+                setattr(parent, child_name, replacement)
 
     def forward(self, pixel_values):
         model = self.timm_model
@@ -194,9 +210,12 @@ class FastVlmPreTrainedModel(PretrainedModel):
             statements.append(left + " -> " + right)
         prefix = "" if is_base else "model."
         for source, target in _vision_key_pairs(config.vision_config):
+            transpose = target.endswith(("token_mixer.qkv.weight", "token_mixer.proj.weight"))
             source = "model.vision_tower.timm_model." + source
             target = prefix + "vision_tower.timm_model." + target
-            statements.append(f"{target} -> {source}" if inverse else f"{source} -> {target}")
+            if inverse:
+                source, target = target, source
+            statements.append(f"{source}{'^T' if transpose else ''} -> {target}")
         if not inverse:
             # Paddle BatchNorm uses fixed momentum and has no PyTorch step counter.
             statements.append("model.vision_tower.timm_model.stages.$S.blocks.$B.mlp.conv.bn.num_batches_tracked -> _")
@@ -216,6 +235,11 @@ class FastVlmPreTrainedModel(PretrainedModel):
     @classmethod
     def _gen_inv_aoa_config(cls, config):
         return cls._mapping(config, inverse=True)
+
+
+@dataclass
+class FastVlmImageFeatures(BaseModelOutputWithPooling):
+    pooler_output: list[paddle.Tensor] = None
 
 
 @dataclass
@@ -249,7 +273,7 @@ class FastVlmModel(FastVlmPreTrainedModel):
             raise ValueError("FastVLM supports only the full final vision feature map")
         features = self.vision_tower(pixel_values)
         projected = self.multi_modal_projector(features.flatten(2).transpose([0, 2, 1]))
-        output = BaseModelOutputWithPooling(last_hidden_state=features, pooler_output=list(projected.unbind(0)))
+        output = FastVlmImageFeatures(last_hidden_state=features, pooler_output=list(projected.unbind(0)))
         return output if kwargs.get("return_dict", True) else output.to_tuple()
 
     def get_placeholder_mask(self, input_ids, inputs_embeds, image_features):
@@ -378,6 +402,4 @@ class FastVlmForConditionalGeneration(FastVlmPreTrainedModel):
         return inputs
 
 
-FastVlmForCausalLM = FastVlmForConditionalGeneration
-
-__all__ = ["FastVlmPreTrainedModel", "FastVlmModel", "FastVlmForConditionalGeneration", "FastVlmForCausalLM"]
+__all__ = ["FastVlmPreTrainedModel", "FastVlmModel", "FastVlmForConditionalGeneration"]

@@ -49,7 +49,7 @@ class FastVlmConfig(PretrainedConfig):
         vision_feature_select_strategy="full",
         vision_feature_layer=-1,
         multimodal_projector_bias=True,
-        tie_word_embeddings=False,
+        tie_word_embeddings=None,
         **kwargs,
     ):
         if vision_feature_select_strategy != "full" or vision_feature_layer != -1:
@@ -79,11 +79,19 @@ class FastVlmConfig(PretrainedConfig):
         self.vision_feature_select_strategy = vision_feature_select_strategy
         self.vision_feature_layer = vision_feature_layer
         self.multimodal_projector_bias = multimodal_projector_bias
-        tie_word_embeddings = kwargs.pop("tie_embedding", tie_word_embeddings) or text_config.tie_word_embeddings
+        tie_word_embeddings = kwargs.pop("tie_embedding", tie_word_embeddings)
+        if tie_word_embeddings is None:
+            tie_word_embeddings = text_config.tie_word_embeddings
         text_config.tie_word_embeddings = tie_word_embeddings
         if kwargs.get("architectures") is None:
             kwargs["architectures"] = ["FastVlmForConditionalGeneration"]
         super().__init__(tie_word_embeddings=tie_word_embeddings, **kwargs)
+
+    def to_diff_dict(self, saving_file=False):
+        output = super().to_diff_dict(saving_file=saving_file)
+        # Do not rely on the loading framework's nested Qwen2 defaults.
+        output["text_config"]["tie_word_embeddings"] = self.text_config.tie_word_embeddings
+        return output
 
 
 __all__ = ["FastVlmConfig", "FastVlmVisionConfig"]

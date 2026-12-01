@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
+import os
 import tempfile
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -20,6 +23,7 @@ from PIL import Image
 from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from tokenizers.pre_tokenizers import Whitespace
+from transformers import AutoProcessor as HFAutoProcessor
 from transformers import CLIPImageProcessor, LlavaProcessor, PreTrainedTokenizerFast
 
 from paddleformers.datasets.template.mm_plugin import get_mm_plugin
@@ -105,3 +109,43 @@ def test_auto_processor_loads_native_hf_processor_name():
         assert isinstance(actual, FastVlmProcessor)
         batch = actual(images=Image.new("RGB", (128, 128)), text="hello <image>", return_tensors="pd")
         assert batch["input_ids"].tolist()[0].count(7) == 4
+
+
+@pytest.mark.parametrize("strategy", [None, "full"])
+@pytest.mark.parametrize("legacy_serialization", [False, True])
+def test_saved_processor_loads_in_paddle_and_transformers(strategy, legacy_serialization):
+    tokenizer, image_processor = components()
+    processor = FastVlmProcessor(image_processor, tokenizer, vision_feature_select_strategy=strategy)
+    image = Image.new("RGB", (96, 160), "red")
+    expected = processor(images=image, text="hello <image>", return_tensors="np")
+    with tempfile.TemporaryDirectory() as directory:
+        FastVlmConfig().save_pretrained(directory)
+        processor.save_pretrained(directory, legacy_serialization=legacy_serialization)
+        with open(os.path.join(directory, "processor_config.json")) as handle:
+            assert json.load(handle)["processor_class"] == "LlavaProcessor"
+        for restored in (AutoProcessor.from_pretrained(directory), HFAutoProcessor.from_pretrained(directory)):
+            actual = restored(images=image, text="hello <image>", return_tensors="np")
+            for key in ("input_ids", "attention_mask", "pixel_values"):
+                np.testing.assert_array_equal(actual[key], expected[key])
+    with pytest.raises(ValueError, match="spatial tokens"):
+        FastVlmProcessor(image_processor, tokenizer, vision_feature_select_strategy="default")
+
+
+def test_auto_processor_reuses_config_and_preserves_standalone_llava_fallback():
+    tokenizer, image_processor = components()
+    processor = FastVlmProcessor(image_processor, tokenizer)
+    with tempfile.TemporaryDirectory() as directory:
+        processor.save_pretrained(directory)
+        with patch("paddleformers.transformers.auto.processing.AutoConfig.from_pretrained") as load_config:
+            actual = AutoProcessor.from_pretrained(directory, config=FastVlmConfig())
+            assert isinstance(actual, FastVlmProcessor)
+            load_config.assert_not_called()
+        with patch(
+            "paddleformers.transformers.auto.processing.AutoConfig.from_pretrained",
+            side_effect=ValueError("unsupported model type"),
+        ):
+            restored = AutoProcessor.from_pretrained(directory)
+        # Generic LlavaProcessor is not locally registered; retain AutoProcessor's
+        # existing tokenizer fallback instead of failing in the FastVLM config probe.
+        assert isinstance(restored, type(tokenizer))
+        assert restored.get_vocab() == tokenizer.get_vocab()

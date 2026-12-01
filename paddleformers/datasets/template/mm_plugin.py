@@ -448,9 +448,7 @@ class FastVlmPlugin(FastVLMPlugin):
         self._validate_messages(messages, images, videos, audios)
         messages = deepcopy(messages)
         if images:
-            pixels = mm_inputs["pixel_values"]
-            height, width = pixels.shape[-2:]
-            count = (height // processor.patch_size) * (width // processor.patch_size)
+            count = processor.image_token_count(mm_inputs)
             for message in messages:
                 message["content"] = message["content"].replace(self.image_token, processor.image_token * count)
         return messages

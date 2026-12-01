@@ -14,6 +14,9 @@
 
 """LLaVA-style preprocessing for the native FastVLM checkpoint format."""
 
+import json
+import os
+
 from ..fastvlm.image_processor import FastVLMImageProcessor
 from ..feature_extraction_utils import BatchFeature
 from ..processing_utils import ProcessorMixin
@@ -24,6 +27,12 @@ class FastVlmImageProcessor(FastVLMImageProcessor):
         # Native HF FastVLM uses CLIP resize/center-crop, not remote-code square padding.
         kwargs.setdefault("image_aspect_ratio", None)
         super().__init__(**kwargs)
+
+    def to_dict(self):
+        output = super().to_dict()
+        output["image_processor_type"] = "CLIPImageProcessor"
+        output["processor_class"] = "LlavaProcessor"
+        return output
 
 
 class FastVlmProcessor(ProcessorMixin):
@@ -42,7 +51,7 @@ class FastVlmProcessor(ProcessorMixin):
         chat_template=None,
         **kwargs
     ):
-        if vision_feature_select_strategy != "full" or num_additional_image_tokens != 0:
+        if vision_feature_select_strategy not in (None, "full") or num_additional_image_tokens != 0:
             raise ValueError("FastVLM uses all spatial tokens and no additional CLS token")
         if patch_size <= 0:
             raise ValueError("patch_size must be positive")
@@ -52,6 +61,32 @@ class FastVlmProcessor(ProcessorMixin):
         self.vision_feature_select_strategy = vision_feature_select_strategy
         self.num_additional_image_tokens = num_additional_image_tokens
         super().__init__(image_processor, tokenizer, chat_template=chat_template, **kwargs)
+
+    def to_dict(self, legacy_serialization=True):
+        output = super().to_dict(legacy_serialization=legacy_serialization)
+        output["processor_class"] = "LlavaProcessor"
+        return output
+
+    def save_pretrained(self, save_directory, **kwargs):
+        files = super().save_pretrained(save_directory, **kwargs)
+        # ProcessorMixin also stamps its Python class name into the tokenizer.
+        # Preserve the upstream class name in every serialized component.
+        path = os.path.join(save_directory, "tokenizer_config.json")
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as handle:
+                config = json.load(handle)
+            config["processor_class"] = "LlavaProcessor"
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(config, handle, ensure_ascii=False, indent=2)
+                handle.write("\n")
+        return files
+
+    def image_token_count(self, image_inputs):
+        height, width = image_inputs["pixel_values"].shape[-2:]
+        count = (height // self.patch_size) * (width // self.patch_size)
+        if count == 0:
+            raise ValueError("Image dimensions are smaller than the effective vision patch size")
+        return count
 
     def __call__(self, images=None, text=None, return_tensors=None, **kwargs):
         if text is None:
@@ -70,10 +105,7 @@ class FastVlmProcessor(ProcessorMixin):
             pixels = image_inputs["pixel_values"]
             if count != len(pixels):
                 raise ValueError("Supply one image for each image placeholder")
-            height, width = pixels.shape[-2:]
-            tokens_per_image = (height // self.patch_size) * (width // self.patch_size)
-            if tokens_per_image == 0:
-                raise ValueError("Image dimensions are smaller than the effective vision patch size")
+            tokens_per_image = self.image_token_count(image_inputs)
             expected_tokens = count * tokens_per_image
             texts = [sample.replace(self.image_token, self.image_token * tokens_per_image) for sample in texts]
         text_kwargs = kwargs.pop("text_kwargs", {})

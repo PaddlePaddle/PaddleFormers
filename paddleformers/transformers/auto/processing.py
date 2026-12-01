@@ -211,8 +211,14 @@ class AutoProcessor:
 
         if processor_class == "LlavaProcessor":
             # Native FastVLM checkpoints reuse HF's LlavaProcessor class name.
-            native_config = AutoConfig.from_pretrained(pretrained_model_name_or_path, **kwargs)
-            if native_config.model_type == "fast_vlm":
+            native_config = config
+            if native_config is None:
+                try:
+                    native_config = AutoConfig.from_pretrained(pretrained_model_name_or_path, **kwargs)
+                except (OSError, ValueError, KeyError):
+                    # A standalone LlavaProcessor does not require a supported model config.
+                    native_config = None
+            if getattr(native_config, "model_type", None) == "fast_vlm":
                 processor_class = "FastVlmProcessor"
 
         if processor_class is not None:

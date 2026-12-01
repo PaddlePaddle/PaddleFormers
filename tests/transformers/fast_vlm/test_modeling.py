@@ -78,6 +78,79 @@ def test_native_config_and_auto_registration():
     assert isinstance(AutoModelForConditionalGeneration.from_config(loaded), FastVlmForConditionalGeneration)
 
 
+@pytest.mark.parametrize("tied", [False, True])
+def test_tie_embeddings_roundtrip_preserves_explicit_top_level_value(tied):
+    import json
+    import os
+
+    values = config().to_dict()
+    values["text_config"]["tie_word_embeddings"] = not tied
+    values["tie_word_embeddings"] = tied
+    c = FastVlmConfig(**values)
+    assert c.text_config.tie_word_embeddings is tied
+    with tempfile.TemporaryDirectory() as directory:
+        c.save_pretrained(directory)
+        with open(os.path.join(directory, "config.json")) as handle:
+            saved = json.load(handle)
+        assert saved["tie_word_embeddings"] is tied
+        assert saved["text_config"]["tie_word_embeddings"] is tied
+        loaded = AutoConfig.from_pretrained(directory)
+    assert loaded.tie_word_embeddings is tied
+    assert loaded.text_config.tie_word_embeddings is tied
+
+
+def test_native_default_lora_and_freeze_components():
+    from paddleformers.cli.utils.llm_utils import get_lora_target_modules
+    from paddleformers.cli.utils.mllm_utils import (
+        freeze_model_parameters,
+        get_multimodel_lora_target_modules,
+    )
+    from paddleformers.peft import LoRAConfig, LoRAModel
+
+    base = FastVlmForConditionalGeneration(config())
+    targets = get_lora_target_modules(base)
+    filtered = get_multimodel_lora_target_modules(base, targets, ["freeze_vision"])
+    assert not any("vision_tower" in target for target in filtered)
+    for component, prefix in (("vision", "model.vision_tower."), ("aligner", "model.multi_modal_projector.")):
+        for parameter in base.parameters():
+            parameter.stop_gradient = False
+        freeze_model_parameters(base, ["freeze_" + component])
+        for name, parameter in base.named_parameters():
+            assert parameter.stop_gradient == name.startswith(prefix), name
+    model = LoRAModel(base, LoRAConfig(r=2, lora_alpha=4, target_modules=targets))
+    model.mark_only_lora_as_trainable()
+    batch = inputs()
+    model(**batch, labels=paddle.to_tensor([[1, -100, -100, -100, -100, 2]]), use_cache=False).loss.backward()
+    for prefix in ("language_model", "multi_modal_projector", "vision_tower"):
+        gradients = [p.grad for name, p in model.named_parameters() if prefix in name and "lora_B" in name]
+        assert gradients, prefix
+        assert all(g is not None and bool(paddle.isfinite(g).all()) for g in gradients), prefix
+        assert sum(float(g.abs().sum()) for g in gradients) > 0, prefix
+
+
+def test_native_vision_linear_preserves_upstream_weight_layout_and_math():
+    from pathlib import Path
+
+    from safetensors.numpy import load_file
+
+    model = FastVlmForConditionalGeneration(config()).eval()
+    projection = next(
+        layer for name, layer in model.model.vision_tower.named_sublayers() if name.endswith("token_mixer.qkv")
+    )
+    assert not isinstance(projection, paddle.compat.nn.Linear)
+    reference = paddle.compat.nn.Linear(32, 96, bias=False)
+    reference.weight.set_value(projection.weight.transpose([1, 0]))
+    hidden = paddle.randn([2, 4, 32])
+    np.testing.assert_allclose(projection(hidden).numpy(), reference(hidden).numpy(), atol=1e-6, rtol=1e-6)
+    with tempfile.TemporaryDirectory() as directory:
+        model.save_pretrained(directory, save_checkpoint_format="flex_checkpoint")
+        state = {}
+        for path in Path(directory).glob("*.safetensors"):
+            state.update(load_file(path))
+    name = "model.vision_tower.timm_model.stages.3.blocks.0.token_mixer.qkv.weight"
+    np.testing.assert_array_equal(state[name], reference.weight.numpy())
+
+
 @pytest.mark.parametrize("tied,bias", [(False, True), (True, False)])
 def test_native_hf_format_roundtrip(tied, bias):
     model = FastVlmForConditionalGeneration(config(tied, bias)).eval()

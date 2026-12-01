@@ -20,12 +20,11 @@ from ...utils.lazy_import import _LazyModule
 import_structure = {
     "configuration": ["FastVlmConfig", "FastVlmVisionConfig"],
     "processor": ["FastVlmProcessor", "FastVlmImageProcessor"],
-    "modeling": ["FastVlmPreTrainedModel", "FastVlmModel", "FastVlmForConditionalGeneration", "FastVlmForCausalLM"],
+    "modeling": ["FastVlmPreTrainedModel", "FastVlmModel", "FastVlmForConditionalGeneration"],
 }
 if TYPE_CHECKING:
     from .configuration import FastVlmConfig, FastVlmVisionConfig
     from .modeling import (
-        FastVlmForCausalLM,
         FastVlmForConditionalGeneration,
         FastVlmModel,
         FastVlmPreTrainedModel,
