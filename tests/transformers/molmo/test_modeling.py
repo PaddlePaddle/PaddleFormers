@@ -592,6 +592,9 @@ class MolmoModelTest(ModelTesterMixin, unittest.TestCase):
             expected = model(**inputs, use_cache=False, return_dict=True).logits
             actual = model(**prepared)
         np.testing.assert_allclose(actual.logits.numpy(), expected.numpy(), atol=1e-6, rtol=1e-6)
+        self.assertGreater(cache.get_seq_length(), 0)
+        with self.assertRaisesRegex(ValueError, "Cached key and values should not be used with images"):
+            model(**inputs, past_key_values=cache, use_cache=True)
         decoded = model.prepare_inputs_for_generation(**inputs, past_key_values=cache, use_cache=True)
         self.assertEqual(decoded["input_ids"].shape[1], 1)
         for key in ("images", "image_masks", "image_input_idx"):

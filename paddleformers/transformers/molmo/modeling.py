@@ -956,10 +956,9 @@ class MolmoPretrainedModel(PretrainedModel):
             f"model.transformer.blocks.$LAYER_ID.ff_out.weight"
         )
 
-        if not (config.weight_tying or config.tie_word_embeddings) and cls != cls.base_model_class:
-            aoa_statements.append("lm_head.weight -> model.transformer.ff_out.weight")
-        elif cls != cls.base_model_class:
-            aoa_statements.append("lm_head.weight -> _")
+        if cls != cls.base_model_class:
+            target = "_" if config.weight_tying or config.tie_word_embeddings else "model.transformer.ff_out.weight"
+            aoa_statements.append(f"lm_head.weight -> {target}")
 
         return {"aoa_statements": aoa_statements}
 

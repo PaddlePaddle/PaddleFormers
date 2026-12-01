@@ -13,35 +13,38 @@
 # limitations under the License.
 
 import tempfile
+import unittest
 from pathlib import Path
 
 import numpy as np
-import pytest
 from safetensors.numpy import load_file
 
 from paddleformers.transformers.molmo.modeling import MolmoForCausalLM
+from tests.transformers.molmo.test_modeling import MolmoModelTester
 
-from .test_modeling import MolmoModelTester
 
-
-@pytest.mark.parametrize("optional_embeddings", [False, True])
-def test_tied_flex_export_discards_output_head_alias(optional_embeddings):
-    config = MolmoModelTester(None).get_config(with_vision=True)
-    config.additional_vocab_size = 2 if optional_embeddings else 0
-    config.image_padding_embed = "pad_and_partial_pad" if optional_embeddings else None
-    config.tie_word_embeddings = True
-    config.fuse_rms_norm = False
-    config.weight_tying = True
-    model = MolmoForCausalLM(config).eval()
-    assert "lm_head.weight -> _" in model._gen_inv_aoa_config(config)["aoa_statements"]
-    with tempfile.TemporaryDirectory() as directory:
-        model.save_pretrained(directory, save_checkpoint_format="flex_checkpoint")
-        exported = {}
-        for shard in Path(directory).glob("*.safetensors"):
-            exported.update(load_file(shard))
-        assert exported
-        assert not any("lm_head" in name for name in exported)
-        restored = MolmoForCausalLM.from_pretrained(directory, load_checkpoint_format="flex_checkpoint").eval()
-        assert set(restored.state_dict()) == set(model.state_dict())
-        for name, value in model.state_dict().items():
-            np.testing.assert_array_equal(restored.state_dict()[name].numpy(), value.numpy(), err_msg=name)
+class MolmoTiedCheckpointTest(unittest.TestCase):
+    def test_tied_flex_export_discards_output_head_alias(self):
+        for optional_embeddings in (False, True):
+            with self.subTest(optional_embeddings=optional_embeddings):
+                config = MolmoModelTester(self).get_config(with_vision=True)
+                config.additional_vocab_size = 2 if optional_embeddings else 0
+                config.image_padding_embed = "pad_and_partial_pad" if optional_embeddings else None
+                config.tie_word_embeddings = True
+                config.fuse_rms_norm = False
+                config.weight_tying = True
+                model = MolmoForCausalLM(config).eval()
+                self.assertIn("lm_head.weight -> _", model._gen_inv_aoa_config(config)["aoa_statements"])
+                with tempfile.TemporaryDirectory() as directory:
+                    model.save_pretrained(directory, save_checkpoint_format="flex_checkpoint")
+                    exported = {}
+                    for shard in Path(directory).glob("*.safetensors"):
+                        exported.update(load_file(shard))
+                    self.assertTrue(exported)
+                    self.assertFalse(any("lm_head" in name for name in exported))
+                    restored = MolmoForCausalLM.from_pretrained(
+                        directory, load_checkpoint_format="flex_checkpoint"
+                    ).eval()
+                    self.assertEqual(set(restored.state_dict()), set(model.state_dict()))
+                    for name, value in model.state_dict().items():
+                        np.testing.assert_array_equal(restored.state_dict()[name].numpy(), value.numpy(), err_msg=name)
