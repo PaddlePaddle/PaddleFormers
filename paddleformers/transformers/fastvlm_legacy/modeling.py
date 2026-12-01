@@ -34,6 +34,7 @@ from ...utils.download import resolve_file_path
 from ...utils.log import logger
 from ..cache_utils import Cache
 from ..configuration_utils import PretrainedConfig
+from ..fast_vlm_components.modeling import FastVLMVisionModel
 from ..model_outputs import CausalLMOutputWithPast
 from ..model_utils import dtype_guard, register_base_model
 from ..qwen2.modeling import (
@@ -43,7 +44,6 @@ from ..qwen2.modeling import (
 )
 from ..utils import get_checkpoint_shard_files
 from .configuration import FastVLMConfig
-from .modeling_vision import FastVLMVisionModel
 
 IGNORE_INDEX = -100
 
@@ -275,9 +275,8 @@ class FastVLMModel(FastVLMPreTrainedModel, Qwen2Model):
         if config.tensor_model_parallel_size == 1:
             for layer in self.layers:
                 layer.self_attn.qkv_proj = FastVLMQKVLinear(config)
-        image_size = int(config.mm_vision_tower.rsplit("_", 1)[-1])
         self.vision_tower = FastVLMVisionModel(
-            image_size=image_size,
+            image_size=config.image_size,
             trainable=config.unfreeze_mm_vision_tower,
             vision_config=config.vision_config,
         )

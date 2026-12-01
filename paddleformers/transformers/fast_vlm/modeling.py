@@ -26,7 +26,7 @@ from ...nn.activation import ACT2FN
 from ...nn.criterion.interface import CriterionLayer
 from ...nn.linear import Linear
 from ...nn.lm_head import LMHead
-from ..fastvlm.modeling_vision import FastViT, LayerNormChannel, RepCPE
+from ..fast_vlm_components.modeling import FastViT, LayerNormChannel, RepCPE
 from ..model_outputs import (
     BaseModelOutputWithPast,
     BaseModelOutputWithPooling,
@@ -107,8 +107,7 @@ class FastVlmVisionModel(nn.Layer):
                 setattr(parent, child_name, replacement)
 
     def forward(self, pixel_values):
-        model = self.timm_model
-        return model.conv_exp(model.forward_tokens(model.forward_embeddings(pixel_values)))
+        return self.timm_model.forward_features(pixel_values)
 
 
 class FastVlmMultiModalProjector(nn.Layer):

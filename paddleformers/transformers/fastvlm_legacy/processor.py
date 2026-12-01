@@ -17,11 +17,11 @@
 import numpy as np
 
 from ..auto.tokenizer import AutoTokenizer
+from ..fast_vlm_components.image_processor import FastVLMImageProcessor
 from ..feature_extraction_utils import BatchFeature
 from ..processing_utils import ProcessorMixin
 from .configuration import FastVLMConfig
-from .constants import IMAGE_TOKEN, IMAGE_TOKEN_INDEX
-from .image_processor import FastVLMImageProcessor
+from .constants import IMAGE_TOKEN, IMAGE_TOKEN_INDEX, encode_image_prompt
 
 
 class FastVLMProcessor(ProcessorMixin):
@@ -46,21 +46,13 @@ class FastVLMProcessor(ProcessorMixin):
             )
         except (EnvironmentError, OSError, TypeError, ValueError):
             config = FastVLMConfig.from_pretrained(pretrained_model_name_or_path, subfolder=subfolder, **kwargs)
-            image_size = int(config.mm_vision_tower.rsplit("_", 1)[-1])
             image_processor = FastVLMImageProcessor(
-                image_size=image_size, image_aspect_ratio=config.image_aspect_ratio
+                image_size=config.image_size, image_aspect_ratio=config.image_aspect_ratio
             )
         return [image_processor, tokenizer]
 
     def _encode_prompt(self, prompt):
-        chunks = prompt.split(self.image_token)
-        input_ids = []
-        for index, chunk in enumerate(chunks):
-            chunk_ids = self.tokenizer(chunk, add_special_tokens=False)["input_ids"]
-            input_ids.extend(chunk_ids)
-            if index != len(chunks) - 1:
-                input_ids.append(self.image_token_id)
-        return input_ids
+        return encode_image_prompt(self.tokenizer, prompt, self.image_token, self.image_token_id)
 
     def __call__(self, images=None, text=None, return_tensors=None, padding=True, **kwargs):
         if text is None:

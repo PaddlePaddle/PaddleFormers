@@ -23,8 +23,6 @@ from PIL import Image
 from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from tokenizers.pre_tokenizers import Whitespace
-from transformers import AutoProcessor as HFAutoProcessor
-from transformers import CLIPImageProcessor, LlavaProcessor, PreTrainedTokenizerFast
 
 from paddleformers.datasets.template.mm_plugin import get_mm_plugin
 from paddleformers.transformers import AutoProcessor
@@ -36,6 +34,8 @@ from paddleformers.transformers.fast_vlm import (
 
 
 def components():
+    from transformers import PreTrainedTokenizerFast
+
     tokenizer = Tokenizer(WordLevel({"[UNK]": 0, "[PAD]": 1, "hello": 2, "world": 3, "<image>": 7}, unk_token="[UNK]"))
     tokenizer.pre_tokenizer = Whitespace()
     tokenizer = PreTrainedTokenizerFast(
@@ -46,6 +46,8 @@ def components():
 
 
 def test_native_processor_matches_hf_llava_and_masks_labels():
+    from transformers import CLIPImageProcessor, LlavaProcessor
+
     tokenizer, image_processor = components()
     processor = FastVlmProcessor(image_processor, tokenizer)
     reference = LlavaProcessor(
@@ -89,7 +91,19 @@ def test_processor_validates_missing_images_and_truncation():
         processor(images=image, text="hello <image>", truncation=True, max_length=2)
 
 
+def test_plugin_rejects_mismatched_placeholder_and_preserves_labels():
+    tokenizer, image_processor = components()
+    processor = FastVlmProcessor(image_processor, tokenizer)
+    plugin = get_mm_plugin("fast_vlm", image_token="<image>")
+    assert plugin.process_tokens([2, 7, 3], processor, labels=[-100, 7, 3]) == [-100, -100, 3]
+    processor.image_token = "<different>"
+    with pytest.raises(ValueError, match="tokens must match"):
+        plugin.process_messages([{"role": "user", "content": "<image>"}], [object()], [], [], {}, processor)
+
+
 def test_auto_processor_loads_native_hf_processor_name():
+    from transformers import CLIPImageProcessor, LlavaProcessor
+
     tokenizer, image_processor = components()
     reference = LlavaProcessor(
         CLIPImageProcessor(
@@ -114,6 +128,8 @@ def test_auto_processor_loads_native_hf_processor_name():
 @pytest.mark.parametrize("strategy", [None, "full"])
 @pytest.mark.parametrize("legacy_serialization", [False, True])
 def test_saved_processor_loads_in_paddle_and_transformers(strategy, legacy_serialization):
+    from transformers import AutoProcessor as HFAutoProcessor
+
     tokenizer, image_processor = components()
     processor = FastVlmProcessor(image_processor, tokenizer, vision_feature_select_strategy=strategy)
     image = Image.new("RGB", (96, 160), "red")
@@ -123,6 +139,8 @@ def test_saved_processor_loads_in_paddle_and_transformers(strategy, legacy_seria
         processor.save_pretrained(directory, legacy_serialization=legacy_serialization)
         with open(os.path.join(directory, "processor_config.json")) as handle:
             assert json.load(handle)["processor_class"] == "LlavaProcessor"
+        with open(os.path.join(directory, "tokenizer_config.json")) as handle:
+            assert json.load(handle)["processor_class"] == processor.serialized_processor_class
         for restored in (AutoProcessor.from_pretrained(directory), HFAutoProcessor.from_pretrained(directory)):
             actual = restored(images=image, text="hello <image>", return_tensors="np")
             for key in ("input_ids", "attention_mask", "pixel_values"):

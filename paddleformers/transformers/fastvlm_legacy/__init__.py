@@ -26,14 +26,14 @@ import_structure = {
 }
 
 if TYPE_CHECKING:
+    from ..fast_vlm_components.image_processor import FastVLMImageProcessor
+    from ..fast_vlm_components.modeling import FastVLMVisionModel
     from .configuration import FastVLMConfig
-    from .image_processor import FastVLMImageProcessor
     from .modeling import (
         FastVLMForCausalLM,
         FastVLMForConditionalGeneration,
         FastVLMModel,
     )
-    from .modeling_vision import FastVLMVisionModel
     from .processor import FastVLMProcessor
 else:
     sys.modules[__name__] = _LazyModule(__name__, globals()["__file__"], import_structure, module_spec=__spec__)

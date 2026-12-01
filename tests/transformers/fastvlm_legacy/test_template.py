@@ -19,11 +19,17 @@ from types import SimpleNamespace
 
 import numpy as np
 from PIL import Image
-from transformers import CLIPImageProcessor
+from tokenizers import Tokenizer
+from tokenizers.models import WordLevel
+from tokenizers.pre_tokenizers import Whitespace
+from transformers import CLIPImageProcessor, PreTrainedTokenizerFast
 
 from paddleformers.datasets.template.mm_plugin import FastVLMPlugin
 from paddleformers.datasets.template.template import TEMPLATES, FastVLMTemplate
-from paddleformers.transformers.fastvlm.image_processor import FastVLMImageProcessor
+from paddleformers.transformers.fast_vlm_components.image_processor import (
+    FastVLMImageProcessor,
+)
+from paddleformers.transformers.fastvlm_legacy.processor import FastVLMProcessor
 
 
 class DummyTokenizer:
@@ -32,6 +38,30 @@ class DummyTokenizer:
 
 
 class FastVLMTemplateTest(unittest.TestCase):
+    def test_processor_real_call_padding_and_placeholder_validation(self):
+        backend = Tokenizer(WordLevel({"[UNK]": 0, "[PAD]": 1, "hello": 2, "world": 3}, unk_token="[UNK]"))
+        backend.pre_tokenizer = Whitespace()
+        tokenizer = PreTrainedTokenizerFast(tokenizer_object=backend, unk_token="[UNK]", pad_token="[PAD]")
+        processor = FastVLMProcessor(FastVLMImageProcessor(image_size=12), tokenizer)
+        image = Image.new("RGB", (12, 8))
+        for side in ("left", "right"):
+            with self.subTest(padding_side=side):
+                tokenizer.padding_side = side
+                batch = processor(images=[image, image], text=["hello", "hello <image> world"], return_tensors="pd")
+                self.assertEqual(list(batch["pixel_values"].shape), [2, 3, 12, 12])
+                for row, mask, expected in zip(
+                    batch.input_ids.tolist(), batch.attention_mask.tolist(), ([-200, 2], [2, -200, 3])
+                ):
+                    self.assertEqual([token for token, valid in zip(row, mask) if valid], expected)
+                    self.assertEqual(row.count(-200), 1)
+        self.assertEqual(processor(text="hello world", return_tensors="pd").input_ids.tolist(), [[2, 3]])
+        with self.assertRaisesRegex(ValueError, "one image per prompt"):
+            processor(images=[image], text=["hello", "world"])
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            processor(images=image, text="<image><image>")
+        with self.assertRaisesRegex(ValueError, "image must be supplied"):
+            processor(text="<image>")
+
     def test_non_square_images_are_padded_before_clip_in_processor_and_plugin(self):
         processor = FastVLMImageProcessor(image_size=12, image_mean=[0.2, 0.3, 0.4])
         reference = CLIPImageProcessor(**processor.to_dict())

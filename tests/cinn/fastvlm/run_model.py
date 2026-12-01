@@ -28,8 +28,10 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import paddle
 
-from paddleformers.transformers.fastvlm.configuration import FastVLMConfig
-from paddleformers.transformers.fastvlm.modeling import FastVLMForConditionalGeneration
+from paddleformers.transformers.fastvlm_legacy.configuration import FastVLMConfig
+from paddleformers.transformers.fastvlm_legacy.modeling import (
+    FastVLMForConditionalGeneration,
+)
 from tests.cinn.checkpoint_utils import strict_set_state_dict
 
 p = argparse.ArgumentParser()

@@ -15,9 +15,38 @@
 
 import copy
 from functools import partial
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Callable, Dict, List, Optional, Tuple, Union
 
 import paddle
+
+
+def _make_norm(num_features, norm_layer=paddle.compat.nn.BatchNorm2d):
+    """Preserve the compat normalization parameter initialization in one place."""
+    layer = norm_layer(num_features=num_features)
+    for name in ("weight", "bias"):
+        value = getattr(layer, name, None)
+        if value is not None and value.shape[0] == 0:
+            setattr(layer, name, paddle.nn.Parameter(paddle.zeros(num_features)))
+    return layer
+
+
+def _conv_bn(in_channels, out_channels, kernel_size, stride, padding, groups):
+    norm = _make_norm(out_channels)
+    layers = paddle.nn.Sequential()
+    layers.add_module(
+        "conv",
+        paddle.nn.Conv2d(
+            in_channels,
+            out_channels,
+            kernel_size,
+            stride=stride,
+            padding=padding,
+            groups=groups,
+            bias=False,
+        ),
+    )
+    layers.add_module("bn", norm)
+    return layers
 
 
 def _conv2d_fp32(inputs, weight, bias=None, **conv_kwargs):
@@ -171,11 +200,7 @@ class MobileOneBlock(paddle.nn.Layer):
                 bias=True,
             )
         else:
-            norm_layer = paddle.compat.nn.BatchNorm2d(num_features=in_channels)
-            if norm_layer.weight.shape[0] == 0:
-                norm_layer.weight = paddle.nn.Parameter(paddle.zeros(in_channels))
-            if norm_layer.bias.shape[0] == 0:
-                norm_layer.bias = paddle.nn.Parameter(paddle.zeros(in_channels))
+            norm_layer = _make_norm(in_channels)
             self.rbr_skip = norm_layer if out_channels == in_channels and stride == 1 else None
             if num_conv_branches > 0:
                 rbr_conv = list()
@@ -327,26 +352,7 @@ class MobileOneBlock(paddle.nn.Layer):
         Returns:
             Conv-BN module.
         """
-        norm_layer = paddle.compat.nn.BatchNorm2d(num_features=self.out_channels)
-        if norm_layer.weight.shape[0] == 0:
-            norm_layer.weight = paddle.nn.Parameter(paddle.zeros(self.out_channels))
-        if norm_layer.bias.shape[0] == 0:
-            norm_layer.bias = paddle.nn.Parameter(paddle.zeros(self.out_channels))
-        mod_list = paddle.nn.Sequential()
-        mod_list.add_module(
-            "conv",
-            paddle.nn.Conv2d(
-                in_channels=self.in_channels,
-                out_channels=self.out_channels,
-                kernel_size=kernel_size,
-                stride=self.stride,
-                padding=padding,
-                groups=self.groups,
-                bias=False,
-            ),
-        )
-        mod_list.add_module("bn", norm_layer)
-        return mod_list
+        return _conv_bn(self.in_channels, self.out_channels, kernel_size, self.stride, padding, self.groups)
 
 
 class ReparamLargeKernelConv(paddle.nn.Layer):
@@ -504,26 +510,7 @@ class ReparamLargeKernelConv(paddle.nn.Layer):
         Returns:
             A nn.Sequential Conv-BN module.
         """
-        norm_layer = paddle.compat.nn.BatchNorm2d(num_features=self.out_channels)
-        if norm_layer.weight.shape[0] == 0:
-            norm_layer.weight = paddle.nn.Parameter(paddle.zeros(self.out_channels))
-        if norm_layer.bias.shape[0] == 0:
-            norm_layer.bias = paddle.nn.Parameter(paddle.zeros(self.out_channels))
-        mod_list = paddle.nn.Sequential()
-        mod_list.add_module(
-            "conv",
-            paddle.nn.Conv2d(
-                in_channels=self.in_channels,
-                out_channels=self.out_channels,
-                kernel_size=kernel_size,
-                stride=self.stride,
-                padding=padding,
-                groups=self.groups,
-                bias=False,
-            ),
-        )
-        mod_list.add_module("bn", norm_layer)
-        return mod_list
+        return _conv_bn(self.in_channels, self.out_channels, kernel_size, self.stride, padding, self.groups)
 
 
 def convolutional_stem(
@@ -817,7 +804,7 @@ class ConvFFN(paddle.nn.Layer):
         in_channels: int,
         hidden_channels: Optional[int] = None,
         out_channels: Optional[int] = None,
-        act_layer: paddle.nn.Layer = paddle.nn.GELU,
+        act_layer: Callable[..., paddle.nn.Layer] = paddle.nn.GELU,
         drop: float = 0.0,
     ) -> None:
         """Build convolutional FFN module.
@@ -844,12 +831,7 @@ class ConvFFN(paddle.nn.Layer):
                 bias=False,
             ),
         )
-        norm_layer = paddle.compat.nn.BatchNorm2d(num_features=out_channels)
-        if norm_layer.weight.shape[0] == 0:
-            norm_layer.weight = paddle.nn.Parameter(paddle.zeros(out_channels))
-        if norm_layer.bias.shape[0] == 0:
-            norm_layer.bias = paddle.nn.Parameter(paddle.zeros(out_channels))
-        self.conv.add_module("bn", norm_layer)
+        self.conv.add_module("bn", _make_norm(out_channels))
         self.fc1 = paddle.nn.Conv2d(in_channels, hidden_channels, kernel_size=1)
         self.act = act_layer()
         self.fc2 = paddle.nn.Conv2d(hidden_channels, out_channels, kernel_size=1)
@@ -992,7 +974,7 @@ class RepMixerBlock(paddle.nn.Layer):
         dim: int,
         kernel_size: int = 3,
         mlp_ratio: float = 4.0,
-        act_layer: paddle.nn.Layer = paddle.nn.GELU,
+        act_layer: Callable[..., paddle.nn.Layer] = paddle.nn.GELU,
         drop: float = 0.0,
         drop_path: float = 0.0,
         use_layer_scale: bool = True,
@@ -1051,8 +1033,8 @@ class AttentionBlock(paddle.nn.Layer):
         self,
         dim: int,
         mlp_ratio: float = 4.0,
-        act_layer: paddle.nn.Layer = paddle.nn.GELU,
-        norm_layer: paddle.nn.Layer = paddle.compat.nn.BatchNorm2d,
+        act_layer: Callable[..., paddle.nn.Layer] = paddle.nn.GELU,
+        norm_layer: Callable[..., paddle.nn.Layer] = paddle.compat.nn.BatchNorm2d,
         drop: float = 0.0,
         drop_path: float = 0.0,
         use_layer_scale: bool = True,
@@ -1071,12 +1053,7 @@ class AttentionBlock(paddle.nn.Layer):
             layer_scale_init_value: Layer scale value at initialization. Default: 1e-5
         """
         super().__init__()
-        norm_layer_ = norm_layer(num_features=dim)
-        if norm_layer_.weight.shape[0] == 0:
-            norm_layer_.weight = paddle.nn.Parameter(paddle.zeros(dim))
-        if norm_layer_.bias.shape[0] == 0:
-            norm_layer_.bias = paddle.nn.Parameter(paddle.zeros(dim))
-        self.norm = norm_layer_
+        self.norm = _make_norm(dim, norm_layer)
         self.token_mixer = MHSA(dim=dim)
         assert mlp_ratio > 0, "MLP ratio should be greater than 0, found: {}".format(mlp_ratio)
         mlp_hidden_dim = int(dim * mlp_ratio)
@@ -1108,8 +1085,8 @@ def basic_blocks(
     token_mixer_type: str,
     kernel_size: int = 3,
     mlp_ratio: float = 4.0,
-    act_layer: paddle.nn.Layer = paddle.nn.GELU,
-    norm_layer: paddle.nn.Layer = paddle.compat.nn.BatchNorm2d,
+    act_layer: Callable[..., paddle.nn.Layer] = paddle.nn.GELU,
+    norm_layer: Callable[..., paddle.nn.Layer] = paddle.compat.nn.BatchNorm2d,
     drop_rate: float = 0.0,
     drop_path_rate: float = 0.0,
     use_layer_scale: bool = True,
@@ -1213,8 +1190,8 @@ class FastViT(paddle.nn.Layer):
         downsamples=None,
         se_downsamples=None,
         repmixer_kernel_size=3,
-        norm_layer: paddle.nn.Layer = paddle.compat.nn.BatchNorm2d,
-        act_layer: paddle.nn.Layer = paddle.nn.GELU,
+        norm_layer: Callable[..., paddle.nn.Layer] = paddle.compat.nn.BatchNorm2d,
+        act_layer: Callable[..., paddle.nn.Layer] = paddle.nn.GELU,
         num_classes=1000,
         pos_embs=None,
         down_patch_size=7,
@@ -1312,10 +1289,11 @@ class FastViT(paddle.nn.Layer):
             x = block(x)
         return x
 
+    def forward_features(self, x: paddle.Tensor) -> paddle.Tensor:
+        return self.conv_exp(self.forward_tokens(self.forward_embeddings(x)))
+
     def forward(self, x: paddle.Tensor, *args, **kwargs) -> Union[paddle.Tensor, Dict[str, paddle.Tensor]]:
-        x = self.forward_embeddings(x)
-        x = self.forward_tokens(x)
-        x = self.conv_exp(x)
+        x = self.forward_features(x)
         cls_out = self.head(x)
         out_dict = dict()
         if kwargs.get("return_image_embeddings", False):
@@ -1361,13 +1339,14 @@ class FastVLMVisionModel(paddle.nn.Layer):
         self.patch_size = 64
         if vision_config is None:
             self.hidden_size = 3072
-            self.vision_model = fastvithd()
+            self.vision_model = fastvithd(num_classes=0)
         else:
             layers = vision_config.get("layers", [1, 1, 1, 1])
             embed_dims = vision_config.get("embed_dims", [8, 16, 32, 64])
             self.hidden_size = int(embed_dims[-1] * vision_config.get("cls_ratio", 2.0))
             self.patch_size = vision_config.get("patch_size", 16)
             self.vision_model = FastViT(
+                num_classes=0,
                 layers=layers,
                 token_mixers=vision_config.get("token_mixers", ["repmixer", "repmixer", "attention", "attention"]),
                 embed_dims=embed_dims,
@@ -1386,8 +1365,7 @@ class FastVLMVisionModel(paddle.nn.Layer):
                 parameter.stop_gradient = True
 
     def forward(self, pixel_values):
-        outputs = self.vision_model(pixel_values, return_image_embeddings=True)
-        image_features = outputs["image_embeddings"]
+        image_features = self.vision_model.forward_features(pixel_values)
         batch_size, channels, height, width = image_features.shape
         return image_features.reshape([batch_size, channels, height * width]).transpose([0, 2, 1])
 

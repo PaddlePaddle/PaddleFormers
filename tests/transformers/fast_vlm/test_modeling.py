@@ -78,6 +78,21 @@ def test_native_config_and_auto_registration():
     assert isinstance(AutoModelForConditionalGeneration.from_config(loaded), FastVlmForConditionalGeneration)
 
 
+def test_vision_features_bypass_classification_head():
+    from paddleformers.transformers.fast_vlm_components.modeling import (
+        FastVLMVisionModel,
+    )
+
+    tower = FastVLMVisionModel(image_size=64, vision_config={}).eval()
+    pixels = paddle.randn([1, 3, 64, 64])
+    expected = tower.vision_model.forward_features(pixels)
+    expected = expected.flatten(2).transpose([0, 2, 1])
+    # The upstream projection weights remain loadable, but their unused output
+    # must not add classification/pooling work to multimodal inference.
+    with patch.object(tower.vision_model.head, "forward", side_effect=AssertionError("unused head")):
+        np.testing.assert_array_equal(tower(pixels).numpy(), expected.numpy())
+
+
 @pytest.mark.parametrize("tied", [False, True])
 def test_tie_embeddings_roundtrip_preserves_explicit_top_level_value(tied):
     import json
@@ -165,7 +180,7 @@ def test_native_hf_format_roundtrip(tied, bias):
 
 
 def test_native_base_model_hf_format_roundtrip():
-    from paddleformers.transformers.fastvlm.modeling import FastVLMModel
+    from paddleformers.transformers.fastvlm_legacy.modeling import FastVLMModel
     from paddleformers.transformers.qwen2.modeling import Qwen2Model
 
     assert FastVLMModel.base_model_class is FastVLMModel

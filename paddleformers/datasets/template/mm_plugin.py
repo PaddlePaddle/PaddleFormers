@@ -44,7 +44,7 @@ from paddleformers.transformers.qwen3_omni_moe.processor import (
     Qwen3OmniMoeProcessorKwargs,
 )
 
-from ...transformers.fastvlm.constants import IMAGE_TOKEN_INDEX
+from ...transformers.fastvlm_legacy.constants import IMAGE_TOKEN_INDEX
 from ...utils.log import logger
 from .augment_utils import (
     JpegCompression,
@@ -418,7 +418,8 @@ class FastVLMPlugin(BasePlugin):
         labels = deepcopy(tokens) if labels is None else deepcopy(labels)
         if len(labels) != len(tokens):
             raise ValueError("FastVLM tokens and labels must have the same length.")
-        return [-100 if token == self.image_token_id else label for token, label in zip(tokens, labels)]
+        image_token_id = getattr(processor, "image_token_id", self.image_token_id)
+        return [-100 if token == image_token_id else label for token, label in zip(tokens, labels)]
 
     @override
     def get_mm_inputs(
@@ -448,16 +449,12 @@ class FastVlmPlugin(FastVLMPlugin):
         self._validate_messages(messages, images, videos, audios)
         messages = deepcopy(messages)
         if images:
-            count = processor.image_token_count(mm_inputs)
-            for message in messages:
-                message["content"] = message["content"].replace(self.image_token, processor.image_token * count)
+            if self.image_token != processor.image_token:
+                raise ValueError("FastVLM template and processor image tokens must match")
+            expanded, _ = processor.expand_image_placeholders([message["content"] for message in messages], mm_inputs)
+            for message, content in zip(messages, expanded):
+                message["content"] = content
         return messages
-
-    def process_tokens(self, tokens, processor, labels=None):
-        labels = deepcopy(tokens) if labels is None else deepcopy(labels)
-        if len(labels) != len(tokens):
-            raise ValueError("FastVLM tokens and labels must have the same length")
-        return [-100 if token == processor.image_token_id else label for token, label in zip(tokens, labels)]
 
 
 @dataclass

@@ -14,15 +14,16 @@
 
 """LLaVA-style preprocessing for the native FastVLM checkpoint format."""
 
-import json
-import os
+from transformers import CLIPImageProcessor, LlavaProcessor
 
-from ..fastvlm.image_processor import FastVLMImageProcessor
+from ..fast_vlm_components.image_processor import FastVLMImageProcessor
 from ..feature_extraction_utils import BatchFeature
 from ..processing_utils import ProcessorMixin
 
 
 class FastVlmImageProcessor(FastVLMImageProcessor):
+    serialized_processor_class = LlavaProcessor.__name__
+
     def __init__(self, **kwargs):
         # Native HF FastVLM uses CLIP resize/center-crop, not remote-code square padding.
         kwargs.setdefault("image_aspect_ratio", None)
@@ -30,8 +31,8 @@ class FastVlmImageProcessor(FastVLMImageProcessor):
 
     def to_dict(self):
         output = super().to_dict()
-        output["image_processor_type"] = "CLIPImageProcessor"
-        output["processor_class"] = "LlavaProcessor"
+        output["image_processor_type"] = CLIPImageProcessor.__name__
+        output["processor_class"] = self.serialized_processor_class
         return output
 
 
@@ -39,6 +40,7 @@ class FastVlmProcessor(ProcessorMixin):
     attributes = ["image_processor", "tokenizer"]
     image_processor_class = "FastVlmImageProcessor"
     tokenizer_class = "AutoTokenizer"
+    serialized_processor_class = FastVlmImageProcessor.serialized_processor_class
 
     def __init__(
         self,
@@ -64,22 +66,23 @@ class FastVlmProcessor(ProcessorMixin):
 
     def to_dict(self, legacy_serialization=True):
         output = super().to_dict(legacy_serialization=legacy_serialization)
-        output["processor_class"] = "LlavaProcessor"
+        output["processor_class"] = self.serialized_processor_class
         return output
 
     def save_pretrained(self, save_directory, **kwargs):
-        files = super().save_pretrained(save_directory, **kwargs)
-        # ProcessorMixin also stamps its Python class name into the tokenizer.
-        # Preserve the upstream class name in every serialized component.
-        path = os.path.join(save_directory, "tokenizer_config.json")
-        if os.path.isfile(path):
-            with open(path, encoding="utf-8") as handle:
-                config = json.load(handle)
-            config["processor_class"] = "LlavaProcessor"
-            with open(path, "w", encoding="utf-8") as handle:
-                json.dump(config, handle, ensure_ascii=False, indent=2)
-                handle.write("\n")
-        return files
+        # Delegate the native-format serialization to the upstream processor.
+        # It stamps the same alias into every component before saving, without
+        # patching shared setters or reopening tokenizer_config.json afterward.
+        processor = LlavaProcessor(
+            image_processor=self.image_processor,
+            tokenizer=self.tokenizer,
+            patch_size=self.patch_size,
+            image_token=self.image_token,
+            vision_feature_select_strategy=self.vision_feature_select_strategy,
+            num_additional_image_tokens=self.num_additional_image_tokens,
+            chat_template=self.chat_template,
+        )
+        return processor.save_pretrained(save_directory, **kwargs)
 
     def image_token_count(self, image_inputs):
         height, width = image_inputs["pixel_values"].shape[-2:]
@@ -87,6 +90,14 @@ class FastVlmProcessor(ProcessorMixin):
         if count == 0:
             raise ValueError("Image dimensions are smaller than the effective vision patch size")
         return count
+
+    def expand_image_placeholders(self, texts, image_inputs):
+        count = sum(text.count(self.image_token) for text in texts)
+        if count != len(image_inputs["pixel_values"]):
+            raise ValueError("Supply one image for each image placeholder")
+        tokens_per_image = self.image_token_count(image_inputs)
+        expanded = [text.replace(self.image_token, self.image_token * tokens_per_image) for text in texts]
+        return expanded, count * tokens_per_image
 
     def __call__(self, images=None, text=None, return_tensors=None, **kwargs):
         if text is None:
@@ -102,12 +113,7 @@ class FastVlmProcessor(ProcessorMixin):
             raise ValueError("Image placeholders require images")
         expected_tokens = 0
         if images is not None:
-            pixels = image_inputs["pixel_values"]
-            if count != len(pixels):
-                raise ValueError("Supply one image for each image placeholder")
-            tokens_per_image = self.image_token_count(image_inputs)
-            expected_tokens = count * tokens_per_image
-            texts = [sample.replace(self.image_token, self.image_token * tokens_per_image) for sample in texts]
+            texts, expected_tokens = self.expand_image_placeholders(texts, image_inputs)
         text_kwargs = kwargs.pop("text_kwargs", {})
         text_kwargs.update(kwargs)
         text_inputs = self.tokenizer(texts, return_tensors=None, **text_kwargs)

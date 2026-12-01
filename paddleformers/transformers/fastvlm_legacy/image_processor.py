@@ -12,7 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Shared FastVLM image placeholder used by models, processors and templates."""
+"""Legacy public name for the shared image processor."""
 
-IMAGE_TOKEN = "<image>"
-IMAGE_TOKEN_INDEX = -200
+from ..fast_vlm_components.image_processor import FastVLMImageProcessor
+
+__all__ = ["FastVLMImageProcessor"]

@@ -178,7 +178,7 @@ SPECIAL_MODEL_TYPE_TO_MODULE_NAME = OrderedDict(
         ("hunyuan_v1_dense", "hunyuan"),
         ("llama4_text", "llama4"),
         ("paligemma", "paligemma2"),
-        ("llava_qwen2", "fastvlm"),
+        ("llava_qwen2", "fastvlm_legacy"),
         ("gemma3", "gemma3"),
         ("qwen2_5_vl_text", "qwen2_5_vl"),
         ("phi4_multimodal_audio", "phi4_multimodal"),

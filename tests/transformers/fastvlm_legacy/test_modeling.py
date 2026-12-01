@@ -27,10 +27,14 @@ from tokenizers.models import WordLevel
 from transformers import PreTrainedTokenizerFast
 
 from paddleformers.transformers import AutoModelForConditionalGeneration, AutoProcessor
-from paddleformers.transformers.fastvlm.configuration import FastVLMConfig
-from paddleformers.transformers.fastvlm.image_processor import FastVLMImageProcessor
-from paddleformers.transformers.fastvlm.modeling import FastVLMForConditionalGeneration
-from paddleformers.transformers.fastvlm.processor import FastVLMProcessor
+from paddleformers.transformers.fast_vlm_components.image_processor import (
+    FastVLMImageProcessor,
+)
+from paddleformers.transformers.fastvlm_legacy.configuration import FastVLMConfig
+from paddleformers.transformers.fastvlm_legacy.modeling import (
+    FastVLMForConditionalGeneration,
+)
+from paddleformers.transformers.fastvlm_legacy.processor import FastVLMProcessor
 
 
 class FastVLMModelTest(unittest.TestCase):
@@ -49,8 +53,10 @@ class FastVLMModelTest(unittest.TestCase):
     def test_shared_image_token_defaults(self):
         from paddleformers.datasets.template.mm_plugin import FastVLMPlugin
         from paddleformers.datasets.template.template import FastVLMTemplate
-        from paddleformers.transformers.fastvlm.constants import IMAGE_TOKEN_INDEX
-        from paddleformers.transformers.fastvlm.processor import (
+        from paddleformers.transformers.fastvlm_legacy.constants import (
+            IMAGE_TOKEN_INDEX,
+        )
+        from paddleformers.transformers.fastvlm_legacy.processor import (
             IMAGE_TOKEN_INDEX as PROCESSOR_IMAGE_TOKEN_INDEX,
         )
 
@@ -60,7 +66,7 @@ class FastVLMModelTest(unittest.TestCase):
         self.assertEqual(PROCESSOR_IMAGE_TOKEN_INDEX, IMAGE_TOKEN_INDEX)
 
     def _check_qkv_against_fp32(self, dtype):
-        from paddleformers.transformers.fastvlm.modeling import FastVLMQKVLinear
+        from paddleformers.transformers.fastvlm_legacy.modeling import FastVLMQKVLinear
 
         layer = FastVLMQKVLinear(self.config).to(dtype=dtype)
         layer.weight.set_value(
@@ -109,7 +115,7 @@ class FastVLMModelTest(unittest.TestCase):
         self._check_qkv_against_fp32("bfloat16")
 
     def test_fp32_convolution_helper(self):
-        from paddleformers.transformers.fastvlm.modeling_vision import _conv2d_fp32
+        from paddleformers.transformers.fast_vlm_components.modeling import _conv2d_fp32
 
         for dtype in ("float32", "bfloat16"):
             for use_bias in (False, True):
@@ -220,7 +226,7 @@ class FastVLMModelTest(unittest.TestCase):
 
     @unittest.skipUnless(paddle.device.cuda.device_count() > 0, "CINN regression requires a CUDA device")
     def test_se_block_cinn_matches_dynamic(self):
-        from paddleformers.transformers.fastvlm.modeling_vision import SEBlock
+        from paddleformers.transformers.fast_vlm_components.modeling import SEBlock
 
         self.addCleanup(paddle.set_device, paddle.get_device())
         paddle.set_device("gpu:0")
@@ -251,16 +257,18 @@ class FastVLMModelTest(unittest.TestCase):
         converted_state = {name: tensor.clone() for name, tensor in reference.state_dict().items()}
         with (
             mock.patch(
-                "paddleformers.transformers.fastvlm.modeling._resolve_hf_checkpoint_dir",
+                "paddleformers.transformers.fastvlm_legacy.modeling._resolve_hf_checkpoint_dir",
                 return_value="/tmp/fastvlm-hf-checkpoint",
             ),
-            mock.patch("paddleformers.transformers.fastvlm.modeling._is_hf_fastvlm_checkpoint", return_value=True),
             mock.patch(
-                "paddleformers.transformers.fastvlm.modeling.FastVLMConfig.from_pretrained",
+                "paddleformers.transformers.fastvlm_legacy.modeling._is_hf_fastvlm_checkpoint", return_value=True
+            ),
+            mock.patch(
+                "paddleformers.transformers.fastvlm_legacy.modeling.FastVLMConfig.from_pretrained",
                 return_value=(self.config, {}),
             ),
             mock.patch(
-                "paddleformers.transformers.fastvlm.modeling._load_hf_fastvlm_state_dict",
+                "paddleformers.transformers.fastvlm_legacy.modeling._load_hf_fastvlm_state_dict",
                 return_value=converted_state,
             ) as load_checkpoint,
         ):
@@ -282,15 +290,15 @@ class FastVLMModelTest(unittest.TestCase):
             ),
             mock.patch.object(FastVLMProcessor, "get_processor_dict", return_value=({}, {})),
             mock.patch(
-                "paddleformers.transformers.fastvlm.processor.AutoTokenizer.from_pretrained",
+                "paddleformers.transformers.fastvlm_legacy.processor.AutoTokenizer.from_pretrained",
                 return_value=tokenizer,
             ),
             mock.patch(
-                "paddleformers.transformers.fastvlm.processor.FastVLMImageProcessor.from_pretrained",
+                "paddleformers.transformers.fastvlm_legacy.processor.FastVLMImageProcessor.from_pretrained",
                 side_effect=TypeError("preprocessor_config.json resolved to None"),
             ),
             mock.patch(
-                "paddleformers.transformers.fastvlm.processor.FastVLMConfig.from_pretrained",
+                "paddleformers.transformers.fastvlm_legacy.processor.FastVLMConfig.from_pretrained",
                 return_value=self.config,
             ),
         ):
@@ -304,7 +312,7 @@ class FastVLMModelTest(unittest.TestCase):
 
         for error in (OSError("network failure"), ValueError("bad index"), FileNotFoundError("missing shard")):
             with self.subTest(error=error), mock.patch(
-                "paddleformers.transformers.fastvlm.modeling._resolve_hf_checkpoint_dir", side_effect=error
+                "paddleformers.transformers.fastvlm_legacy.modeling._resolve_hf_checkpoint_dir", side_effect=error
             ), mock.patch.object(PretrainedModel, "from_pretrained") as fallback:
                 with self.assertRaises(type(error)) as caught:
                     FastVLMForConditionalGeneration.from_pretrained("test/fastvlm")
@@ -347,11 +355,13 @@ class FastVLMModelTest(unittest.TestCase):
                         np.testing.assert_array_equal(loaded.state_dict()[key].numpy(), value.numpy())
 
     def test_missing_remote_safetensors_allows_native_fallback(self):
-        from paddleformers.transformers.fastvlm.modeling import (
+        from paddleformers.transformers.fastvlm_legacy.modeling import (
             _resolve_hf_checkpoint_dir,
         )
 
-        with mock.patch("paddleformers.transformers.fastvlm.modeling.resolve_file_path", return_value=None) as resolve:
+        with mock.patch(
+            "paddleformers.transformers.fastvlm_legacy.modeling.resolve_file_path", return_value=None
+        ) as resolve:
             self.assertIsNone(_resolve_hf_checkpoint_dir("test/native", download_hub="modelscope"))
             self.assertTrue(resolve.call_args.kwargs["force_return"])
 

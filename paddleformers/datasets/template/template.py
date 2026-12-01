@@ -27,7 +27,11 @@ from typing_extensions import override
 
 from paddleformers.utils.log import logger
 
-from ...transformers.fastvlm.constants import IMAGE_TOKEN, IMAGE_TOKEN_INDEX
+from ...transformers.fastvlm_legacy.constants import (
+    IMAGE_TOKEN,
+    IMAGE_TOKEN_INDEX,
+    encode_image_prompt,
+)
 from .formatter import (
     EmptyFormatter,
     FunctionFormatter,
@@ -229,12 +233,7 @@ class FastVLMTemplate(Template):
         token_ids = []
         for element in elements:
             if isinstance(element, str) and self.image_token in element:
-                chunks = element.split(self.image_token)
-                for index, chunk in enumerate(chunks):
-                    if chunk:
-                        token_ids += tokenizer.encode(chunk, add_special_tokens=False)
-                    if index < len(chunks) - 1:
-                        token_ids.append(self.image_token_id)
+                token_ids += encode_image_prompt(tokenizer, element, self.image_token, self.image_token_id)
             else:
                 token_ids += super()._convert_elements_to_ids(tokenizer, [element])
         return token_ids

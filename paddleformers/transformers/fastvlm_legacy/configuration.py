@@ -39,6 +39,7 @@ class FastVLMConfig(Qwen2Config):
     ):
         super().__init__(**kwargs)
         self.mm_vision_tower = mm_vision_tower
+        self.image_size = int(mm_vision_tower.rsplit("_", 1)[-1])
         self.mm_hidden_size = mm_hidden_size
         self.mm_projector_type = mm_projector_type
         self.mm_patch_merge_type = mm_patch_merge_type
