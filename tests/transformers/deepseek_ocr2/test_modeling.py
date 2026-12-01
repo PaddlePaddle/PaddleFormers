@@ -578,7 +578,8 @@ class DeepseekOCR2ModelTest(ModelTesterMixin, GenerationTesterMixin, unittest.Te
                 self.hidden_size = hidden_size
 
             def forward(self, pixel_values):
-                return paddle.ones([pixel_values.shape[0], 1, self.hidden_size], dtype=pixel_values.dtype)
+                values = pixel_values.mean(axis=[1, 2, 3]).reshape([-1, 1, 1])
+                return values.expand([pixel_values.shape[0], 1, self.hidden_size])
 
         config = self.model_tester.get_config()
         model = DeepseekOCR2Model(config)
@@ -587,17 +588,22 @@ class DeepseekOCR2ModelTest(ModelTesterMixin, GenerationTesterMixin, unittest.Te
         model.projector = paddle.nn.Identity()
         model.eval()
 
-        image_pair = (paddle.ones([1, 3, 4, 4]), paddle.ones([1, 3, 4, 4]))
         input_ids = paddle.to_tensor([[3, 4, 5, 6], [7, 8, 9, 10]], dtype=paddle.int64)
 
-        for image_row in (0, 1):
-            with self.subTest(image_row=image_row):
+        for image_row, has_local in ((0, False), (1, False), (0, True), (1, True)):
+            with self.subTest(image_row=image_row, has_local=has_local):
+                model.clear_gradients()
+                image_pair = (
+                    paddle.full([1, 3, 4, 4], 2.0 if has_local else 0.0),
+                    paddle.ones([1, 3, 4, 4]),
+                )
                 images = [[], []]
                 crop_shapes = [[], []]
                 images_seq_mask = paddle.zeros([2, 4], dtype=paddle.bool)
                 images[image_row] = [image_pair]
                 crop_shapes[image_row] = [[1, 1]]
-                images_seq_mask[image_row, :3] = True
+                image_token_count = 3 if has_local else 2
+                images_seq_mask[image_row, :image_token_count] = True
 
                 with mock.patch.object(DeepseekV3Model, "forward", return_value=object()) as parent_forward:
                     model(
@@ -607,7 +613,22 @@ class DeepseekOCR2ModelTest(ModelTesterMixin, GenerationTesterMixin, unittest.Te
                         images_seq_mask=images_seq_mask,
                     )
 
-                self.assertEqual(parent_forward.call_args.kwargs["inputs_embeds"].shape, [2, 4, config.hidden_size])
+                embeds = parent_forward.call_args.kwargs["inputs_embeds"]
+                self.assertEqual(embeds.shape, [2, 4, config.hidden_size])
+                expected_views = [paddle.full([1, config.hidden_size], 2.0)] if has_local else []
+                expected_views.extend([paddle.ones([1, config.hidden_size]), model.view_seperator[None, :]])
+                np.testing.assert_array_equal(
+                    embeds[image_row, :image_token_count].numpy(), paddle.concat(expected_views).numpy()
+                )
+                embeds.sum().backward()
+                embedding = model.get_input_embeddings().weight
+                expected_grad = np.zeros(embedding.shape, dtype="float32")
+                remaining_ids = input_ids.numpy()[~images_seq_mask.numpy()]
+                np.add.at(expected_grad, remaining_ids, 1.0)
+                np.testing.assert_array_equal(embedding.grad.numpy(), expected_grad)
+                # The native compatibility implementation builds visual features
+                # under no_grad; this adaptation must not change that policy.
+                self.assertIsNone(model.view_seperator.grad)
 
     def test_model_forward_with_images(self):
         """Test forward pass with image inputs (vision branch active)."""

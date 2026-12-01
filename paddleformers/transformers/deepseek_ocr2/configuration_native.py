@@ -150,8 +150,17 @@ class DeepseekOcr2Config(PretrainedConfig):
     model_type = "deepseek_ocr2"
     sub_configs = {"vision_config": DeepseekOcr2VisionConfig, "text_config": DeepseekOcr2TextConfig}
 
+    @classmethod
+    def from_dict(cls, config_dict, **kwargs):
+        # Remote-code and native checkpoints share model_type, but not their schema.
+        if "text_config" not in config_dict:
+            from .configuration import DeepseekOCR2Config
+
+            return DeepseekOCR2Config.from_dict(config_dict, **kwargs)
+        return super().from_dict(config_dict, **kwargs)
+
     def __init__(
-        self, vision_config=None, text_config=None, image_token_id=128815, tie_word_embeddings=False, **kwargs
+        self, vision_config=None, text_config=None, image_token_id=128815, tie_word_embeddings=None, **kwargs
     ):
         self.vision_config = (
             DeepseekOcr2VisionConfig(**(vision_config or {}))
@@ -164,10 +173,17 @@ class DeepseekOcr2Config(PretrainedConfig):
             else text_config
         )
         self.image_token_id = image_token_id
-        tie_word_embeddings = kwargs.pop("tie_embedding", tie_word_embeddings) or self.text_config.tie_word_embeddings
+        tie_word_embeddings = kwargs.pop("tie_embedding", tie_word_embeddings)
+        if tie_word_embeddings is None:
+            tie_word_embeddings = self.text_config.tie_word_embeddings
         self.text_config.tie_word_embeddings = tie_word_embeddings
         kwargs.setdefault("architectures", ["DeepseekOcr2ForConditionalGeneration"])
         super().__init__(tie_word_embeddings=tie_word_embeddings, **kwargs)
+
+    def to_diff_dict(self, saving_file=False):
+        output = super().to_diff_dict(saving_file=saving_file)
+        output["text_config"]["tie_word_embeddings"] = self.text_config.tie_word_embeddings
+        return output
 
     def to_dict(self, saving_file=False):
         result = super().to_dict(saving_file=saving_file)

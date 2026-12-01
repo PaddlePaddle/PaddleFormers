@@ -74,9 +74,18 @@ def register_multimodel_keys(multimodel_key: ModelKeys, *, exist_ok: bool = Fals
     _MULTIMODEL_KEY_REGISTRY[model_dtype] = multimodel_key
 
 
-def get_multimodel_target_modules(model_type: Optional[str]) -> Optional[Union[ModelKeys, MultiModelKeys]]:
+def get_multimodel_target_modules(
+    model_type: Optional[str], config=None
+) -> Optional[Union[ModelKeys, MultiModelKeys]]:
     if not model_type:
         return None
+    if model_type == "deepseek_ocr2" and hasattr(config, "text_config"):
+        return MultiModelKeys(
+            model_dtype=model_type,
+            llm=["model.language_model", "lm_head"],
+            aligner=["model.multi_modal_projector", "model.view_separator"],
+            vision="model.vision_tower",
+        )
     return _MULTIMODEL_KEY_REGISTRY.get(model_type)
 
 
@@ -84,7 +93,7 @@ def get_multimodel_lora_target_modules(model, target_modules, freeze_config):
 
     model_type = model.config.model_type
 
-    multimodel_keys = get_multimodel_target_modules(model_type)
+    multimodel_keys = get_multimodel_target_modules(model_type, model.config)
     if not multimodel_keys:
         logger.warning(
             f"No MultiModelKeys registered for {model_type}. "
@@ -139,7 +148,7 @@ def freeze_model_parameters(model, freeze_config):
         return
     model_type = model.config.model_type
 
-    multimodel_keys = get_multimodel_target_modules(model_type)
+    multimodel_keys = get_multimodel_target_modules(model_type, model.config)
     if not multimodel_keys:
         logger.warning(
             f"No MultiModelKeys registered for {model_type}. "
@@ -281,8 +290,8 @@ register_multimodel_keys(
 register_multimodel_keys(
     MultiModelKeys(
         model_dtype=MLLMModelMapping.deepseek_ocr2,
-        aligner="projector",
-        llm=["model", "lm_head"],
-        vision=["sam_model", "qwen2_model"],
+        aligner=["model.projector", "model.view_seperator"],
+        llm=["model.embed_tokens", "model.layers", "model.norm", "lm_head"],
+        vision=["model.sam_model", "model.qwen2_model"],
     )
 )

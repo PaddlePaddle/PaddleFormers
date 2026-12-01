@@ -678,7 +678,7 @@ def run_sft(
     if data_args.dataset_type != "pretrain":
         if "VL" in model_args.stage:
             cur_mm_collate_fn = mm_collate_fn
-            if model_config.model_type == "deepseek_ocr2":
+            if model_config.model_type == "deepseek_ocr2" and not hasattr(model_config, "text_config"):
                 cur_mm_collate_fn = mm_collate_fn_ds_ocr2
             data_collator = partial(
                 cur_mm_collate_fn,

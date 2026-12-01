@@ -192,16 +192,16 @@ class MlpProjector(nn.Module):
         if self.cfg.get("token_pooling", False):
             batch_size, wxh, channels = x.shape
             w = h = int(wxh**0.5)
-            x = x.view(batch_size, w, h, channels)
+            x = x.reshape([batch_size, w, h, channels])
             x = x.permute(0, 3, 1, 2)
             patches = x.unfold(2, 2, 2).unfold(3, 2, 2)
-            batch_size, channels, h_patches, w_patches, _, _ = patches.size()
+            batch_size, channels, h_patches, w_patches, _, _ = patches.shape
             # Concatenate along the channel dimension
-            patches = patches.contiguous().view(batch_size, channels, h_patches * w_patches, -1)
+            patches = patches.reshape([batch_size, channels, h_patches * w_patches, -1])
 
             # Pass through the linear layer
             patches = patches.permute(0, 2, 1, 3).contiguous()
-            patches = patches.view(batch_size, h_patches * w_patches, channels * 4)
+            patches = patches.reshape([batch_size, h_patches * w_patches, channels * 4])
 
             x = self.token_pooling_layer(patches)
 
@@ -487,7 +487,7 @@ def get_abs_pos_sam(abs_pos, tgt_size):
 
     dtype = abs_pos.dtype
 
-    src_size = abs_pos.size(1)
+    src_size = abs_pos.shape[1]
 
     if src_size != tgt_size:
         old_pos_embed = abs_pos.permute(0, 3, 1, 2)
@@ -637,7 +637,7 @@ class ImageEncoderViT(nn.Module):
         x = self.patch_embed(x)
         if self.pos_embed is not None:
             # x = x + self.pos_embed
-            x = x + get_abs_pos_sam(self.pos_embed, x.size(1))
+            x = x + get_abs_pos_sam(self.pos_embed, x.shape[1])
 
         for blk in self.blocks:
             x = blk(x)
@@ -774,15 +774,15 @@ class Attention(nn.Module):
         if self.use_rel_pos:
             rel_h, rel_w = add_decomposed_rel_pos(q, self.rel_pos_h, self.rel_pos_w, (H, W), (H, W))
 
-        q = q.view(B, self.num_heads, H * W, -1)
-        k = k.view(B, self.num_heads, H * W, -1)
-        v = v.view(B, self.num_heads, H * W, -1)
+        q = q.reshape([B, self.num_heads, H * W, -1])
+        k = k.reshape([B, self.num_heads, H * W, -1])
+        v = v.reshape([B, self.num_heads, H * W, -1])
 
         attention_interface = ALL_ATTENTION_FUNCTIONS[self._attn_implementation]
         if self.use_rel_pos:
-            rel_h = rel_h.view(B, self.num_heads, rel_h.size(1), rel_h.size(2), rel_h.size(3))
-            rel_w = rel_w.view(B, self.num_heads, rel_w.size(1), rel_w.size(2), rel_w.size(3))
-            attn_bias = (rel_h + rel_w).view(B, self.num_heads, rel_h.size(2), rel_h.size(3) * rel_w.size(4))
+            rel_h = rel_h.reshape([B, self.num_heads, rel_h.shape[1], rel_h.shape[2], rel_h.shape[3]])
+            rel_w = rel_w.reshape([B, self.num_heads, rel_w.shape[1], rel_w.shape[2], rel_w.shape[3]])
+            attn_bias = (rel_h + rel_w).reshape([B, self.num_heads, rel_h.shape[2], rel_h.shape[3] * rel_w.shape[4]])
             x, _ = attention_interface(
                 self,
                 query=q,
@@ -805,7 +805,7 @@ class Attention(nn.Module):
                 is_causal=False,
             )
 
-        x = x.view(B, H, W, -1)
+        x = x.reshape([B, H, W, -1])
 
         x = self.proj(x)
 
@@ -831,8 +831,8 @@ def window_partition(x: paddle.Tensor, window_size: int) -> Tuple[paddle.Tensor,
         x = F.pad(x, (0, 0, 0, pad_w, 0, pad_h))
     Hp, Wp = H + pad_h, W + pad_w
 
-    x = x.view(B, Hp // window_size, window_size, Wp // window_size, window_size, C)
-    windows = x.permute(0, 1, 3, 2, 4, 5).contiguous().view(-1, window_size, window_size, C)
+    x = x.reshape([B, Hp // window_size, window_size, Wp // window_size, window_size, C])
+    windows = x.transpose([0, 1, 3, 2, 4, 5]).reshape([-1, window_size, window_size, C])
     return windows, (Hp, Wp)
 
 
@@ -853,8 +853,8 @@ def window_unpartition(
     Hp, Wp = pad_hw
     H, W = hw
     B = windows.shape[0] // (Hp * Wp // window_size // window_size)
-    x = windows.view(B, Hp // window_size, Wp // window_size, window_size, window_size, -1)
-    x = x.permute(0, 1, 3, 2, 4, 5).contiguous().view(B, Hp, Wp, -1)
+    x = windows.reshape([B, Hp // window_size, Wp // window_size, window_size, window_size, -1])
+    x = x.transpose([0, 1, 3, 2, 4, 5]).reshape([B, Hp, Wp, -1])
 
     if Hp > H or Wp > W:
         x = x[:, :H, :W, :].contiguous()
@@ -1354,6 +1354,10 @@ class DeepseekOCR2Model(DeepseekV3Model):
         embed_std = 1 / paddle.sqrt(paddle.tensor(n_embed, dtype=paddle.float32))
         self.view_seperator = nn.Parameter(paddle.randn(n_embed) * embed_std)
 
+    def _encode_vision_view(self, pixels):
+        features = self.projector(self.qwen2_model(self.sam_model(pixels)))
+        return features.reshape([-1, features.shape[-1]])
+
     def forward(
         self,
         input_ids: paddle.LongTensor = None,
@@ -1376,7 +1380,6 @@ class DeepseekOCR2Model(DeepseekV3Model):
             inputs_embeds = self.get_input_embeddings()(input_ids).astype(self.get_input_embeddings().weight.dtype)
 
         sam_model = getattr(self, "sam_model", None)
-        qwen2_model = getattr(self, "qwen2_model", None)
 
         if (
             sam_model is not None
@@ -1414,33 +1417,25 @@ class DeepseekOCR2Model(DeepseekV3Model):
 
                     has_local_patches = paddle.sum(patches).item() != 0
                     with paddle.no_grad():
+                        # Keep the producer and consumer in the same branch.
+                        # A Tensor condition must not leak a branch-local value
+                        # into a second independently converted conditional.
                         if has_local_patches:
-                            local_features_1 = sam_model(patches)
-                            local_features_2 = qwen2_model(local_features_1)
-                            local_features = self.projector(local_features_2)
-
-                        global_features_1 = sam_model(image_ori)
-                        global_features_2 = qwen2_model(global_features_1)
-                        global_features = self.projector(global_features_2)
-
-                        n_dim = global_features.shape[-1]
-                        global_features = global_features.view(-1, n_dim)
-
-                        if has_local_patches:
-                            n_dim2 = local_features.shape[-1]
-                            local_features = local_features.view(-1, n_dim2)
+                            local_features = self._encode_vision_view(patches)
+                            global_features = self._encode_vision_view(image_ori)
                             global_features = paddle.cat(
                                 [local_features, global_features, self.view_seperator[None, :]], dim=0
                             )
                         else:
+                            global_features = self._encode_vision_view(image_ori)
                             global_features = paddle.cat([global_features, self.view_seperator[None, :]], dim=0)
 
                         images_in_this_batch.append(global_features)
 
-                if images_in_this_batch:
-                    images_in_this_batch = paddle.cat(images_in_this_batch, dim=0)
-                    inputs_embeds[idx].masked_scatter_(
-                        images_seq_mask[idx].astype(paddle.bool).unsqueeze(-1), images_in_this_batch
+                if len(images_in_this_batch) > 0:
+                    row_features = paddle.cat(images_in_this_batch, dim=0)
+                    inputs_embeds[idx] = inputs_embeds[idx].masked_scatter(
+                        images_seq_mask[idx].astype(paddle.bool).unsqueeze(-1), row_features
                     )
 
         if position_ids is None:

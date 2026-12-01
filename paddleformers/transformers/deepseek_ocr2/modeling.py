@@ -344,6 +344,8 @@ class DeepseekOcr2CausalLMOutputWithPast(CausalLMOutputWithPast):
 
 @dataclass
 class DeepseekOcr2ModelOutputWithPooling(BaseModelOutputWithPooling):
+    # Each image can have a different number of local crops.
+    pooler_output: list[paddle.Tensor] = None
     local_last_hidden_state: paddle.Tensor = None
 
 

@@ -458,11 +458,6 @@ class AutoConfig(PretrainedConfig):
         if resolved_model_type is not None:
             config_dict["model_type"] = resolved_model_type
         if "model_type" in config_dict:
-            # Historical remote-code checkpoints used the same model_type but a flat text config.
-            if config_dict["model_type"] == "deepseek_ocr2" and "text_config" not in config_dict:
-                from ..deepseek_ocr2.configuration import DeepseekOCR2Config
-
-                return DeepseekOCR2Config.from_dict(config_dict, **kwargs)
             try:
                 config_class = CONFIG_MAPPING[config_dict["model_type"]]
             except KeyError:

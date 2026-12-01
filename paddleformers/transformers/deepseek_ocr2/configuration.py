@@ -102,6 +102,7 @@ class DeepseekOCR2Config(DeepseekV3Config):
         use_configurable_router=True,
         **kwargs,
     ):
+        kwargs.setdefault("architectures", ["DeepseekOCR2ForCausalLM"])
         super().__init__(scoring_func=scoring_func, topk_method=topk_method, **kwargs)
         self.use_configurable_router = use_configurable_router
         self.aux_loss_alpha = aux_loss_alpha
