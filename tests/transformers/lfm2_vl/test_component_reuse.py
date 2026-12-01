@@ -51,7 +51,7 @@ def test_siglip_padding_mask_is_preserved_with_common_attention():
     config = get_config().vision_config
     config._attn_implementation = "flashmask"
     layer = Siglip2Attention(config).eval()
-    assert layer.config._attn_implementation == "sdpa"
+    assert layer.config._attn_implementation == "eager"
     assert config._attn_implementation == "flashmask"
     hidden = paddle.randn([1, 4, config.hidden_size])
     mask = paddle.to_tensor([[[[0.0, 0.0, -1e9, -1e9]]]])

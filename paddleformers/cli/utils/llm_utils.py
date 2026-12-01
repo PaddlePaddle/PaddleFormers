@@ -144,14 +144,16 @@ def get_lora_target_modules(model):
         ]
     elif model.config.model_type in ("lfm2", "lfm2_vl"):
         target_modules = [
-            ".*in_proj.*",
+            ".*b_proj.*",
+            ".*c_proj.*",
+            ".*x_proj.*",
             ".*out_proj.*",
             ".*q_proj.*",
             ".*k_proj.*",
             ".*v_proj.*",
-            ".*w1.*",
-            ".*w2.*",
-            ".*w3.*",
+            ".*gate_proj.*",
+            ".*up_proj.*",
+            ".*down_proj.*",
             ".*patch_embedding.*",
             ".*linear_1.*",
             ".*linear_2.*",

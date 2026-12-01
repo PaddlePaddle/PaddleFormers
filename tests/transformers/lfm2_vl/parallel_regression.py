@@ -19,20 +19,20 @@ Run from the repository root:
 """
 
 import json
+import os
+import tempfile
 
 import numpy as np
 import paddle
 from paddle.distributed import fleet
 from paddle.distributed.fleet.layers.mpu.random import model_parallel_random_seed
-from paddle.distributed.fleet.utils.sequence_parallel_utils import (
-    register_sequence_parallel_allreduce_hooks,
-)
 
+from paddleformers.trainer.trainer_callback import SPGradSyncCallback
 from paddleformers.transformers.lfm2.configuration import Lfm2Config
 from paddleformers.transformers.lfm2.modeling import Lfm2ForCausalLM
 
 
-def worker():
+def worker(directory):
     strategy = fleet.DistributedStrategy()
     strategy.hybrid_configs = {"dp_degree": 1, "mp_degree": 2, "pp_degree": 1, "sharding_degree": 1}
     fleet.init(is_collective=True, strategy=strategy)
@@ -57,20 +57,17 @@ def worker():
                 _attn_implementation="eager",
             )
             reference = Lfm2ForCausalLM(Lfm2Config(**common)).train()
-            parallel = Lfm2ForCausalLM(
-                Lfm2Config(**common, tensor_model_parallel_size=2, sequence_parallel=sequence_parallel)
+            checkpoint = os.path.join(directory, f"reference_sp{sequence_parallel}_tied{tied}")
+            reference.save_pretrained(checkpoint, save_checkpoint_format="flex_checkpoint")
+            paddle.distributed.barrier()
+            parallel = Lfm2ForCausalLM.from_pretrained(
+                checkpoint,
+                config=Lfm2Config(**common, tensor_model_parallel_size=2, sequence_parallel=sequence_parallel),
+                load_checkpoint_format="flex_checkpoint",
             ).train()
-            state = reference.state_dict()
-            with paddle.no_grad():
-                for name, parameter in parallel.named_parameters():
-                    source = state[name]
-                    if getattr(parameter, "is_distributed", False):
-                        source = source.chunk(2, axis=parameter.split_axis)[rank]
-                    parameter.set_value(source)
-            if sequence_parallel:
-                register_sequence_parallel_allreduce_hooks(
-                    parallel, accumulation_steps=2, fuse_sequence_parallel_allreduce=False
-                )
+            # Exercise the same accumulation/master-grad aware callback as Trainer,
+            # including head-shared Q/K norm weights when SP is disabled.
+            grad_sync = SPGradSyncCallback(parallel)
             ids = paddle.to_tensor([[1, 2, 3, 4, 5, 6, 7, 8], [9, 10, 11, 12, 13, 14, 15, 16]])
             mask = paddle.to_tensor([[1, 1, 1, 1, 1, 1, 1, 1], [0, 0, 1, 1, 1, 1, 1, 1]])
             for _ in range(2):
@@ -80,6 +77,7 @@ def worker():
                 logits_diff = float((actual - expected).abs().max())
                 expected.square().mean().backward()
                 actual.square().mean().backward()
+            grad_sync.on_optimizer_begin(None, None, None)
             reference_parameters = dict(reference.named_parameters())
             max_gradient_diff = 0.0
             for name, parameter in parallel.named_parameters():
@@ -91,6 +89,14 @@ def worker():
                     parameter.grad.numpy(), expected.numpy(), atol=3e-5, rtol=3e-4, err_msg=name
                 )
                 max_gradient_diff = max(max_gradient_diff, float((parameter.grad - expected).abs().max()))
+            exported = checkpoint + "_tp2_export"
+            parallel.save_pretrained(exported, save_checkpoint_format="flex_checkpoint")
+            paddle.distributed.barrier()
+            restored = Lfm2ForCausalLM.from_pretrained(
+                exported, config=Lfm2Config(**common), load_checkpoint_format="flex_checkpoint"
+            )
+            for name, value in reference.state_dict().items():
+                np.testing.assert_array_equal(restored.state_dict()[name].numpy(), value.numpy(), err_msg=name)
             print(
                 json.dumps(
                     {
@@ -112,4 +118,5 @@ if __name__ == "__main__":
         raise RuntimeError(
             "This regression requires two CUDA devices; CPU/Gloo does not implement Fleet's calc-stream collectives."
         )
-    paddle.distributed.spawn(worker, nprocs=2, backend="nccl")
+    with tempfile.TemporaryDirectory() as directory:
+        paddle.distributed.spawn(worker, args=(directory,), nprocs=2, backend="nccl")

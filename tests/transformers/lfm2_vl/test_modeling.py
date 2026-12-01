@@ -206,7 +206,12 @@ class Lfm2VlModelTest(unittest.TestCase):
         allowed = np.zeros([1, 1, 5, 5], dtype=bool)
         allowed[:, :, :2, :2] = np.tril(np.ones([2, 2], dtype=bool))
         allowed[:, :, 2:, 2:] = np.tril(np.ones([3, 3], dtype=bool))
-        for mask_args in ({"attn_mask_startend_row_indices": indices}, {"attention_mask": paddle.to_tensor(allowed)}):
+        for mask_args in (
+            {"attn_mask_startend_row_indices": indices},
+            {"attention_mask": paddle.to_tensor(allowed)},
+            {"attention_mask": paddle.to_tensor(allowed, dtype="float32")},
+            {"attention_mask": paddle.to_tensor(np.where(allowed, 0.0, -1e6), dtype="float32")},
+        ):
             actual = model(input_ids=ids, position_ids=positions, **mask_args).logits
             np.testing.assert_allclose(actual.numpy(), expected.numpy(), atol=1e-5, rtol=1e-5)
             actual.sum().backward()
@@ -425,7 +430,56 @@ class Lfm2VlModelTest(unittest.TestCase):
             for kind in ("lfm2", "lfm2_vl")
         ]
         self.assertEqual(targets[0], targets[1])
-        self.assertIn(".*in_proj.*", targets[0])
+        for name in ("b_proj", "c_proj", "x_proj", "gate_proj", "up_proj", "down_proj"):
+            self.assertIn(f".*{name}.*", targets[0])
+        from paddleformers.peft import LoRAConfig, LoRAModel
+
+        base = Lfm2VlForConditionalGeneration(get_config())
+        model = LoRAModel(base, LoRAConfig(r=2, lora_alpha=4, target_modules=get_lora_target_modules(base)))
+        model.mark_only_lora_as_trainable()
+        ids = paddle.to_tensor([[1, 7, 2, 3]])
+        model(
+            input_ids=ids,
+            labels=paddle.to_tensor([[1, -100, 2, 3]]),
+            use_cache=False,
+            pixel_values=paddle.randn([1, 4, 12]),
+            pixel_attention_mask=paddle.ones([1, 4], dtype="int64"),
+            spatial_shapes=paddle.to_tensor([[2, 2]]),
+        ).loss.backward()
+        for part in ("b_proj", "c_proj", "x_proj", "gate_proj", "up_proj", "down_proj", "patch_embedding"):
+            gradients = [p.grad for n, p in model.named_parameters() if part in n and "lora_B" in n]
+            self.assertTrue(gradients, part)
+            self.assertTrue(all(g is not None and bool(paddle.isfinite(g).all()) for g in gradients), part)
+            self.assertGreater(sum(float(g.abs().sum()) for g in gradients), 0, part)
+
+    def test_default_parallel_degree_and_legacy_rope(self):
+        from paddleformers.transformers.lfm2.modeling import Lfm2ForCausalLM
+
+        config = get_config().text_config
+        config.tensor_model_parallel_size = -1
+        model = Lfm2ForCausalLM(config)
+        self.assertEqual(model(input_ids=paddle.to_tensor([[1, 2, 3]])).logits.shape, [1, 3, 128])
+        config = Lfm2Config(rope_parameters={"type": "linear", "factor": 2.0})
+        self.assertEqual(config.rope_parameters["rope_type"], "linear")
+
+    def test_shortconv_sharded_checkpoint_metadata(self):
+        from paddleformers.transformers.lfm2.modeling import Lfm2DepthwiseConv1D
+
+        conv = Lfm2DepthwiseConv1D(4, 4, 3, groups=4)
+        conv.weight.is_distributed = True
+        with mock.patch("paddleformers.transformers.lfm2.modeling.build_sharded_state_dict") as build:
+            conv.sharded_state_dict("model.layers.0.conv.conv.")
+        self.assertEqual(build.call_args.args[1], {"weight": 0, "bias": 0})
+        self.assertEqual(build.call_args.args[2], "model.layers.0.conv.conv.")
+
+    def test_flashmask_vision_uses_eager_padding_mask(self):
+        from paddleformers.transformers.lfm2_vl.modeling import Siglip2Attention
+
+        config = get_config().vision_config
+        config._attn_implementation = "flashmask"
+        attention = Siglip2Attention(config)
+        self.assertEqual(attention.config._attn_implementation, "eager")
+        self.assertEqual(config._attn_implementation, "flashmask")
 
     def test_processor_rejects_image_token_without_image(self):
         processor = object.__new__(Lfm2VlProcessor)

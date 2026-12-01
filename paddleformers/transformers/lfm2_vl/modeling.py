@@ -51,6 +51,14 @@ class Lfm2VlCausalLMOutputWithPast(CausalLMOutputWithPast):
     image_hidden_states: paddle.Tensor | None = None
 
 
+def _merge_image_embeddings(inputs_embeds, image_mask, image_features):
+    # The caller validates the image-token count. Use the same functional
+    # replacement as Transformers, avoiding Boolean indexed assignment through
+    # a view and retaining gradients to both text and image embeddings.
+    expanded_mask = image_mask.unsqueeze(-1).expand_as(inputs_embeds)
+    return inputs_embeds.masked_scatter(expanded_mask, image_features)
+
+
 class Siglip2VisionEmbeddings(nn.Layer):
     def __init__(self, config):
         super().__init__()
@@ -72,18 +80,20 @@ class Siglip2VisionEmbeddings(nn.Layer):
         resized_batch = []
         max_length = pixel_values.shape[1]
         for batch_index in range(spatial_shapes.shape[0]):
-            height, width = [int(item) for item in spatial_shapes[batch_index].tolist()]
+            height = spatial_shapes[batch_index, 0]
+            width = spatial_shapes[batch_index, 1]
             resized = F.interpolate(
                 position_embeddings.astype("float32"),
-                size=[height, width],
+                size=spatial_shapes[batch_index],
                 mode="bilinear",
                 align_corners=False,
                 antialias=True,
             )
             resized = resized.reshape([position_embeddings.shape[1], height * width]).transpose([1, 0])
             resized = resized.astype(patch_embeds.dtype)
-            if height * width < max_length:
-                resized = paddle.concat([resized, resized[0:1].expand([max_length - height * width, -1])], axis=0)
+            # The padded sequence contains every image patch; a zero-length
+            # expansion handles unpadded samples without a Python condition.
+            resized = paddle.concat([resized, resized[0:1].expand([max_length - height * width, -1])], axis=0)
             resized_batch.append(resized)
         return patch_embeds + paddle.stack(resized_batch)
 
@@ -93,8 +103,9 @@ class Siglip2Attention(SiglipAttention):
         config = deepcopy(config)
         if config._attn_implementation == "flashmask":
             # Shared SigLIP's flashmask indices describe a full square, but NaFlex
-            # batches have padded patches. Keep their additive padding mask with SDPA.
-            config._attn_implementation = "sdpa"
+            # batches have padded patches. Use eager to preserve the padding mask
+            # on devices/dtypes without a compatible flash-attention kernel.
+            config._attn_implementation = "eager"
         super().__init__(config)
         self.q_proj = GeneralLinear.create(
             config.hidden_size, config.hidden_size, has_bias=True, linear_type="default"
@@ -297,8 +308,9 @@ class Lfm2VlModel(Lfm2VlPreTrainedModel):
         feature_lengths = pixel_attention_mask.astype("int64").sum(axis=1)
         image_features = []
         for image_index in range(outputs.last_hidden_state.shape[0]):
-            feature_length = int(feature_lengths[image_index])
-            height, width = [int(item) for item in spatial_shapes[image_index].tolist()]
+            feature_length = feature_lengths[image_index]
+            height = spatial_shapes[image_index, 0]
+            width = spatial_shapes[image_index, 1]
             features = outputs.last_hidden_state[image_index, :feature_length]
             features = features.reshape([1, height, width, -1])
             features = self.multi_modal_projector(features).reshape([-1, self.config.text_config.hidden_size])
@@ -334,10 +346,7 @@ class Lfm2VlModel(Lfm2VlPreTrainedModel):
                 raise ValueError(
                     f"Image tokens and features do not match: {int(image_mask.sum())} versus {image_features.shape[0]}"
                 )
-            flat_embeddings = inputs_embeds.reshape([-1, inputs_embeds.shape[-1]])
-            flat_mask = image_mask.flatten()
-            flat_embeddings[flat_mask] = image_features
-            inputs_embeds = flat_embeddings.reshape(inputs_embeds.shape)
+            inputs_embeds = _merge_image_embeddings(inputs_embeds, image_mask, image_features)
         outputs = self.language_model(
             attention_mask=attention_mask,
             position_ids=position_ids,

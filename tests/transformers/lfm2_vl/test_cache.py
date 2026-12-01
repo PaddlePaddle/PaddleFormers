@@ -12,24 +12,22 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import unittest
+from itertools import product
 from unittest.mock import patch
 
 import numpy as np
 import paddle
-import pytest
 
 from paddleformers.transformers.lfm2.modeling import (
     Lfm2ForCausalLM,
     Lfm2HybridConvCache,
 )
 from paddleformers.transformers.lfm2_vl.modeling import Lfm2VlForConditionalGeneration
+from tests.transformers.lfm2_vl.test_modeling import get_config
 
-from .test_modeling import get_config
 
-
-@pytest.mark.parametrize("layer_types", [["conv", "full_attention", "conv"], ["conv"] * 3, ["full_attention"] * 3])
-@pytest.mark.parametrize("kernel_size,bias,prefix_length", [(1, False, 1), (3, True, 1), (3, False, 4)])
-def test_cached_continuation_matches_full_forward(layer_types, kernel_size, bias, prefix_length):
+def check_cached_continuation_matches_full_forward(layer_types, kernel_size, bias, prefix_length):
     config = get_config().text_config
     config.layer_types = layer_types
     config.conv_L_cache = kernel_size
@@ -83,7 +81,7 @@ def test_cached_continuation_matches_full_forward(layer_types, kernel_size, bias
         assert all(value is None for value in cache.conv_states)
 
 
-def test_multimodal_generate_reuses_vision_and_returns_same_tokens():
+def check_multimodal_generate_reuses_vision_and_returns_same_tokens():
     config = get_config()
     config.text_config._attn_implementation = "eager"
     model = Lfm2VlForConditionalGeneration(config).eval()
@@ -105,11 +103,26 @@ def test_multimodal_generate_reuses_vision_and_returns_same_tokens():
     np.testing.assert_array_equal(cached.numpy(), uncached.numpy())
 
 
-def test_cache_rejects_unsupported_packed_decode_instead_of_leaking_documents():
-    model = Lfm2ForCausalLM(get_config().text_config).eval()
-    with pytest.raises(ValueError, match="packed training"):
-        model(
-            input_ids=paddle.to_tensor([[1, 2]]),
-            use_cache=True,
-            attn_mask_startend_row_indices=paddle.to_tensor([[[1, 2]]], dtype="int32"),
-        )
+class Lfm2CacheTest(unittest.TestCase):
+    def test_cached_continuation_matches_full_forward(self):
+        layer_types = [["conv", "full_attention", "conv"], ["conv"] * 3, ["full_attention"] * 3]
+        settings = [(1, False, 1), (3, True, 1), (3, False, 4)]
+        for layers, (kernel_size, bias, prefix_length) in product(layer_types, settings):
+            with self.subTest(layers=layers, kernel_size=kernel_size, bias=bias, prefix_length=prefix_length):
+                check_cached_continuation_matches_full_forward(layers, kernel_size, bias, prefix_length)
+
+    def test_multimodal_generate_reuses_vision_and_returns_same_tokens(self):
+        check_multimodal_generate_reuses_vision_and_returns_same_tokens()
+
+    def test_cache_rejects_unsupported_packed_decode_instead_of_leaking_documents(self):
+        model = Lfm2ForCausalLM(get_config().text_config).eval()
+        with self.assertRaisesRegex(ValueError, "packed training"):
+            model(
+                input_ids=paddle.to_tensor([[1, 2]]),
+                use_cache=True,
+                attn_mask_startend_row_indices=paddle.to_tensor([[[1, 2]]], dtype="int32"),
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

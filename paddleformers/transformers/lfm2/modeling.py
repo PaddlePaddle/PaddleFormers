@@ -19,6 +19,9 @@ import paddle.nn.functional as F
 from paddle import nn
 from paddle.distributed.fleet.utils import recompute
 from paddle.distributed.fleet.utils.sequence_parallel_utils import ScatterOp
+from paddle.distributed.flex_checkpoint.dcp.sharded_weight import (
+    build_sharded_state_dict,
+)
 
 from ...nn.attention.interface import ALL_ATTENTION_FUNCTIONS
 from ...nn.criterion.interface import CriterionLayer
@@ -27,7 +30,6 @@ from ...nn.linear import Linear as GeneralLinear
 from ...nn.lm_head import LMHead
 from ...nn.mlp import MLP
 from ...nn.norm import Norm as GeneralNorm
-from ...utils.masking_utils import _gen_from_sparse_attn_mask_indices
 from ..cache_utils import DynamicCache
 from ..llama.modeling import LlamaRotaryEmbedding, apply_rotary_pos_emb
 from ..masking_utils import create_causal_mask_and_row_indices
@@ -82,7 +84,7 @@ class Lfm2Attention(nn.Layer):
         self.num_key_value_groups = self.num_heads // self.num_key_value_heads
         self.head_dim = getattr(config, "head_dim", config.hidden_size // self.num_heads)
         self.scaling = self.head_dim**-0.5
-        degree = config.tensor_model_parallel_size
+        degree = max(config.tensor_model_parallel_size, 1)
         if self.num_heads % degree or self.num_key_value_heads % degree:
             raise ValueError("LFM2 attention and KV heads must be divisible by tensor_model_parallel_size")
         self.q_proj = GeneralLinear.create(
@@ -108,25 +110,21 @@ class Lfm2Attention(nn.Layer):
         self.num_heads //= degree
         self.num_key_value_heads //= degree
         self.q_layernorm = GeneralNorm.create(
-            config=config, norm_type="rms_norm", hidden_size=self.head_dim, has_bias=False, norm_eps=config.norm_eps
+            config=config,
+            norm_type="rms_norm",
+            hidden_size=self.head_dim,
+            has_bias=False,
+            norm_eps=config.norm_eps,
+            input_is_parallel=degree > 1,
         )
         self.k_layernorm = GeneralNorm.create(
-            config=config, norm_type="rms_norm", hidden_size=self.head_dim, has_bias=False, norm_eps=config.norm_eps
+            config=config,
+            norm_type="rms_norm",
+            hidden_size=self.head_dim,
+            has_bias=False,
+            norm_eps=config.norm_eps,
+            input_is_parallel=degree > 1,
         )
-        if degree > 1:
-            from paddle.distributed import fleet
-
-            group = fleet.get_hybrid_communicate_group().get_model_parallel_group()
-
-            def sum_head_gradients(gradient):
-                # Q/K norm weights are shared across sharded heads, even without SP.
-                # Reduce the incoming gradient, not the accumulated .grad buffer.
-                gradient = gradient.clone()
-                paddle.distributed.all_reduce(gradient, group=group)
-                return gradient
-
-            self.q_layernorm.weight.register_hook(sum_head_gradients)
-            self.k_layernorm.weight.register_hook(sum_head_gradients)
 
     def forward(
         self, hidden_states, cos, sin, attention_mask=None, attn_mask_startend_row_indices=None, past_key_values=None
@@ -165,13 +163,22 @@ class Lfm2Attention(nn.Layer):
         return self.out_proj(output)
 
 
+class Lfm2DepthwiseConv1D(nn.Conv1D):
+    """Channel-sharded convolution with flex checkpoint load/save metadata."""
+
+    def sharded_state_dict(self, structured_name_prefix=""):
+        if getattr(self.weight, "is_distributed", False):
+            return build_sharded_state_dict(self.state_dict(), {"weight": 0, "bias": 0}, structured_name_prefix)
+        return super().sharded_state_dict(structured_name_prefix)
+
+
 class Lfm2ShortConv(nn.Layer):
     def __init__(self, config, layer_idx):
         super().__init__()
         self.layer_idx = layer_idx
         self.config = config
         self.kernel_size = config.conv_L_cache
-        degree = config.tensor_model_parallel_size
+        degree = max(config.tensor_model_parallel_size, 1)
         if config.hidden_size % degree:
             raise ValueError("ShortConv hidden_size must be divisible by tensor_model_parallel_size")
         channels = config.hidden_size // degree
@@ -186,7 +193,7 @@ class Lfm2ShortConv(nn.Layer):
         self.x_proj = GeneralLinear.create(
             config.hidden_size, config.hidden_size, has_bias=config.conv_bias, config=config, tp_plan="colwise"
         )
-        self.conv = nn.Conv1D(
+        self.conv = Lfm2DepthwiseConv1D(
             channels,
             channels,
             self.kernel_size,
@@ -204,7 +211,13 @@ class Lfm2ShortConv(nn.Layer):
         )
 
     def forward(
-        self, hidden_states, attention_mask=None, packed_mask=None, past_key_values=None, sequence_length=None
+        self,
+        hidden_states,
+        attention_mask=None,
+        packed_mask=None,
+        past_key_values=None,
+        sequence_length=None,
+        attn_mask_startend_row_indices=None,
     ):
         sequence_length = hidden_states.shape[1] if sequence_length is None else sequence_length
         if attention_mask is not None:
@@ -237,7 +250,7 @@ class Lfm2ShortConv(nn.Layer):
                 None if self.conv.bias is None else self.conv.bias.astype("float32"),
                 groups=values.shape[1],
             ).astype(values_dtype)
-        elif packed_mask is None:
+        elif packed_mask is None and attn_mask_startend_row_indices is None:
             values = F.conv1d(
                 values.astype("float32"),
                 self.conv.weight.astype("float32"),
@@ -251,9 +264,26 @@ class Lfm2ShortConv(nn.Layer):
             # exactly once; do not convolve across concatenated documents.
             length = values.shape[-1]
             result = paddle.zeros_like(values, dtype="float32")
-            allowed = packed_mask if packed_mask.dtype == paddle.bool else packed_mask >= 0
+            indices = attn_mask_startend_row_indices
+            if indices is not None and indices.ndim == 3:
+                indices = indices.unsqueeze(-1)
+            if indices is None:
+                allowed = packed_mask
+                if allowed.dtype != paddle.bool:
+                    # Accept binary 0/1 masks as well as additive 0/-inf masks.
+                    allowed = paddle.where(paddle.any(allowed > 0), allowed > 0, allowed >= 0)
             for lag in range(min(self.kernel_size, length)):
-                valid = paddle.diagonal(allowed[:, 0], offset=-lag, axis1=-2, axis2=-1).unsqueeze(1)
+                if indices is None:
+                    valid = paddle.diagonal(allowed[:, 0], offset=-lag, axis1=-2, axis2=-1).unsqueeze(1)
+                else:
+                    # Only K diagonals are needed by ShortConv, not an S x S mask.
+                    bounds = indices[:, :1, : length - lag]
+                    rows = paddle.arange(lag, length, dtype=indices.dtype)
+                    valid = rows < bounds[..., 0]
+                    if bounds.shape[-1] in (2, 4):
+                        valid = valid | (rows >= bounds[..., 1])
+                    if bounds.shape[-1] == 4:
+                        valid = valid & ((rows < bounds[..., 2]) | (rows >= bounds[..., 3]))
                 shifted = values[:, :, : length - lag].astype("float32") * valid.astype("float32")
                 shifted = F.pad(shifted, [lag, 0])
                 weight = self.conv.weight[:, 0, self.kernel_size - 1 - lag].astype("float32").reshape([1, -1, 1])
@@ -312,14 +342,30 @@ class Lfm2DecoderLayer(nn.Layer):
             )
         else:
             hidden_states = self.conv(
-                normalized, attention_mask, packed_mask, past_key_values, sequence_length=cos.shape[1]
+                normalized,
+                attention_mask,
+                packed_mask,
+                past_key_values,
+                sequence_length=cos.shape[1],
+                attn_mask_startend_row_indices=attn_mask_startend_row_indices,
             )
         hidden_states = residual + hidden_states
         return hidden_states + self.feed_forward(self.ffn_norm(hidden_states))
 
 
 class Lfm2PreTrainedModel(PretrainedModel):
-    transpose_weight_keys = ["q_proj", "k_proj", "v_proj", "out_proj", "in_proj", "w1", "w2", "w3"]
+    transpose_weight_keys = [
+        "q_proj",
+        "k_proj",
+        "v_proj",
+        "out_proj",
+        "b_proj",
+        "c_proj",
+        "x_proj",
+        "gate_proj",
+        "up_proj",
+        "down_proj",
+    ]
     config_class = Lfm2Config
     base_model_prefix = "model"
     supports_gradient_checkpointing = True
@@ -458,13 +504,11 @@ class Lfm2Model(Lfm2PreTrainedModel):
                 .expand([batch_size, -1])
             )
         cos, sin = self.rotary_emb(inputs_embeds, position_ids)
+        if attention_mask is not None and attention_mask.ndim == 4 and attention_mask.dtype != paddle.bool:
+            # The shared attention-mask builder expects visibility, not additive bias.
+            attention_mask = paddle.where(paddle.any(attention_mask > 0), attention_mask > 0, attention_mask >= 0)
         packed_mask = None
-        if attn_mask_startend_row_indices is not None:
-            indices = attn_mask_startend_row_indices
-            if indices.ndim == 3:
-                indices = indices.unsqueeze(-1)
-            packed_mask = _gen_from_sparse_attn_mask_indices(indices, inputs_embeds.dtype, is_causal=True)
-        elif attention_mask is not None and attention_mask.ndim == 4:
+        if attn_mask_startend_row_indices is None and attention_mask is not None and attention_mask.ndim == 4:
             packed_mask = attention_mask
         causal_mask, row_indices = create_causal_mask_and_row_indices(
             config=self.config,

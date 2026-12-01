@@ -17,6 +17,7 @@
 """LFM2 text configuration."""
 
 from ..configuration_utils import PretrainedConfig
+from ..modeling_rope_utils import rope_config_validation, standardize_rope_params
 
 
 class Lfm2Config(PretrainedConfig):
@@ -65,10 +66,13 @@ class Lfm2Config(PretrainedConfig):
         self.fuse_rms_norm = fuse_rms_norm
         self.use_cache = use_cache
         self.rope_theta = rope_theta
-        self.rope_parameters = rope_parameters or {"rope_type": "default", "rope_theta": rope_theta}
-        self.rope_theta = self.rope_parameters.get("rope_theta", rope_theta)
-        self.rope_parameters.setdefault("rope_theta", self.rope_theta)
-        self.rope_parameters.setdefault("rope_type", "default")
+        self.rope_parameters = rope_parameters if rope_parameters is not None else kwargs.pop("rope_scaling", None)
+        if self.rope_parameters is not None:
+            self.rope_parameters = dict(self.rope_parameters)
+            if "type" in self.rope_parameters:
+                self.rope_parameters.setdefault("rope_type", self.rope_parameters["type"])
+        standardize_rope_params(self, rope_theta=rope_theta)
+        rope_config_validation(self)
         self.conv_bias = conv_bias
         self.conv_L_cache = conv_L_cache
         self.block_auto_adjust_ff_dim = block_auto_adjust_ff_dim
