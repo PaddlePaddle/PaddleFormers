@@ -32,7 +32,7 @@ class CompareResultsTest(unittest.TestCase):
                 meta = {key: "same" for key in IDENTITY_KEYS}
                 meta.update(status="completed", steps=steps, median_ms=1.0)
                 (folder / "result.json").write_text(json.dumps(meta))
-                rows = [dict(step=i, loss=10.0 if i < 100 else 0.001) for i in range(steps)]
+                rows = [dict(step=i, loss=10.0 if i < 100 else 0.001, ms=1.0) for i in range(steps)]
                 (folder / "steps.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
                 (root / f"{mode}-{task}.log").write_text(
                     "Compiling subgraph with CINN backend" if mode == "cinn" else "dynamic"
@@ -51,6 +51,21 @@ class CompareResultsTest(unittest.TestCase):
             path.write_text(original.replace('"loss": 0.001', '"loss": 1.0'))
             with self.assertRaisesRegex(ValueError, "converged"):
                 compare(root, True)
+
+    def test_fixed_timing_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.fixture(root, 1000)
+            for mode in ("dynamic", "cinn"):
+                for task in ("train", "infer"):
+                    path = root / f"{mode}-{task}" / "steps.jsonl"
+                    rows = [json.loads(line) for line in path.read_text().splitlines()]
+                    for row in rows:
+                        row["ms"] = 3.0 if 50 <= row["step"] < 150 else 99.0
+                    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            report = compare(root)[0]
+            self.assertEqual(report["train"]["dynamic_ms"], 3.0)
+            self.assertEqual(report["infer"]["cinn_ms"], 3.0)
 
     def test_reject_loss_gradients_identity_and_missing_backend(self):
         with tempfile.TemporaryDirectory() as directory:
