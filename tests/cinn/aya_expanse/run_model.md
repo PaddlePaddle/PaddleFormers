@@ -34,3 +34,5 @@ Set `CHECKPOINT_DIR=/path/to/aya_expanse_originalwidth_fp16_2text`. The reposito
 | Weight file | Bytes | SHA256 |
 |---|---:|---|
 | `model.safetensors` | 2969593864 | `dce8fa5177ce38c108866043b994c12fb119db7d7a4190f1624181b445f9d0d2` |
+
+The uploaded file list and SHA256 values can be read from the [AI Studio checkpoint manifest](https://git.aistudio.baidu.com/api/v1/repos/sainalu/aya_expanse_originalwidth_fp16_2text/media/upload_manifest.json).
