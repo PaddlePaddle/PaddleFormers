@@ -76,7 +76,17 @@ def compare(root, convergence=False):
             argmax = [np.load(runs[m]["directory"] / "first_argmax.npy") for m in ("dynamic", "cinn")]
             require(np.array_equal(*argmax), "Initial greedy token mismatch")
             report[task].update(initial_sampled_logits_max_abs=maximum, all_position_argmax_equal=True)
-        times = [runs[m]["result"]["median_ms"] for m in ("dynamic", "cinn")]
+        times = []
+        for mode in ("dynamic", "cinn"):
+            rows = runs[mode]["rows"]
+            if len(rows) >= 150:
+                window = [r["ms"] for r in rows[50:150] if not r.get("warmup") and not r.get("gradient_diagnostic")]
+                require(len(window) == 100, "Missing fixed timing window")
+                require(np.isfinite(window).all() and min(window) > 0, "Invalid timing values")
+                times.append(float(np.median(window)))
+            else:
+                times.append(runs[mode]["result"]["median_ms"])
+        report[task]["timing_scope"] = "median steps 50..149" if len(rows) >= 150 else "short smoke; post-warmup"
         report[task].update(
             dynamic_ms=times[0],
             cinn_ms=times[1],
