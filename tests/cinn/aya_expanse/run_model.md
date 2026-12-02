@@ -12,3 +12,25 @@ RESULTS_DIR=/tmp/aya-expanse-cinn bash tests/cinn/aya_expanse/run_model_cinn.sh
 ```
 
 Use `TASK=train|infer`, `STEPS`, `WARMUP`, `LEARNING_RATE`, `TIMEOUT_S`, and `DEVICE=cpu` for bounded runs. GPU runs require physical GPU0; CPU supports dynamic mode only. External weights and data are intentionally excluded from the PR.
+
+## Verified AI Studio checkpoint
+
+This PR uses **`sainalu/aya_expanse_originalwidth_fp16_2text`**, uploaded and verified on 2026-12-02. It retains **2 text layers and 0 vision layers** at the original model width, with **FP16 checkpoint storage**. The weight bytes are the same as the recorded validation checkpoint.
+
+Download the complete checkpoint with the official AI Studio SDK:
+
+```bash
+python -m pip install aistudio-sdk
+```
+
+```python
+from aistudio_sdk.snapshot_download import snapshot_download
+
+snapshot_download(repo_id='sainalu/aya_expanse_originalwidth_fp16_2text', revision='master', local_dir='/path/to/aya_expanse_originalwidth_fp16_2text')
+```
+
+Set `CHECKPOINT_DIR=/path/to/aya_expanse_originalwidth_fp16_2text`. The repository includes the matching configuration, tokenizer/processor, `checkpoint_manifest.json` and `upload_manifest.json`. The PR's `asset_manifest.json` pins the uploaded manifest and weight hashes; its verifier rejects missing or changed files. The preprocessed training/evaluation NPZ data remains a separate external input, specified below through the data/resource environment variables.
+
+| Weight file | Bytes | SHA256 |
+|---|---:|---|
+| `model.safetensors` | 2969593864 | `dce8fa5177ce38c108866043b994c12fb119db7d7a4190f1624181b445f9d0d2` |
