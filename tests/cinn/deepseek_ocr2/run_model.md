@@ -1,40 +1,97 @@
-# deepseek_ocr2 图文 CINN 复现
+# DeepSeek-OCR-2 原生实现 CINN 复现
 
-用于框架测试的随机 tiny、FP32、关闭 TF32、单卡 batch1；20张训练/4张留出真实图片，类别 ID 数字 token 任务，不是原模型 caption/OCR/安全质量评测。模型结构和预处理固定在 run_model.py，运行生成 config/；不更换成完整模型。保留原模型视觉/projector no_grad，非全参数训练。视觉 Qwen 层、文本 attention 和 dense MLP 编译；SAM、MoE 和组装动态。关闭视觉 KV cache 避免反复追踪，config.get 留在 Python。图像192×192/patch4，144 query。
+[模型及 CINN PR #4866](https://github.com/PaddlePaddle/PaddleFormers/pull/4866)。
+本入口使用 `DeepseekOcr2ForConditionalGeneration` 原生实现，不再使用 legacy remote-code tiny 模型。
 
-## 环境与资产
+## 固定设置
 
-本地历史环境：V100S 32GB、Python3.10.20、Paddle3.5.0.dev20260722，commit 08de6be508389d5277b02e78fbc8742f1ed78160，编译 CUDA12.6，numpy1.26.4、Pillow12.3.0。安装相应 Paddle GPU 包及 PaddleFormers requirements。无 AMP、无分布式。
+- 对照 DeepSeek-OCR-2，文本 12→2 层（dense＋MoE）；SAM 12→1 层、视觉 Qwen2 24→1 层。保留首层 SAM window attention。
+- 文本 hidden=1280、dense FFN=6848、vocab=129280、heads=10；MoE 64 routed＋2 shared experts、top-6、expert FFN=896，不缩专家数。
+- SAM hidden=768、heads=12、output=256，downsample=[512,896]；视觉 Qwen2 hidden=896、FFN=4864、Q/KV heads=14/2，均与原生转换配置一致。
+- 630,875,520 个参数；共享随机初始 checkpoint 约 2.35 GiB，不是预训练或训练后权重。
+- 单张 V100S 32 GiB，FP32/eager、关闭 TF32，无 AMP/分布式；batch=1、seq=320、1024×1024 全局图，不生成 local crop。
+- 图像 token=128815，共 257 个图像位置（256 visual＋separator）。原生 SAM、视觉 Qwen2、projector、文本均参与训练；本输入未使用的 query_768_resolution.weight 单独列为预期无梯度，不冻结视觉塔。
+- ImageNet 固定 20 图类别 ID＋EOS next-token 子集拟合；AdamW lr=2e-5、weight_decay=0.01、全参数训练。
+- 动态图不调用 to_static；CINN 对顶层显式 Tensor 参数入口调用 `to_static(full_graph=False, backend="CINN")`，由 SOT 自动分图，不手选层、不设算子黑名单。
+- 两端共用同一初始权重、同一输入；推理是固定图文前向，无 cache/decode。
 
+## 环境和资源
 
-权重不上传、不下载，CHECKPOINT_DIR 中放 initial.pdparams 和 inference.pdparams，分别为历史随机初始权重和动态图10000步最终权重；两端训推各共用对应权重。asset_manifest.json 记录大小/SHA256，不匹配即失败。data/images24.npz 是固定真实 ImageNet 子集，来源列表见 images_manifest.json；仅用于此框架实验，使用须遵守原数据集使用条款。
+Python 3.10.20，Paddle 3.5.0.dev20260722 / commit `08de6be508389d5277b02e78fbc8742f1ed78160`，
+CUDA 12.6、cuDNN 9.5.1，Transformers 5.3.0，NumPy 1.26.4，Pillow 12.3.0。
+模型从当前 checkout 导入；实际环境、源码与输入哈希随每次运行保存。
+
+[星河模型库 53389](https://aistudio.baidu.com/modelsdetail/53389/space)：
+`cinn/deepseek_ocr2/native_depth_fp32_20261202/`，仅需 initial.pdparams、config.json、README.md。
+已发布并匿名全量回读验证 SHA256，下载地址固定到具体版本；资源条目见 asset_manifest.json。权重可下载不代表验收门槛通过。
+Tokenizer 来自固定上游版本，不改变词表矩阵大小。
+
+图片不再分发；持有合法 ImageNet 数据后，按 selection 重建固定 24 图（前 20 张用于训练），
+获取渠道与使用条款见 [ImageNet](https://www.image-net.org/download.php)。
 
 ## 运行
 
 ```bash
-export CINN_RESOURCE_DIR=/path/to/deepseek_ocr2-resources
-export CHECKPOINT_DIR=/path/to/local-weights
 export PYTHON_BIN=/path/to/python
+export CHECKPOINT_DIR=/path/to/deepseek_ocr2-checkpoint
+export CINN_RESOURCE_DIR=/path/to/deepseek_ocr2-resources
+
+"$PYTHON_BIN" tests/cinn/deepseek_ocr2/prepare_data.py \
+  --train-archive /path/to/imagenet100.zip \
+  --val-archive /path/to/ILSVRC2012_img_val.tar \
+  --devkit /path/to/ILSVRC2012_devkit_t12.tar.gz \
+  --selection tests/cinn/deepseek_ocr2/image_selection.json \
+  --asset-manifest tests/cinn/deepseek_ocr2/asset_manifest.json \
+  --layout multimodal --output "$CINN_RESOURCE_DIR"
+"$PYTHON_BIN" tests/cinn/deepseek_ocr2/download_resources.py \
+  --checkpoint-dir "$CHECKPOINT_DIR" --resource-dir "$CINN_RESOURCE_DIR"
+"$PYTHON_BIN" tests/cinn/deepseek_ocr2/verify_assets.py \
+  --checkpoint-dir "$CHECKPOINT_DIR" --resource-dir "$CINN_RESOURCE_DIR"
+
+# 一轮：两端各 1000 步训练和 150 次独立推理
+"$PYTHON_BIN" tests/cinn/deepseek_ocr2/run_suite.py --output /path/to/new-results
+
+# 快速入口：各 20 步训练与独立推理
+export RESULTS_DIR=/path/to/new-smoke
 bash tests/cinn/deepseek_ocr2/run_model.sh
 bash tests/cinn/deepseek_ocr2/run_model_cinn.sh
-MODE=dynamic STEPS=10000 RESULTS_DIR=results/full bash tests/cinn/deepseek_ocr2/train.sh
-MODE=cinn STEPS=10000 RESULTS_DIR=results/full bash tests/cinn/deepseek_ocr2/train.sh
-MODE=dynamic RESULTS_DIR=results/infer1 bash tests/cinn/deepseek_ocr2/infer.sh
-MODE=cinn RESULTS_DIR=results/infer1 bash tests/cinn/deepseek_ocr2/infer.sh
+"$PYTHON_BIN" tests/cinn/deepseek_ocr2/compare_results.py "$RESULTS_DIR"
 ```
 
-两个快速入口分别用独立进程执行20步训练和固定前向推理。AdamW 学习率2e-5，其他参数按原脚本，不是零学习率；完整训练目标10000步。推理预热10/计时30，前后 GPU 同步，排除数据预处理/H2D 及首次编译，不是 generate。GPU_ID 默认0。重复运行指定新 RESULTS_DIR，拒绝覆盖。
+也可使用 `MODE=dynamic|cinn TASK=train|infer` 对应的 train.sh/infer.sh。
+不支持 RESUME，不覆盖已有目录，不保存最终权重或优化器。
 
-## 验证边界
+## 验收与计时
 
-CINN 显式 to_static，日志缺少 Compiling subgraph with CINN backend 则入口失败。训练 loss.jsonl 逐步记录，validation.jsonl 记录留出结果，gradients.npz 保存首步参数梯度；推理保存 logits.npy 及逐次计时 inference.json。原始子集拟合与泛化效果分开，不因短测跑通就宣称收敛。权重、日志和生成结果不提交 Git。
+实验前固定的本地门槛见 acceptance.json：采样 logits 最大差≤1e-4，
+前 20 步 loss / 首步采样梯度最大差≤1e-3；
+两端至少 1000 步，末 100 步 loss≤0.02、比首 100 步降低≥99%，尾段 MAE≤max(0.001, 动态尾均值×5%)。
+每个参数检查梯度存在且有限，视觉/文本/projector 均须有非零梯度。
+这些条件只说明固定子集拟合，不代表完整模型能力。
 
-本目录是历史已完成长跑脚本的可移植入口；交付回归只做20步及独立推理，不重新宣称执行全部长跑。吞吐提升=(动态 ms/CINNms-1)×100%，延迟下降=(1-CINNms/动态 ms)×100%。性能只代表当前 tiny 及编译范围。
+只取一轮，训练和推理均取 step50–149 的耗时中位数；前后 GPU 同步，
+排除下载、预处理、H2D、首步梯度诊断和预热编译。
+训练包含 forward/backward/AdamW，均释放梯度缓冲；推理重新加载初始权重，独立进程执行。
+吞吐提升=(动态耗时/CINN 耗时−1)×100%，训练 FPS=1000/ms（batch=1）。
+负收益如实保留，单轮不量化跨轮波动。原始 loss 图、逐步日志、config/代码/环境/资源哈希均输出到结果目录。
 
-2026-10-07 本地交付回归通过：两端各20步，loss 最大绝对差9.54e-7；共同权重独立推理 logits 最大差4.77e-6；34项首步梯度均保留，最大绝对差4.77e-7。未使用视觉特征缓存，本次仅为短程入口验证。
+旧 tiny / legacy / 分层编译结果只作历史记录，不视作当前原生入口验收。
 
-## Official repository entry
+## 原生视觉编码器的 SOT 回归
 
-2026-11-06 local entry regression on model source 223855c: both modes completed 20 updates and independent inference. Loss max difference 9.54e-7; 34 gradients retained, gradient max difference 4.77e-7; same-checkpoint logits max difference 4.77e-6. The existing frozen vision/projector scope is unchanged. This does not replace historical convergence evidence.
+本地 Paddle 构建中，视觉 Qwen2 子类的 super().forward 在 SOT 恢复执行时会错误绑定子类签名，报 num_patches 缺失。
+显式调用 Qwen2Model.forward 保留相同父类计算，不改变 mask、参数、权重或编译边界。
+最小动态图参考逐元素相同，CINN 训练模式的前向/全参数梯度回归通过；FastVLM、LFM2 的对应模块没有相同 super-forward 调用。
 
-Import PaddleFormers from this checkout. External resources are not included: set CINN_RESOURCE_DIR to the bundle containing assets/ and data/ listed in asset_manifest.json, and CHECKPOINT_DIR to the matching weights. Obtain the bundles from the contributor; public download links will be added later. Respect the source dataset license. Historical results above are not a new long-run acceptance of this checkout.
+```bash
+RUN_CINN_TESTS=1 OMP_NUM_THREADS=1 "$PYTHON_BIN" -m pytest -o addopts='' -q \
+  tests/transformers/deepseek_ocr2/test_native_cinn.py
+```
+
+## 2026-12-02 单轮结果
+
+修复后两端各 1000 步训练、150 次独立推理完成，数值与固定收敛门槛通过。
+末 100 步 loss 为 0.00018982 / 0.00019606，尾段 MAE=1.83e-5；只说明固定子集拟合。
+step50–149 中位数：推理 39.5052→40.4167 ms（吞吐 -2.26%），
+训练 173.1434→175.3498 ms（5.7756→5.7029 FPS，吞吐 -1.26%）。
+单轮未量化跨轮波动，不因收益为负而改计时窗口或更换初始权重。

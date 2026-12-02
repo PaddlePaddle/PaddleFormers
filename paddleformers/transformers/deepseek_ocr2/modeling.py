@@ -110,8 +110,15 @@ class DeepseekOcr2VisionEncoder(Qwen2Model):
         allowed = (col <= row) | ((row < num_patches) & (col < num_patches))
         mask = allowed.unsqueeze(0).unsqueeze(0).expand([inputs_embeds.shape[0], 1, length, length])
         positions = paddle.arange(length, dtype="int64").unsqueeze(0).expand([inputs_embeds.shape[0], -1])
-        return super().forward(
-            inputs_embeds=inputs_embeds, attention_mask=mask, position_ids=positions, use_cache=False, return_dict=True
+        # Explicit base dispatch preserves the parent signature when SOT resumes
+        # this overridden forward after a graph break. No tensor work is excluded.
+        return Qwen2Model.forward(
+            self,
+            inputs_embeds=inputs_embeds,
+            attention_mask=mask,
+            position_ids=positions,
+            use_cache=False,
+            return_dict=True,
         )
 
 

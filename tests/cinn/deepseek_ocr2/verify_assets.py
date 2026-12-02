@@ -12,20 +12,30 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import hashlib
+"""Fail before GPU allocation if checkpoint, config, or inputs do not match."""
+import argparse
 import json
-import os
-import sys
 from pathlib import Path
 
-root = Path(__file__).parent
-weights = Path(sys.argv[1])
-manifest = json.loads((root / "asset_manifest.json").read_text())
-for entry in manifest:
-    path = (weights if entry["kind"] == "weight" else Path(os.environ["CINN_RESOURCE_DIR"])) / entry["file"]
-    if not path.is_file():
-        raise FileNotFoundError(path)
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    if digest != entry["sha256"] or path.stat().st_size != entry["bytes"]:
-        raise ValueError(f"Asset mismatch: {path}")
-print("All checkpoint/data/config SHA256 checks passed.")
+from delivery_utils import sha256_file
+
+
+def verify_assets(checkpoint_dir, resource_dir):
+    entries = json.loads(Path(__file__).with_name("asset_manifest.json").read_text())
+    for entry in entries:
+        root = Path(checkpoint_dir) if entry["kind"] == "weight" else Path(resource_dir)
+        path = root / entry["file"]
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        if path.stat().st_size != entry["bytes"] or sha256_file(path) != entry["sha256"]:
+            raise ValueError(f"Asset mismatch: {path}")
+    return entries
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--checkpoint-dir", type=Path, required=True)
+    parser.add_argument("--resource-dir", type=Path, required=True)
+    args = parser.parse_args()
+    verify_assets(args.checkpoint_dir, args.resource_dir)
+    print("All checkpoint/config/tokenizer/data SHA256 checks passed.")
