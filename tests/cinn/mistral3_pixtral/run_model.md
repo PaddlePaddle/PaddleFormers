@@ -1,82 +1,135 @@
-# mistral3_pixtral 图文 CINN 复现
+# Mistral3 / Pixtral 图文 CINN 测试
 
-用于框架测试的随机 tiny、FP32、关闭 TF32、单卡 batch1；20张训练/4张留出真实图片，类别 ID 数字 token 任务，不是原模型 caption/OCR/安全质量评测。模型结构和预处理固定在 run_model.py，运行生成 config/；不更换成完整模型。视觉 transformer 层和文本 decoder 层编译，外层 shape 处理/projector/图文组装动态，非全图。图像24×24。
+模型与 CINN 脚本同属 [PR #4591](https://github.com/PaddlePaddle/PaddleFormers/pull/4591)。
+本入口使用原宽度缩层模型，替换旧 tiny 入口；旧结果只作为历史记录，不与新配置混用。
 
-## 环境与资产
+## 固定配置
 
-本地历史环境：V100S 32GB、Python3.10.20、Paddle3.5.0.dev20260722，commit 08de6be508389d5277b02e78fbc8742f1ed78160，编译 CUDA12.6，numpy1.26.4、Pillow12.3.0。安装相应 Paddle GPU 包及 PaddleFormers requirements。无 AMP、无分布式。
+| 项目 | 本次设置 |
+|---|---|
+| 参考模型 | Mistral-Small-3.1-24B-Instruct-2503 |
+| 文本 / 视觉层数 | 40 → 1 / 24 → 1 |
+| 文本 hidden / FFN / vocab | 5120 / 32768 / 131072，均未缩减 |
+| 文本 Query / KV heads / head_dim | 32 / 8 / 128 |
+| 视觉 hidden / FFN / heads / patch | 1024 / 4096 / 16 / 14 |
+| 参数量 / 初始权重 | 1,950,972,928 / FP32 约 7.27 GiB |
+| 输入 | batch=1，128 tokens，实际图片 224×224；原处理器 longest_edge=1540 |
+| 训练 | 全参数 AdamW，lr=2e-5，weight_decay=0.01；1000 steps |
+| 数据 | ImageNet 固定 20 张训练图片，类别 ID＋EOS next-token 子集拟合 |
+| 精度 | FP32、eager attention、TF32 关闭；无 AMP、无分布式 |
+| CINN | 顶层显式参数 wrapper，`to_static(full_graph=False, backend="CINN")`，SOT 自动分图 |
+| 推理 | 相同初始权重上的固定图文前向；不是 KV cache / decode / 自由生成 |
 
+动态图不调用 `to_static`。CINN 不手选 decoder 层、不设算子黑名单、不冻结视觉塔；
+配置对象的纯 Python `get` 访问使用实例级 `not_to_static`，不改变模型张量运算。
+SOT 自动分图不等于所有算子进入一个静态大图。日志必须出现真实 CINN 编译标记。
 
-权重不随代码仓库提交，按下方链接下载后在 CHECKPOINT_DIR 中放 initial.pdparams 和 inference.pdparams，分别为历史随机初始权重和动态图10000步最终权重；两端训推各共用对应权重。asset_manifest.json 记录大小/SHA256，不匹配即失败。data/images24.npz 是固定真实 ImageNet 子集，来源列表见 images_manifest.json；仅用于此框架实验，使用须遵守原数据集使用条款。
+权重是复现框架测试的随机初始权重，不是预训练权重，也不是训练后的最终权重。
+训练、推理、动态图和 CINN 四种运行均加载同一份 `initial.pdparams`。
+本入口不保存最终权重或优化器断点；不支持 RESUME，不覆盖已有结果。
 
-## 运行
+## 环境
+
+历史基线：单张 V100S 32GB，Python 3.10.20，Paddle 3.5.0.dev20260722
+（commit `08de6be508389d5277b02e78fbc8742f1ed78160`，编译 CUDA 12.6，cuDNN 9.5.1），
+Transformers 5.3.0、NumPy 1.26.4、Pillow 12.3.0、SciPy 1.15.3。
+从当前 PaddleFormers checkout 导入模型，不使用另一份已安装源码。
+实际依赖版本、CUDA/cuDNN、GPU、代码和资源哈希写入每次运行的 `run.json`。
+显存峰值接近 30 GiB，应独占 32 GiB GPU；初始化权重与 CPU 加载还需要足够主机内存。
+
+## 获取资源
+
+[星河模型库](https://aistudio.baidu.com/modelsdetail/53385/space) 中使用
+`cinn/mistral3_pixtral/depth_only_fp32_20261118/`，不要使用旧 `checkpoint/` tiny 权重。
+仅需 `initial.pdparams`、`config.json` 和说明。仓库的 `asset_manifest.json`
+固定字节数与 SHA256；下载及加载前均校验，不需要星河 token。
+
+Tokenizer 与 processor 来自上游固定 revision
+`68faf511d618ef198fef186659617cfd2eb8e33a`，由下载脚本获取并校验。
+配置文件保留上游的 `torch_dtype` 元数据；测试显式使用 FP32，并检查所有参数 dtype。
+
+图片遵守 [ImageNet 使用条款](https://www.image-net.org/download.php)，本仓库不再分发图片。
+获得授权的源数据后，先在新目录重建固定 24 张子集（训练使用前 20 张，另 4 张不计入本次收敛指标）：
 
 ```bash
-export CINN_RESOURCE_DIR=/path/to/mistral3_pixtral-resources
-export CHECKPOINT_DIR=/path/to/local-weights
 export PYTHON_BIN=/path/to/python
-bash tests/cinn/mistral3_pixtral/run_model.sh
-bash tests/cinn/mistral3_pixtral/run_model_cinn.sh
-MODE=dynamic STEPS=10000 RESULTS_DIR=results/full bash tests/cinn/mistral3_pixtral/train.sh
-MODE=cinn STEPS=10000 RESULTS_DIR=results/full bash tests/cinn/mistral3_pixtral/train.sh
-MODE=dynamic RESULTS_DIR=results/infer1 bash tests/cinn/mistral3_pixtral/infer.sh
-MODE=cinn RESULTS_DIR=results/infer1 bash tests/cinn/mistral3_pixtral/infer.sh
-```
+export CINN_RESOURCE_DIR=/path/to/new-mistral3-resources
+export CHECKPOINT_DIR=/path/to/mistral3-checkpoint
 
-两个快速入口分别用独立进程执行20步训练和固定前向推理。AdamW 学习率2e-5，其他参数按原脚本，不是零学习率；完整训练目标10000步。推理预热10/计时30，前后 GPU 同步，排除数据预处理/H2D 及首次编译，不是 generate。GPU_ID 默认0。重复运行指定新 RESULTS_DIR，拒绝覆盖。
-
-## 验证边界
-
-CINN 显式 to_static，日志缺少 Compiling subgraph with CINN backend 则入口失败。训练 loss.jsonl 逐步记录，validation.jsonl 记录留出结果，gradients.npz 保存首步参数梯度；推理保存 logits.npy 及逐次计时 inference.json。原始子集拟合与泛化效果分开，不因短测跑通就宣称收敛。权重、日志和生成结果不提交 Git。
-
-本目录是历史已完成长跑脚本的可移植入口；交付回归只做20步及独立推理，不重新宣称执行全部长跑。吞吐提升=(动态 ms/CINNms-1)×100%，延迟下降=(1-CINNms/动态 ms)×100%。性能只代表当前 tiny 及编译范围。
-
-2026-10-07 本地交付回归通过：两端各20步，loss 最大绝对差2.38e-7；共同权重独立推理 logits 最大差1.67e-6；44项首步梯度均保留，最大绝对差2.01e-7。本次仅为短程入口验证。
-
-## Official repository entry
-
-2026-11-06 local entry regression on model source 2b3802f: both modes completed 20 updates and independent inference. Loss max difference 2.38e-7; 44 gradients retained, gradient max difference 2.01e-7; same-checkpoint logits max difference 1.67e-6. This does not replace historical convergence evidence.
-
-Import PaddleFormers from this checkout. External resources are not included: set CINN_RESOURCE_DIR to the bundle containing data/ listed in asset_manifest.json, and CHECKPOINT_DIR to the matching weights. This entry defines the tiny model configuration in run_model.py; it does not load external config or tokenizer files. Download checkpoints using the links below; rebuild the image data from licensed archives using the instructions below. Respect the source dataset license. Historical results above are not a new long-run acceptance of this checkout.
-
-## Rebuild the exact image test data
-
-The image subset comes from ImageNet/ILSVRC2012. Obtain authorized access under the
-[ImageNet terms](https://www.image-net.org/download.php); this PR does not redistribute
-image pixels. Checkpoints are public, and the sample filenames are included in this repository.
-No private contributor bundle is required if you have the matching source archives.
-
-The preparation script uses the original 1000-class labels and RGB short-edge-224 bilinear
-resize plus center crop. It reconstructs the historical NPZ serialization and checks the
-**original** size/SHA256 before saving; it never changes the reference hash or silently
-substitutes random images. Tested with NumPy 1.26.4, Pillow 12.3.0 and SciPy 1.15.3.
-
-```bash
-# Use a new output directory. Obtain these three archives through authorized access.
-pip install scipy
-export CINN_RESOURCE_DIR=/path/to/new-mistral3_pixtral-resources
-python tests/cinn/mistral3_pixtral/prepare_data.py \
+"$PYTHON_BIN" tests/cinn/mistral3_pixtral/prepare_data.py \
   --train-archive /path/to/imagenet100.zip \
   --val-archive /path/to/ILSVRC2012_img_val.tar \
   --devkit /path/to/ILSVRC2012_devkit_t12.tar.gz \
   --selection tests/cinn/mistral3_pixtral/image_selection.json \
   --asset-manifest tests/cinn/mistral3_pixtral/asset_manifest.json \
   --layout multimodal --output "$CINN_RESOURCE_DIR"
-# CHECKPOINT_DIR contains the public initial.pdparams and inference.pdparams.
-python tests/cinn/mistral3_pixtral/verify_assets.py "$CHECKPOINT_DIR"
+
+"$PYTHON_BIN" tests/cinn/mistral3_pixtral/download_resources.py \
+  --checkpoint-dir "$CHECKPOINT_DIR" --resource-dir "$CINN_RESOURCE_DIR"
+"$PYTHON_BIN" tests/cinn/mistral3_pixtral/verify_assets.py \
+  --checkpoint-dir "$CHECKPOINT_DIR" --resource-dir "$CINN_RESOURCE_DIR"
 ```
 
-Archive requirements: the training ZIP contains the `imagenet100/<WNID>/<filename>`
-paths listed in the selection JSON; validation uses the original ILSVRC2012 filenames.
-Missing or different source images fail explicitly. This preparation needs CPU only and
-is not a new convergence/performance evaluation.
+训练 ZIP 需要包含 selection 文件列出的 `imagenet100/<WNID>/<filename>`。
+准备脚本按历史 RGB resize/center crop 重建 NPZ；不匹配时应检查数据和依赖，不修改参考哈希。
+如代理导致下载缓慢，可在网络允许直连时给下载命令加 `--no-proxy`。
 
-## CINN checkpoint downloads
+## 执行
 
-Model library: [PaddleClas/Mistral-small-3.1](https://aistudio.baidu.com/modelsdetail/53385/space).
+```bash
+# 两端各 20 步训练与独立推理；各任务独立进程
+export RESULTS_DIR=/path/to/new-smoke-results
+bash tests/cinn/mistral3_pixtral/run_model.sh
+bash tests/cinn/mistral3_pixtral/run_model_cinn.sh
+"$PYTHON_BIN" tests/cinn/mistral3_pixtral/compare_results.py "$RESULTS_DIR"
 
-- [initial.pdparams](https://git.aistudio.baidu.com/api/v1/repos/PaddleClas/Mistral-small-3.1/media/cinn%2Fmistral3_pixtral%2Fcheckpoint%2Finitial.pdparams): common training initialization for dynamic and CINN runs.
-- [inference.pdparams](https://git.aistudio.baidu.com/api/v1/repos/PaddleClas/Mistral-small-3.1/media/cinn%2Fmistral3_pixtral%2Fcheckpoint%2Finference.pdparams): the same checkpoint must be used for both independent inference runs.
-- [checkpoint_manifest.json](https://git.aistudio.baidu.com/api/v1/repos/PaddleClas/Mistral-small-3.1/media/cinn%2Fmistral3_pixtral%2Fcheckpoint_manifest.json): file sizes, SHA256 and test scope.
+# 一轮完整验收：两端各 1000 步训练，各 150 次独立推理
+"$PYTHON_BIN" tests/cinn/mistral3_pixtral/run_suite.py --output /path/to/new-full-results
 
-Save the two weight files under `CHECKPOINT_DIR`. The existing `asset_manifest.json` pins their hashes; do not substitute other weights from the model library. These are framework-test checkpoints, not a new task-quality evaluation. The image data are separate and are not supplied by these weight downloads.
+# 单项入口
+MODE=dynamic STEPS=1000 RESULTS_DIR=/path/to/new-run bash tests/cinn/mistral3_pixtral/train.sh
+MODE=cinn STEPS=1000 RESULTS_DIR=/path/to/new-run bash tests/cinn/mistral3_pixtral/train.sh
+MODE=dynamic RESULTS_DIR=/path/to/new-infer bash tests/cinn/mistral3_pixtral/infer.sh
+MODE=cinn RESULTS_DIR=/path/to/new-infer bash tests/cinn/mistral3_pixtral/infer.sh
+```
+
+默认 GPU_ID=0。STEPS 包含预热更新；推理默认总计 150 次，预热 50 次。
+完整套件默认只跑一轮，训练和推理均在 step 50–149 取耗时中位数。
+如需评估重复波动，可显式指定 `--repeats 3`；后两轮训练各 150 步，最终对各轮中位数取均值。
+前后 GPU 同步，排除下载、预处理、H2D、首步梯度诊断及首次编译。
+训练包含 forward、loss、backward、AdamW；两端均释放梯度缓冲以控制显存。
+
+吞吐提升 = `(动态图耗时 / CINN 耗时 - 1) × 100%`，负值如实保留。
+batch=1 时训练 FPS = `1000 / step 耗时(ms)`，并非 tokens/s。
+
+## 验收与输出
+
+`acceptance.json` 固定本地测试门槛，不冒充官方通用标准：
+
+- 相同初始权重、输入、模型代码、环境和编译策略；动态图不得出现 CINN 编译标记。
+- 初始采样 logits、前 20 步 loss、首步采样梯度的最大绝对差分别不超过 1e-4；
+  所有参数梯度检查存在、有限，视觉/文本/projector 均须有非零梯度。
+- 两端至少 1000 步，末 100 步平均 loss ≤ 0.02，相对首 100 步降低至少 99%；
+  末 100 步 loss MAE ≤ max(0.001, 动态图末段均值的 5%)。
+- 这些条件只说明固定训练子集收敛，不是完整模型能力或泛化验收。
+
+输出包含逐步 `steps.jsonl`、初始 logits/梯度样本、环境和哈希、`comparison.json`、
+原始 loss 对比图 `loss_raw.png`，以及性能汇总 `status.json`。
+短测通过不代表长程收敛；历史分层编译数据不作为本入口的新验收结果。
+
+## 单轮参考结果（2026-12-02）
+
+上述 V100S 环境，动态图与 CINN 各完成 1000 步训练和 150 次独立推理。
+下表均取各自 step 50–149 的耗时中位数，非多轮平均；不据此宣称统计显著性。
+
+| 推理动态图 ms | 推理 CINN ms | 推理吞吐提升 | 训练动态图 FPS | 训练 CINN FPS | 训练吞吐提升 |
+|---:|---:|---:|---:|---:|---:|
+| 28.453 | 31.471 | -9.59% | 7.240 | 7.107 | -1.84% |
+
+训练耗时 138.127 → 140.714 ms/step；本轮没有测得加速，负值保留。
+两端末 100 步平均 loss 为 0.000748570 / 0.000755057，step 400–499 均值为
+0.247933334 / 0.248376297（日志 step 从 0 开始）。
+初始采样 logits 最大差 1.34e-5，首步采样梯度最大差 1.64e-7，
+前 20 步 loss 最大差 3.72e-5，满足上述本地验收门槛。
+
+![原始 loss 曲线对比](reference/loss_raw.png)

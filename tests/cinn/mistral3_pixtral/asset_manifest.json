@@ -2,14 +2,16 @@
   {
     "kind": "weight",
     "file": "initial.pdparams",
-    "bytes": 233429,
-    "sha256": "c03a637029bef256df7e4c09e2a4aab3e7a1faecbaa7edc31018e8122c51de9e"
+    "bytes": 7803895040,
+    "sha256": "4241377261e0e1c4eadda51449bd13f9eaa2512ce177189154014eca46750e74",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/PaddleClas/Mistral-small-3.1/media/cinn%2Fmistral3_pixtral%2Fdepth_only_fp32_20261118%2Finitial.pdparams?ref=57da2386da8b80a8c2bb26cdd47cbc3de2ca5d18"
   },
   {
     "kind": "weight",
-    "file": "inference.pdparams",
-    "bytes": 233429,
-    "sha256": "d10c081926462dad734a076c67b35474c7dcbd8b792a5f8e0cc012af6f3b6fe8"
+    "file": "config.json",
+    "bytes": 1504,
+    "sha256": "0e8d5c4b1a09e2e6e470bb88f220e4d03ef7e7c459d17f92db1985c2b1149de2",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/PaddleClas/Mistral-small-3.1/media/cinn%2Fmistral3_pixtral%2Fdepth_only_fp32_20261118%2Fconfig.json?ref=43e1abdd59e0f83f75b1d8be6a29f7456934de13"
   },
   {
     "kind": "asset",
@@ -22,5 +24,40 @@
     "file": "data/images_manifest.json",
     "bytes": 1655,
     "sha256": "784f3ae0ed49f00e284557d2a21a6b92829e6963ccc0d32df47cbc2b0a467267"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/tokenizer.json",
+    "url": "https://huggingface.co/mistralai/Mistral-Small-3.1-24B-Instruct-2503/resolve/68faf511d618ef198fef186659617cfd2eb8e33a/tokenizer.json",
+    "sha256": "b76085f9923309d873994d444989f7eb6ec074b06f25b58f1e8d7b7741070949",
+    "bytes": 17078037
+  },
+  {
+    "kind": "asset",
+    "file": "assets/tokenizer_config.json",
+    "url": "https://huggingface.co/mistralai/Mistral-Small-3.1-24B-Instruct-2503/resolve/68faf511d618ef198fef186659617cfd2eb8e33a/tokenizer_config.json",
+    "sha256": "85d2cc5ea2cddee01ddd36fe98a2eed62d85e78c8b049ea93ee0b2ae4c2c8e5e",
+    "bytes": 198120
+  },
+  {
+    "kind": "asset",
+    "file": "assets/preprocessor_config.json",
+    "url": "https://huggingface.co/mistralai/Mistral-Small-3.1-24B-Instruct-2503/resolve/68faf511d618ef198fef186659617cfd2eb8e33a/preprocessor_config.json",
+    "sha256": "0f1a312ed75c86bccdf65333b5b43507f597028d895dbb9cf9f16be9f87b52f1",
+    "bytes": 634
+  },
+  {
+    "kind": "asset",
+    "file": "assets/processor_config.json",
+    "url": "https://huggingface.co/mistralai/Mistral-Small-3.1-24B-Instruct-2503/resolve/68faf511d618ef198fef186659617cfd2eb8e33a/processor_config.json",
+    "sha256": "4ceef0d0cbf062ffd522d85fcbf5248c2db8659c589afcc47b2f26810e7d9a58",
+    "bytes": 189
+  },
+  {
+    "kind": "asset",
+    "file": "assets/special_tokens_map.json",
+    "url": "https://huggingface.co/mistralai/Mistral-Small-3.1-24B-Instruct-2503/resolve/68faf511d618ef198fef186659617cfd2eb8e33a/special_tokens_map.json",
+    "sha256": "c98562eff7be177aafa0bf23cacb9c86549aef1c4c60e91931bded3d70fe6f8f",
+    "bytes": 21449
   }
 ]

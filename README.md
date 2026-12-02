@@ -173,7 +173,7 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     <!-- VLM 分类 - 跨行合并开始 -->
     <tr>
       <td rowspan="8" style="vertical-align: top;">VLM</td>
-      <td>Mistral3</td>
+      <td>Mistral-Small-3.1</td>
       <td>mistralai/Mistral-Small-3.1-24B-Instruct-2503</td>
       <td>mistral3</td>
     </tr>
