@@ -32,3 +32,5 @@ Set `CHECKPOINT_DIR=/path/to/aya_vision_originalwidth_fp16_4text_2vision`. The r
 | Weight file | Bytes | SHA256 |
 |---|---:|---|
 | `model.safetensors` | 4287676320 | `e1ea41b4dc38d3f4023d0ca1222db5e0dafd09de32c6a4842cf8b30475047b10` |
+
+The uploaded file list and SHA256 values can be read from the [AI Studio checkpoint manifest](https://git.aistudio.baidu.com/api/v1/repos/sainalu/aya_vision_originalwidth_fp16_4text_2vis/media/upload_manifest.json).

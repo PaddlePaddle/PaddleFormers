@@ -494,9 +494,7 @@ class AyaVisionForConditionalGeneration(AyaVisionPreTrainedModel):
     def get_output_embeddings(self):
         return self.lm_head
 
-    def get_image_features(
-        self, pixel_values, vision_feature_layer=None, vision_feature_select_strategy=None
-    ):
+    def get_image_features(self, pixel_values, vision_feature_layer=None, vision_feature_select_strategy=None):
         return self.model.get_image_features(
             pixel_values=pixel_values,
             vision_feature_layer=vision_feature_layer,

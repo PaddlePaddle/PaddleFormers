@@ -1,3 +1,17 @@
+# Copyright (c) 2026 PaddlePaddle Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Run a bounded child process group with exclusive evidence files."""
 
 import argparse
@@ -41,6 +55,7 @@ def main():
         parser.error("child command required")
     args.log.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
+
     def interrupt(signum, frame):
         raise KeyboardInterrupt(f"watchdog received signal {signum}")
 
@@ -72,11 +87,16 @@ def main():
         finally:
             if process.poll() is None:
                 stop(process, args.grace_s)
-            report = {"command": command, "timeout_s": args.timeout_s, "timed_out": timed_out,
-                      "interrupted": interrupted, "child_returncode": process.returncode,
-                      "returncode": 124 if timed_out else process.returncode,
-                      "elapsed_s": time.monotonic() - started,
-                      "log": {"path": os.path.relpath(args.log, ROOT), "sha256": sha256(args.log)}}
+            report = {
+                "command": command,
+                "timeout_s": args.timeout_s,
+                "timed_out": timed_out,
+                "interrupted": interrupted,
+                "child_returncode": process.returncode,
+                "returncode": 124 if timed_out else process.returncode,
+                "elapsed_s": time.monotonic() - started,
+                "log": {"path": os.path.relpath(args.log, ROOT), "sha256": sha256(args.log)},
+            }
             write_json(args.status, report)
             print(f"PROCESS_DONE returncode={report['returncode']} seconds={report['elapsed_s']:.2f}", flush=True)
     raise SystemExit(report["returncode"])

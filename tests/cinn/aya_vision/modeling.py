@@ -1,18 +1,30 @@
+# Copyright (c) 2026 PaddlePaddle Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Strict original-weight loading and explicit multimodal compilation boundary."""
 
 import hashlib
-from copy import deepcopy
 import json
 import os
 import re
 import struct
 import sys
+from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
-
 from common import ROOT, sha256
-
 
 sys.path.insert(0, os.environ.get("PADDLEFORMERS_DIR", str(ROOT.parents[2])))
 
@@ -34,14 +46,17 @@ def mapping(config):
         match = re.fullmatch(r"([\w.]+)(\^T)? -> ([\w.]+)(?:,.*)?", statement)
         if match is None:
             raise ValueError(f"unsupported conversion statement: {statement}")
-        rules.append({"source": match.group(1), "target": match.group(3),
-                      "transpose": bool(match.group(2))})
+        rules.append({"source": match.group(1), "target": match.group(3), "transpose": bool(match.group(2))})
     return rules
 
 
 def load_model(checkpoint, source_metadata=None):
     import paddle
-    from paddleformers.transformers import AyaVisionConfig, AyaVisionForConditionalGeneration
+
+    from paddleformers.transformers import (
+        AyaVisionConfig,
+        AyaVisionForConditionalGeneration,
+    )
 
     checkpoint = Path(checkpoint)
     manifest_path = checkpoint / "checkpoint_manifest.json"
@@ -67,7 +82,10 @@ def load_model(checkpoint, source_metadata=None):
         expected["text_config"]["layer_types"] = expected["text_config"]["layer_types"][:4]
     if original != expected:
         raise ValueError("reduced config changed original dimensions, scaling or other non-layer settings")
-    if source_config["text_config"]["num_hidden_layers"] != 32 or source_config["vision_config"]["num_hidden_layers"] != 27:
+    if (
+        source_config["text_config"]["num_hidden_layers"] != 32
+        or source_config["vision_config"]["num_hidden_layers"] != 27
+    ):
         raise ValueError("unexpected original source layer counts")
     if original["model_type"] != "aya_vision":
         raise ValueError("expected actual Aya Vision checkpoint")
@@ -97,15 +115,18 @@ def load_model(checkpoint, source_metadata=None):
     rules = mapping(config)
     targets = {rule["target"] for rule in rules}
     if len(targets) != len(rules) or targets != set(parameters):
-        raise ValueError(f"Paddle mapping incomplete: missing={sorted(set(parameters) - targets)} "
-                         f"unexpected={sorted(targets - set(parameters))}")
+        raise ValueError(
+            f"Paddle mapping incomplete: missing={sorted(set(parameters) - targets)} "
+            f"unexpected={sorted(targets - set(parameters))}"
+        )
     weights = checkpoint / "model.safetensors"
     header, data_offset = checkpoint_header(weights)
     sources = set(header) - {"__metadata__"}
     needed = {rule["source"] for rule in rules}
     if needed != sources:
-        raise ValueError(f"HF mapping incomplete: missing={sorted(needed - sources)} "
-                         f"unexpected={sorted(sources - needed)}")
+        raise ValueError(
+            f"HF mapping incomplete: missing={sorted(needed - sources)} " f"unexpected={sorted(sources - needed)}"
+        )
     if not manifest.get("retained_tensor_bytes_verified"):
         raise ValueError("original byte-range provenance is required")
     if set(manifest["tensors"]) != sources:
@@ -144,10 +165,17 @@ def load_model(checkpoint, source_metadata=None):
                 if tensor is None or rule["transpose"]:
                     tensor = paddle.to_tensor(converted, dtype="float32")
                 loaded[rule["target"]] = tensor
-                records.append({**rule, "source_shape": entry["shape"],
-                                "paddle_shape": list(parameter.shape), "source_dtype": entry["dtype"],
-                                "compute_dtype": "float32", "original_sha256": digest,
-                                "loaded_fp32_sha256": hashlib.sha256(converted).hexdigest()})
+                records.append(
+                    {
+                        **rule,
+                        "source_shape": entry["shape"],
+                        "paddle_shape": list(parameter.shape),
+                        "source_dtype": entry["dtype"],
+                        "compute_dtype": "float32",
+                        "original_sha256": digest,
+                        "loaded_fp32_sha256": hashlib.sha256(converted).hexdigest(),
+                    }
+                )
     missing, unexpected = model.set_state_dict(loaded)
     if missing or unexpected:
         raise ValueError(f"strict Paddle load failed: {missing}, {unexpected}")
@@ -155,8 +183,9 @@ def load_model(checkpoint, source_metadata=None):
         raise ValueError("strict loading broke head sharing")
     if {str(parameter.dtype) for parameter in model.parameters()} != {"paddle.float32"}:
         raise ValueError("all parameters must compute in FP32")
-    buffers_before = {name: {"place": str(buffer.place), "dtype": str(buffer.dtype)}
-                      for name, buffer in model.named_buffers()}
+    buffers_before = {
+        name: {"place": str(buffer.place), "dtype": str(buffer.dtype)} for name, buffer in model.named_buffers()
+    }
     model.to(device=paddle.get_device())
     expected_place = str(next(iter(model.parameters())).place)
     buffers = {}
@@ -167,26 +196,42 @@ def load_model(checkpoint, source_metadata=None):
             raise ValueError("SigLIP position IDs must remain int64")
         if "inv_freq" in name and buffer.dtype != paddle.float32:
             raise ValueError("Cohere2 RoPE inverse frequency must remain float32")
-        buffers[name] = {"before": buffers_before[name], "place": str(buffer.place),
-                         "dtype": str(buffer.dtype), "shape": list(buffer.shape)}
+        buffers[name] = {
+            "before": buffers_before[name],
+            "place": str(buffer.place),
+            "dtype": str(buffer.dtype),
+            "shape": list(buffer.shape),
+        }
     if model.lm_head.weight is not model.model.language_model.embed_tokens.weight:
         raise ValueError("device migration broke tied output embedding")
-    report = {"strict_loading": True, "original_tensors": len(sources), "mapped_targets": len(records),
-              "all_source_tensor_hashes_verified": True, "head_shared": True,
-              "checkpoint_sha256": manifest["files"][weights.name]["sha256"],
-              "checkpoint_manifest_sha256": sha256(manifest_path),
-              "config_sha256": sha256(checkpoint / "config.json"),
-              "source_repo": manifest["source_repo"], "source_revision": manifest["source_revision"],
-              "attention_types": config.text_config.layer_types, "tensor_mapping": records,
-              "source_config_sha256": sha256(source_path), "source_index_sha256": sha256(source_index),
-              "all_checkpoint_file_hashes_verified": True,
-              "buffers": buffers, "all_buffer_places_verified": True,
-              "source_config_unchanged_except_prefix_layer_counts": True,
-              "original_source_dims": {"text": source_config["text_config"], "vision": source_config["vision_config"],
-                                       "downsample_factor": source_config["downsample_factor"],
-                                       "alignment_intermediate_size": source_config["alignment_intermediate_size"],
-                                       "vision_feature_layer": source_config["vision_feature_layer"]},
-              "parameter_count": sum(int(np.prod(parameter.shape)) for parameter in model.parameters())}
+    report = {
+        "strict_loading": True,
+        "original_tensors": len(sources),
+        "mapped_targets": len(records),
+        "all_source_tensor_hashes_verified": True,
+        "head_shared": True,
+        "checkpoint_sha256": manifest["files"][weights.name]["sha256"],
+        "checkpoint_manifest_sha256": sha256(manifest_path),
+        "config_sha256": sha256(checkpoint / "config.json"),
+        "source_repo": manifest["source_repo"],
+        "source_revision": manifest["source_revision"],
+        "attention_types": config.text_config.layer_types,
+        "tensor_mapping": records,
+        "source_config_sha256": sha256(source_path),
+        "source_index_sha256": sha256(source_index),
+        "all_checkpoint_file_hashes_verified": True,
+        "buffers": buffers,
+        "all_buffer_places_verified": True,
+        "source_config_unchanged_except_prefix_layer_counts": True,
+        "original_source_dims": {
+            "text": source_config["text_config"],
+            "vision": source_config["vision_config"],
+            "downsample_factor": source_config["downsample_factor"],
+            "alignment_intermediate_size": source_config["alignment_intermediate_size"],
+            "vision_feature_layer": source_config["vision_feature_layer"],
+        },
+        "parameter_count": sum(int(np.prod(parameter.shape)) for parameter in model.parameters()),
+    }
     return model, report
 
 
@@ -200,8 +245,9 @@ def graph_class():
             self.train() if model.training else self.eval()
 
         def forward(self, input_ids, pixel_values, attention_mask, position_ids):
-            outputs = self.model(input_ids, pixel_values, attention_mask, position_ids,
-                                 use_cache=False, return_dict=False)
+            outputs = self.model(
+                input_ids, pixel_values, attention_mask, position_ids, use_cache=False, return_dict=False
+            )
             return outputs[0], outputs[4]
 
     return MultimodalGraph
@@ -219,8 +265,9 @@ def loss_class():
         def forward(self, input_ids, pixel_values, attention_mask, position_ids, labels):
             logits, image_features = self.graph(input_ids, pixel_values, attention_mask, position_ids)
             shifted_labels = labels[:, 1:]
-            loss = paddle.nn.functional.cross_entropy(logits[:, :-1, :], shifted_labels,
-                                                       ignore_index=-100, reduction="sum")
+            loss = paddle.nn.functional.cross_entropy(
+                logits[:, :-1, :], shifted_labels, ignore_index=-100, reduction="sum"
+            )
             count = paddle.sum((shifted_labels != -100).astype("float32"))
             return loss / count
 
