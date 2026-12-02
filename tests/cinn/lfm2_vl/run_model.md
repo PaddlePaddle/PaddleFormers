@@ -1,42 +1,86 @@
-# lfm2_vl 图文 CINN 复现
+# LFM2-VL 原生实现 CINN 复现
 
-用于框架测试的随机 tiny、FP32、关闭 TF32、单卡 batch1；20张训练/4张留出真实图片，类别 ID 数字 token 任务，不是原模型 caption/OCR/安全质量评测。模型结构和预处理固定在 run_model.py，运行生成 config/；不更换成完整模型。视觉 encoder 层和文本层编译；位置插值、形状处理与图文组装动态。保留 conv/full_attention/conv 文本结构，图像16×16。
+[模型及 CINN PR #4865](https://github.com/PaddlePaddle/PaddleFormers/pull/4865)。
+本入口使用 `lfm2_vl.Lfm2VlForConditionalGeneration`，不以训练后权重作为推理起点。
 
-## 环境与资产
+## 固定设置
 
-本地历史环境：V100S 32GB、Python3.10.20、Paddle3.5.0.dev20260722，commit 08de6be508389d5277b02e78fbc8742f1ed78160，编译 CUDA12.6，numpy1.26.4、Pillow12.3.0。安装相应 Paddle GPU 包及 PaddleFormers requirements。无 AMP、无分布式。
+- 对照 LFM2-VL-450M（不是 LFM2.5），文本 16→3 层，保留 conv、conv、attention；视觉 12→1 层。
+- 文本 hidden=1024、FFN 配置=6656、vocab=65536、Q/KV heads=16/8、conv cache=3；视觉 hidden=768、FFN=3072、heads=12、patch=16；projector hidden=2560、downsample=2，均未缩减。
+- 139,496,064 个独立参数；共享随机初始 checkpoint 约 0.77 GiB（保存格式包含 tied embedding 的两个键），不是预训练或训练后权重。
+- 单张 V100S 32 GiB，FP32/eager、关闭 TF32，无 AMP/分布式；batch=1、seq=128。原生 processor 输出 pixel_values=[1,1024,768]，包含 patch padding/mask/spatial_shapes。
+- 使用原生 LFM2-VL processor 和固定上游预处理配置；图像 token=396，标签是类别 token＋EOS。
+- ImageNet 固定 20 图类别 ID＋EOS next-token 子集拟合；AdamW lr=2e-5、weight_decay=0.01、全参数训练。
+- 动态图不调用 to_static；CINN 对顶层显式 Tensor 参数入口调用 `to_static(full_graph=False, backend="CINN")`，由 SOT 自动分图，不手选层、不设算子黑名单。
+- 两端共用同一初始权重、同一输入；推理是固定图文前向，无 cache/decode。
 
+## 环境和资源
 
-权重不上传、不下载，CHECKPOINT_DIR 中放 initial.pdparams 和 inference.pdparams，分别为历史随机初始权重和动态图10000步最终权重；两端训推各共用对应权重。asset_manifest.json 记录大小/SHA256，不匹配即失败。data/images24.npz 是固定真实 ImageNet 子集，来源列表见 images_manifest.json；仅用于此框架实验，使用须遵守原数据集使用条款。
+Python 3.10.20，Paddle 3.5.0.dev20260722 / commit `08de6be508389d5277b02e78fbc8742f1ed78160`，
+CUDA 12.6、cuDNN 9.5.1，Transformers 5.3.0，NumPy 1.26.4，Pillow 12.3.0。
+模型从当前 checkout 导入；实际环境、源码与输入哈希随每次运行保存。
+
+[星河模型库 53390](https://aistudio.baidu.com/modelsdetail/53390/space)：
+`cinn/lfm2_vl/native_depth_fp32_20261202/`，仅需 initial.pdparams、config.json、README.md。
+已发布并匿名全量回读验证 SHA256，下载地址固定到具体版本；资源条目见 asset_manifest.json。权重可下载不代表收敛门槛通过。
+Tokenizer 来自固定上游版本，不改变词表矩阵大小。
+
+图片不再分发；持有合法 ImageNet 数据后，按 selection 重建固定 24 图（前 20 张用于训练），
+获取渠道与使用条款见 [ImageNet](https://www.image-net.org/download.php)。
 
 ## 运行
 
 ```bash
-export CINN_RESOURCE_DIR=/path/to/lfm2_vl-resources
-export CHECKPOINT_DIR=/path/to/local-weights
 export PYTHON_BIN=/path/to/python
+export CHECKPOINT_DIR=/path/to/lfm2_vl-checkpoint
+export CINN_RESOURCE_DIR=/path/to/lfm2_vl-resources
+
+"$PYTHON_BIN" tests/cinn/lfm2_vl/prepare_data.py \
+  --train-archive /path/to/imagenet100.zip \
+  --val-archive /path/to/ILSVRC2012_img_val.tar \
+  --devkit /path/to/ILSVRC2012_devkit_t12.tar.gz \
+  --selection tests/cinn/lfm2_vl/image_selection.json \
+  --asset-manifest tests/cinn/lfm2_vl/asset_manifest.json \
+  --layout multimodal --output "$CINN_RESOURCE_DIR"
+"$PYTHON_BIN" tests/cinn/lfm2_vl/download_resources.py \
+  --checkpoint-dir "$CHECKPOINT_DIR" --resource-dir "$CINN_RESOURCE_DIR"
+"$PYTHON_BIN" tests/cinn/lfm2_vl/verify_assets.py \
+  --checkpoint-dir "$CHECKPOINT_DIR" --resource-dir "$CINN_RESOURCE_DIR"
+
+# 一轮：两端各 1000 步训练和 150 次独立推理
+"$PYTHON_BIN" tests/cinn/lfm2_vl/run_suite.py --output /path/to/new-results
+
+# 快速入口：各 20 步训练与独立推理
+export RESULTS_DIR=/path/to/new-smoke
 bash tests/cinn/lfm2_vl/run_model.sh
 bash tests/cinn/lfm2_vl/run_model_cinn.sh
-MODE=dynamic STEPS=10000 RESULTS_DIR=results/full bash tests/cinn/lfm2_vl/train.sh
-MODE=cinn STEPS=10000 RESULTS_DIR=results/full bash tests/cinn/lfm2_vl/train.sh
-MODE=dynamic RESULTS_DIR=results/infer1 bash tests/cinn/lfm2_vl/infer.sh
-MODE=cinn RESULTS_DIR=results/infer1 bash tests/cinn/lfm2_vl/infer.sh
+"$PYTHON_BIN" tests/cinn/lfm2_vl/compare_results.py "$RESULTS_DIR"
 ```
 
-两个快速入口分别用独立进程执行20步训练和固定前向推理。AdamW 学习率2e-5，其他参数按原脚本，不是零学习率；完整训练目标10000步。推理预热10/计时30，前后 GPU 同步，排除数据预处理/H2D 及首次编译，不是 generate。GPU_ID 默认0。重复运行指定新 RESULTS_DIR，拒绝覆盖。
+也可使用 `MODE=dynamic|cinn TASK=train|infer` 对应的 train.sh/infer.sh。
+不支持 RESUME，不覆盖已有目录，不保存最终权重或优化器。
 
-## 验证边界
+## 验收与计时
 
-2026-11-26 组件复用调整：MLP 改用通用投影，ShortConv 的融合 `in_proj` 拆为对应的 B/C/X 三个投影。入口会无损转换历史 Paddle 权重的键名和投影形状，原资源文件与 SHA256 不变；拒绝恢复旧结构的 optimizer 状态。V100S 上完成 `--split` 模式两步 CINN 训练检查，不代表收敛或性能验收；下列性能数据仍是历史结果。
+实验前固定的本地门槛见 acceptance.json：采样 logits 最大差≤1e-4，
+前 20 步 loss / 首步采样梯度最大差≤1e-3；
+两端至少 1000 步，末 100 步 loss≤0.02、比首 100 步降低≥99%，尾段 MAE≤max(0.001, 动态尾均值×5%)。
+每个参数检查梯度存在且有限，视觉/文本/projector 均须有非零梯度。
+这些条件只说明固定子集拟合，不代表完整模型能力。
 
-CINN 显式 to_static，日志缺少 Compiling subgraph with CINN backend 则入口失败。训练 loss.jsonl 逐步记录，validation.jsonl 记录留出结果，gradients.npz 保存首步参数梯度；推理保存 logits.npy 及逐次计时 inference.json。原始子集拟合与泛化效果分开，不因短测跑通就宣称收敛。权重、日志和生成结果不提交 Git。
+只取一轮，训练和推理均取 step50–149 的耗时中位数；前后 GPU 同步，
+排除下载、预处理、H2D、首步梯度诊断和预热编译。
+训练包含 forward/backward/AdamW，均释放梯度缓冲；推理重新加载初始权重，独立进程执行。
+吞吐提升=(动态耗时/CINN 耗时−1)×100%，训练 FPS=1000/ms（batch=1）。
+负收益如实保留，单轮不量化跨轮波动。原始 loss 图、逐步日志、config/代码/环境/资源哈希均输出到结果目录。
 
-本目录是历史已完成长跑脚本的可移植入口；交付回归只做20步及独立推理，不重新宣称执行全部长跑。吞吐提升=(动态 ms/CINNms-1)×100%，延迟下降=(1-CINNms/动态 ms)×100%。性能只代表当前 tiny 及编译范围。
+旧 tiny / legacy / 分层编译结果只作历史记录，不视作当前原生入口验收。
 
-2026-10-07 本地交付回归通过：两端各20步，loss 最大绝对差9.54e-7；共同权重独立推理 logits 最大差1.79e-6；72项首步梯度均保留，最大绝对差1.43e-6。本次仅为短程入口验证。
+## 2026-12-02 单轮记录
 
-## Official repository entry
-
-2026-11-06 local entry regression on model source 14435de: both modes completed 20 updates and independent inference. Loss max difference 9.54e-7; 72 gradients retained, gradient max difference 1.43e-6; same-checkpoint logits max difference 1.79e-6. This does not replace historical convergence evidence.
-
-Import PaddleFormers from this checkout. External resources are not included: set CINN_RESOURCE_DIR to the bundle containing assets/ and data/ listed in asset_manifest.json, and CHECKPOINT_DIR to the matching weights. Obtain the bundles from the contributor; public download links will be added later. Respect the source dataset license. Historical results above are not a new long-run acceptance of this checkout.
+两端各 1000 步训练和 150 次独立推理已完成。初始采样 logits 最大差 1.56e-6，
+采样梯度最大差 4.29e-6，argmax 一致，前 20 步 loss 检查通过。
+末 100 步 loss 均值为 0.1540912 / 0.1540907，尚未达到 acceptance.json 的 0.02 门槛，
+run_suite 因此返回收敛未通过；不能将本次入口验证写成完整收敛验收。
+固定 step50–149 中位数：推理 10.7192→9.1174 ms（吞吐 +17.57%），
+训练 27.7686→25.7182 ms（吞吐 +7.97%）；只是一轮观测，不量化跨轮波动。
