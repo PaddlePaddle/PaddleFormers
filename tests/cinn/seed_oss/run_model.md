@@ -34,3 +34,5 @@ Set `CHECKPOINT_DIR=/path/to/seed_oss_originalwidth_bf16_2text`. The repository 
 | Weight file | Bytes | SHA256 |
 |---|---:|---|
 | `model.safetensors` | 5337355272 | `9b527fed8904c521e5afeac1d2a45ae16b216d175e62056f6c26ad570e804916` |
+
+The uploaded file list and SHA256 values can be read from the [AI Studio checkpoint manifest](https://git.aistudio.baidu.com/api/v1/repos/sainalu/seed_oss_originalwidth_bf16_2text/media/upload_manifest.json).

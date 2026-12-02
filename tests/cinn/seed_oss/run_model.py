@@ -1,3 +1,17 @@
+# Copyright (c) 2026 PaddlePaddle Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Strict Seed-OSS FP32 dynamic/CINN entry used by the model test PR."""
 import argparse
 import json
@@ -17,6 +31,7 @@ from common import checked_file, load_batches, sha256, write_json
 def load_model(checkpoint, training):
     import paddle
     from safetensors import safe_open
+
     from paddleformers.transformers import SeedOssConfig, SeedOssForCausalLM
 
     config = SeedOssConfig.from_pretrained(str(checkpoint))
@@ -33,7 +48,9 @@ def load_model(checkpoint, training):
     config.use_filtered_label_loss = False
     model = SeedOssForCausalLM(config)
     expected = model.state_dict()
-    transposed = tuple(f"{name}.weight" for name in ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"))
+    transposed = tuple(
+        f"{name}.weight" for name in ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
+    )
     loaded = {}
     with safe_open(str(checkpoint / "model.safetensors"), framework="numpy") as source:
         for name in source.keys():
@@ -46,7 +63,9 @@ def load_model(checkpoint, training):
     if "lm_head.weight" not in loaded and config.tie_word_embeddings:
         loaded["lm_head.weight"] = loaded["model.embed_tokens.weight"]
     if set(loaded) != set(expected):
-        raise ValueError(f"strict tensor mismatch: missing={set(expected)-set(loaded)}, extra={set(loaded)-set(expected)}")
+        raise ValueError(
+            f"strict tensor mismatch: missing={set(expected)-set(loaded)}, extra={set(loaded)-set(expected)}"
+        )
     model.set_state_dict(loaded)
     if {str(value.dtype) for value in model.parameters()} != {"paddle.float32"}:
         raise ValueError("FP32 parameters are required")
@@ -77,6 +96,7 @@ def main():
         os.environ[flag] = "true" if args.mode == "cinn" else "false"
     os.environ["NVIDIA_TF32_OVERRIDE"] = "0"
     import paddle
+
     paddle.set_device(args.device)
     paddle.set_default_dtype("float32")
     paddle.seed(args.seed)
@@ -90,10 +110,18 @@ def main():
 
     class Graph(paddle.nn.Layer):
         def __init__(self, wrapped):
-            super().__init__(); self.wrapped = wrapped
+            super().__init__()
+            self.wrapped = wrapped
+
         def forward(self, input_ids, attention_mask, position_ids, labels=None):
-            output = self.wrapped(input_ids=input_ids, attention_mask=attention_mask, position_ids=position_ids,
-                                  labels=labels, use_cache=False, return_dict=False)
+            output = self.wrapped(
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                labels=labels,
+                use_cache=False,
+                return_dict=False,
+            )
             return output[0]
 
     training = args.task == "train"
@@ -101,38 +129,69 @@ def main():
     graph.train() if training else graph.eval()
     if args.mode == "cinn":
         graph = paddle.jit.to_static(graph, full_graph=True)
-    optimizer = paddle.optimizer.AdamW(parameters=model.parameters(), learning_rate=args.learning_rate,
-                                       weight_decay=0.0) if training else None
+    optimizer = (
+        paddle.optimizer.AdamW(parameters=model.parameters(), learning_rate=args.learning_rate, weight_decay=0.0)
+        if training
+        else None
+    )
     inputs = []
-    names = ("input_ids", "attention_mask", "position_ids", "labels") if training else ("input_ids", "attention_mask", "position_ids")
+    names = (
+        ("input_ids", "attention_mask", "position_ids", "labels")
+        if training
+        else ("input_ids", "attention_mask", "position_ids")
+    )
     for batch in batches:
         inputs.append(tuple(paddle.to_tensor(batch[name]) for name in names))
     records = []
     started = time.perf_counter()
     with paddle.enable_grad() if training else paddle.no_grad():
         for step in range(args.steps):
-            if args.device == "gpu:0": paddle.device.synchronize()
+            if args.device == "gpu:0":
+                paddle.device.synchronize()
             tick = time.perf_counter()
             result = graph(*inputs[step % len(inputs)])
             if training:
-                result.backward(); optimizer.step(); optimizer.clear_grad()
+                result.backward()
+                optimizer.step()
+                optimizer.clear_grad()
                 value = float(result)
-                if not np.isfinite(value): raise ValueError("nonfinite loss")
+                if not np.isfinite(value):
+                    raise ValueError("nonfinite loss")
             else:
                 value = float(paddle.abs(result).max())
-                if not bool(paddle.isfinite(result).all()): raise ValueError("nonfinite logits")
-            if args.device == "gpu:0": paddle.device.synchronize()
+                if not bool(paddle.isfinite(result).all()):
+                    raise ValueError("nonfinite logits")
+            if args.device == "gpu:0":
+                paddle.device.synchronize()
             elapsed = time.perf_counter() - tick
-            records.append({"step": step, "batch": step % len(inputs), "seconds": elapsed,
-                            "loss": value if training else None, "max_abs_logit": value if not training else None})
+            records.append(
+                {
+                    "step": step,
+                    "batch": step % len(inputs),
+                    "seconds": elapsed,
+                    "loss": value if training else None,
+                    "max_abs_logit": value if not training else None,
+                }
+            )
             print(json.dumps(records[-1]), flush=True)
-    write_json(args.output, {"model": "seed_oss", "task": args.task, "mode": args.mode, "device": args.device,
-                             "dtype": "float32", "steps": args.steps, "warmup": args.warmup,
-                             "checkpoint_sha256": sha256(checkpoint / "checkpoint_manifest.json"),
-                             "batch_manifest_sha256": sha256(args.batches / "manifest.json"),
-                             "source_commit": "1d7c2679f24d9d245422afa4d59014cdd9689fd6",
-                             "environment": {"python": platform.python_version(), "paddle": paddle.__version__},
-                             "elapsed_s": time.perf_counter() - started, "records": records})
+    write_json(
+        args.output,
+        {
+            "model": "seed_oss",
+            "task": args.task,
+            "mode": args.mode,
+            "device": args.device,
+            "dtype": "float32",
+            "steps": args.steps,
+            "warmup": args.warmup,
+            "checkpoint_sha256": sha256(checkpoint / "checkpoint_manifest.json"),
+            "batch_manifest_sha256": sha256(args.batches / "manifest.json"),
+            "source_commit": "1d7c2679f24d9d245422afa4d59014cdd9689fd6",
+            "environment": {"python": platform.python_version(), "paddle": paddle.__version__},
+            "elapsed_s": time.perf_counter() - started,
+            "records": records,
+        },
+    )
 
 
 if __name__ == "__main__":
