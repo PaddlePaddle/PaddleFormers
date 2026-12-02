@@ -4,7 +4,6 @@
   "commit": "1d7c2679f24d9d245422afa4d59014cdd9689fd6",
   "commit_date": "2026-11-24T17:19:44+08:00",
   "remote_develop_verified_date_utc": "2026-11-25",
-  "local_source": ".worktrees/shieldgemma2-latest",
   "patch": "paddleformers-shieldgemma2-cinn.patch",
   "patch_sha256": "bad8da64798141eb288cdfecbbc78964b58e8fffc6a8ffdfffa0a1ec362683d1",
   "changed_files": [
@@ -14,5 +13,11 @@
   ],
   "preserved_diagnostic_baseline": "1d7c2679f24d9d245422afa4d59014cdd9689fd6",
   "relevant_model_files_identical_between_baselines": true,
-  "scope": "real original text2/vision2 structural FP32 CINN parity; no safety accuracy claim"
+  "scope": "original-width text17/vision14 FP32 CINN validation",
+  "files_sha256": {
+    "paddleformers/transformers/gemma3/modeling.py": "c717703ef9d28f70513e112c58b2d9b1cbf50ab2f73fd9bee1eb7354d580ed51",
+    "paddleformers/transformers/gemma3/multimodal_text_modeling.py": "7eb1797c3481e73b8938de39d0aa4be952b3ef95c4a49b3e8c56b458021e5ccc",
+    "paddleformers/transformers/shieldgemma2/modeling.py": "a718c63d3acb9b2aa8b54f5dd14538ed2b3bd3cbdba6b76319f395148c6143ca"
+  },
+  "source_verification": "Verify model file SHA256 values and record the actual Git revision before and after execution."
 }
