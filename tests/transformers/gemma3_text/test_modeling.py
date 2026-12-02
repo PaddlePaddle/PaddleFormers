@@ -21,12 +21,12 @@ from unittest import mock
 import numpy as np
 import paddle
 
+from paddleformers.generation.utils import _make_sliding_window_mask
 from paddleformers.transformers import (
     Gemma3ForCausalLM,
     Gemma3TextConfig,
     Gemma3TextModel,
 )
-from paddleformers.generation.utils import _make_sliding_window_mask
 from tests.testing_utils import gpu_device_initializer, require_package
 from tests.transformers.test_configuration_common import ConfigTester
 from tests.transformers.test_generation_utils import GenerationTesterMixin

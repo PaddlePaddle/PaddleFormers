@@ -24,7 +24,6 @@ import sys
 import time
 from pathlib import Path
 
-
 CINN_SCOPE = "Gemma3MultimodalGraph(full_graph=True)"
 
 

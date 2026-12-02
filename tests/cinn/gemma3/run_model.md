@@ -126,3 +126,5 @@ Set `CHECKPOINT_DIR=/path/to/gemma3_originalwidth_bf16_4text_2vision`. The repos
 | Weight file | Bytes | SHA256 |
 |---|---:|---|
 | `model_state.pdparams` | 3517742411 | `33029a880dc17d16abdac2327e7891bbb1fb7483bfaaf4d962916c5fa8f4f75c` |
+
+The uploaded file list and SHA256 values can be read from the [AI Studio checkpoint manifest](https://git.aistudio.baidu.com/api/v1/repos/sainalu/gemma3_originalwidth_bf16_4text_2vision/media/upload_manifest.json).
