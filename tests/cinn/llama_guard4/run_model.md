@@ -14,7 +14,11 @@ git clone https://github.com/PaddlePaddle/PaddleFormers.git /path/to/PaddleForme
 
 ## 权重与数据
 
-权重不上传、不自动下载；CHECKPOINT_DIR 应包含 initial.pdparams（共同随机起点）、inference.pdparams（历史动态图300步权重，两端推理共用）。大小和 SHA256见 asset_manifest.json。缺少权重直接报错，不自动创建。恢复状态只加载可信来源文件。
+默认 `asset_manifest.json` 对应历史 tiny structural checkpoint。交付 benchmark 使用
+单独的原始宽度两文本层、两视觉层 FP32 缩层 checkpoint，下载方法见下方“Original-width
+delivery checkpoint”。`CHECKPOINT_DIR` 必须包含 `initial.pdparams`（共同训练起点）和
+`inference.pdparams`（两端独立推理共用）；验证器以 SHA256 和文件大小校验，缺少或不匹配
+时直接失败，不会静默回退到随机初始化。恢复状态只加载可信来源文件。
 
 data/images24.npz 与 images_manifest.json 是历史测试的小图像集与来源记录；沿用 ImageNet 子集类别 ID，RGB 通过 PIL resize 到28×28，再/127.5-1。文本 `Image class ID: <id>.`，前插图像 token，不加额外特殊 token，最多65token 构造64token 输入和下一 tokenlabels，padding labels=-100。assets 中的 tokenizer 继承上游 Llama Guard4资产，使用时遵守 Meta Llama4许可证及上游条款：https://huggingface.co/meta-llama/Llama-Guard-4-12B 。不将本仓解释为对上游资产重新授权。
 
@@ -56,10 +60,56 @@ results/<mode>-train 下有逐步 loss.jsonl、validation.jsonl、grads.npz、fi
 
 2026-11-06 local regression on develop f7fa77f: 20 training steps and independent inference passed in both modes. Loss max difference 1.19e-7; 63 gradients retained after mapping the CINN vision wrapper prefix back to the original names, gradient max difference 5.25e-6; same-checkpoint logits max difference 5.36e-6. This is an entry regression, not a new convergence run.
 
-Import PaddleFormers from this checkout. External resources are not included: set CINN_RESOURCE_DIR to the bundle containing assets/ and data/ listed in asset_manifest.json, and CHECKPOINT_DIR to the matching weights. Obtain the bundles from the contributor; public download links will be added later. Respect the source dataset license. Historical results above are not a new long-run acceptance of this checkout.
+Import PaddleFormers from this checkout. External resources are not included: set CINN_RESOURCE_DIR to the bundle containing assets/ and data/ listed in the selected manifest, and CHECKPOINT_DIR to the matching weights. The original-width delivery assets have public download links below. Respect the source dataset license. Historical results above are not a new long-run acceptance of this checkout.
 
 ## 权重与配置校验
 
 本入口使用随脚本提交的 tiny_config.json，不再导入模型单测内部的配置函数。该配置固化自历史入口的实际运行配置；已用两份交付 checkpoint 验证 63 项 state_dict 条目逐项完整加载。外部 assets/config.json 是上游缩层配置，不应直接替代本入口的 tiny 配置。
 
 初始加载及续跑都检查 checkpoint 的 key、shape 与 set_state_dict 返回值；不匹配即报错，不允许跳过参数后继续使用随机初始化。续跑只支持本入口生成的状态，不修改 Paddle 的私有反序列化白名单。tests/cinn/test_checkpoint_utils.py 包含缺失 key、多余 key、错 shape 等负例。
+
+## Original-width delivery checkpoint
+
+The matching original-width checkpoint is uploaded to AI Studio as `sainalu/llama_guard4_originalwidth_fp32_2text_2v`.
+The published file sizes and SHA256 values are recorded in the
+[checkpoint upload manifest](https://git.aistudio.baidu.com/api/v1/repos/sainalu/llama_guard4_originalwidth_fp32_2text_2v/media/upload_manifest.json). It retains two text layers and two vision layers while preserving the
+original widths: text hidden size `5120`, vision hidden size `1408`, image size `336`
+and vocabulary `202048`. Both checkpoint files are FP32. The 500-step training run
+freezes the large text embedding and LM head with `FREEZE_LARGE_EMBEDDINGS=1` to fit
+the available GPU memory; inference loads the complete reduced-depth checkpoint.
+
+```bash
+export CINN_RESOURCE_DIR=/path/to/llama-guard4-original-width-resources
+mkdir "$CINN_RESOURCE_DIR"
+curl -fL 'https://git.aistudio.baidu.com/api/v1/repos/sainalu/llama_guard4_originalwidth_fp32_2text_2v/media/resources.tar.gz' \
+  -o "$CINN_RESOURCE_DIR/resources.tar.gz"
+printf '3351cef9e1500ff23b63321862fa1028b045b219ad4b8a77588113938905cc0b  %s\n' "$CINN_RESOURCE_DIR/resources.tar.gz" | sha256sum -c -
+tar -xzf "$CINN_RESOURCE_DIR/resources.tar.gz" -C "$CINN_RESOURCE_DIR"
+
+export CHECKPOINT_DIR=/path/to/llama-guard4-original-width-checkpoint
+mkdir "$CHECKPOINT_DIR"
+curl -fL 'https://git.aistudio.baidu.com/api/v1/repos/sainalu/llama_guard4_originalwidth_fp32_2text_2v/media/initial.pdparams' \
+  -o "$CHECKPOINT_DIR/initial.pdparams"
+curl -fL 'https://git.aistudio.baidu.com/api/v1/repos/sainalu/llama_guard4_originalwidth_fp32_2text_2v/media/inference.pdparams' \
+  -o "$CHECKPOINT_DIR/inference.pdparams"
+export ASSET_MANIFEST="$PWD/tests/cinn/llama_guard4/asset_manifest_original_width.json"
+export MODEL_CONFIG="$CINN_RESOURCE_DIR/assets"
+python tests/cinn/llama_guard4/verify_assets.py "$CHECKPOINT_DIR"
+```
+
+Both weight files are `10226267175` bytes with SHA256
+`fa96352ecf4a695e3025f81253fe70550fe7164a9cba751d3df6c183360aa10b`. The resource
+archive contains the matching serialized config, tokenizer, image mini-set and
+source manifest. Run the delivery benchmark with a fresh output directory:
+
+```bash
+FREEZE_LARGE_EMBEDDINGS=1 ASSET_MANIFEST="$PWD/tests/cinn/llama_guard4/asset_manifest_original_width.json" \
+  MODE=dynamic STEPS=500 RESULTS_DIR=results/original-width-dynamic \
+  bash tests/cinn/llama_guard4/train.sh
+FREEZE_LARGE_EMBEDDINGS=1 ASSET_MANIFEST="$PWD/tests/cinn/llama_guard4/asset_manifest_original_width.json" \
+  MODE=cinn STEPS=500 RESULTS_DIR=results/original-width-cinn \
+  bash tests/cinn/llama_guard4/train.sh
+```
+
+`MODEL_CONFIG` supplies the matching serialized configuration to the existing runner.
+The default entry reads `tiny_config.json` when this variable is unset.

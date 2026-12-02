@@ -18,6 +18,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 : "${CINN_RESOURCE_DIR:?Provide matching assets/ and data/}"
 : "${CHECKPOINT_DIR:?Set CHECKPOINT_DIR to the downloaded CINN weights}"
 export CINN_RESOURCE_DIR
+export ASSET_MANIFEST=${ASSET_MANIFEST:-$here/asset_manifest.json}
 MODE=${MODE:-dynamic}
 TASK=${TASK:-all}
 case "$MODE" in dynamic|cinn) ;; *) exit 2 ;; esac
@@ -32,6 +33,15 @@ run_task() {
     local output="$output_root/$MODE-$task"
     [[ ! -e "$output" ]] || { echo "Refusing to overwrite $output" >&2; exit 3; }
     local args=(--mode "$MODE" --real --adapt --output "$output")
+    if [[ -n ${MODEL_CONFIG:-} ]]; then
+        args+=(--config "$MODEL_CONFIG")
+    fi
+    if [[ "${FREEZE_LARGE_EMBEDDINGS:-0}" = 1 ]]; then
+        args+=(--freeze-large-embeddings)
+    fi
+    if [[ "${FREEZE_MOE:-0}" = 1 ]]; then
+        args+=(--freeze-moe)
+    fi
     if [[ "$task" = infer ]]; then
         args+=(--infer --checkpoint "$CHECKPOINT_DIR/inference.pdparams" --warmup "${INFER_WARMUP_STEPS:-50}" --iterations "${INFER_STEPS:-200}")
     else

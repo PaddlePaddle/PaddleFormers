@@ -97,6 +97,55 @@ The archive and its members were downloaded anonymously into a fresh local direc
 and checked with this entry's asset verifier. This verifies resource availability and
 identity, not a new GPU training/performance run.
 
+## Original-width reduced checkpoint
+
+The delivery benchmark uses a separate high-precision reduced-depth checkpoint. It
+keeps the original text width (`hidden_size=5120`, `40` attention heads, `8` KV heads,
+`202048` vocabulary and `16` MoE experts) and retains two text layers. The checkpoint
+is FP32 and is not the one-layer half-width checkpoint in the historical AI Studio
+directory. The training run freezes the embedding, LM head and MoE feed-forward
+parameters when `FREEZE_LARGE_EMBEDDINGS=1 FREEZE_MOE=1`; this is a memory policy for
+the 500-step validation and does not change the model structure used by inference.
+
+The matching original-width checkpoint is uploaded to AI Studio as `sainalu/llama4_originalwidth_fp32_2text`.
+The published file sizes and SHA256 values are recorded in the
+[checkpoint upload manifest](https://git.aistudio.baidu.com/api/v1/repos/sainalu/llama4_originalwidth_fp32_2text/media/upload_manifest.json).
+
+```bash
+export CINN_RESOURCE_DIR=/path/to/llama4-original-width-resources
+mkdir "$CINN_RESOURCE_DIR"
+curl -fL 'https://git.aistudio.baidu.com/api/v1/repos/sainalu/llama4_originalwidth_fp32_2text/media/resources.tar.gz' \
+  -o "$CINN_RESOURCE_DIR/resources.tar.gz"
+printf '337edb1a88fa6db03fc78fea7499b54b407681a069e6d2c9613e1a61636c1723  %s\n' "$CINN_RESOURCE_DIR/resources.tar.gz" | sha256sum -c -
+tar -xzf "$CINN_RESOURCE_DIR/resources.tar.gz" -C "$CINN_RESOURCE_DIR"
+
+export CHECKPOINT_DIR=/path/to/llama4-original-width-checkpoint
+mkdir "$CHECKPOINT_DIR"
+curl -fL 'https://git.aistudio.baidu.com/api/v1/repos/sainalu/llama4_originalwidth_fp32_2text/media/initial.pdparams' \
+  -o "$CHECKPOINT_DIR/initial.pdparams"
+curl -fL 'https://git.aistudio.baidu.com/api/v1/repos/sainalu/llama4_originalwidth_fp32_2text/media/inference.pdparams' \
+  -o "$CHECKPOINT_DIR/inference.pdparams"
+export ASSET_MANIFEST="$PWD/tests/cinn/llama4/asset_manifest_original_width.json"
+python tests/cinn/llama4/verify_assets.py "$CHECKPOINT_DIR"
+```
+
+Both weight files are `25892723785` bytes with SHA256
+`2aef2370274b6ce34c8a9213ffe57aa8dd4245c1f8b84340a1fb327ab33d8ddd`. The resource
+archive contains the matching serialized config, tokenizer, 24 GSM8K examples and
+the dataset license. The archive and the checkpoint are external model assets; they
+are not copied into the source repository.
+
+Run the original-width benchmark with a fresh result directory:
+
+```bash
+FREEZE_LARGE_EMBEDDINGS=1 FREEZE_MOE=1 ASSET_MANIFEST="$PWD/tests/cinn/llama4/asset_manifest_original_width.json" \
+  MODE=dynamic STEPS=500 RESULTS_DIR=results/original-width-dynamic \
+  bash tests/cinn/llama4/train.sh
+FREEZE_LARGE_EMBEDDINGS=1 FREEZE_MOE=1 ASSET_MANIFEST="$PWD/tests/cinn/llama4/asset_manifest_original_width.json" \
+  MODE=cinn STEPS=500 RESULTS_DIR=results/original-width-cinn \
+  bash tests/cinn/llama4/train.sh
+```
+
 ## CINN checkpoint downloads
 
 Model library: [PaddleClas/Llama4](https://aistudio.baidu.com/modelsdetail/53386/space).

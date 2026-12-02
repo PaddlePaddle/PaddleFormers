@@ -20,8 +20,10 @@ from pathlib import Path
 
 root = Path(__file__).parent
 weights = Path(sys.argv[1])
-manifest = json.loads((root / "asset_manifest.json").read_text())
-for entry in manifest:
+manifest_path = Path(os.environ.get("ASSET_MANIFEST", root / "asset_manifest.json"))
+manifest = json.loads(manifest_path.read_text())
+entries = manifest["files"] if isinstance(manifest, dict) else manifest
+for entry in entries:
     path = (weights if entry["kind"] == "weight" else Path(os.environ["CINN_RESOURCE_DIR"])) / entry["file"]
     if not path.is_file():
         raise FileNotFoundError(path)

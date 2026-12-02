@@ -40,6 +40,9 @@ def parse_args(kind, argv=None):
     parser.add_argument("--real", action="store_true")
     parser.add_argument("--steps", type=int, default=20)
     parser.add_argument("--checkpoint", type=Path)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--freeze-large-embeddings", action="store_true")
+    parser.add_argument("--freeze-moe", action="store_true")
     parser.add_argument("--infer", action="store_true")
     parser.add_argument("--warmup", type=int, default=50 if kind == "text" else 10)
     parser.add_argument("--iterations", type=int, default=200 if kind == "text" else 30)
@@ -104,6 +107,9 @@ def run_training(options, model, net, args, samples, source_commit, initial_hash
         saved = paddle.load(str(options.resume))
         for key in ["kind", "mode", "adapt", "compile_vision", "real"]:
             if saved["arguments"].get(key) != getattr(options, key):
+                raise ValueError(f"Resume mismatch: {key}")
+        for key in ["freeze_large_embeddings", "freeze_moe"]:
+            if saved["arguments"].get(key, False) != getattr(options, key, False):
                 raise ValueError(f"Resume mismatch: {key}")
         if saved["source_commit"] != source_commit or saved["initial_parameter_hash"] != initial_hash:
             raise ValueError("Resume source/initial weights mismatch")
@@ -207,18 +213,27 @@ def main(kind, argv=None):
     paddle.set_device("gpu:0")
     paddle.seed(20260922)
     if options.kind == "text":
-        c = Llama4TextConfig.from_pretrained(str(Path(os.environ["CINN_RESOURCE_DIR"]) / "assets"))
+        config_path = options.config or Path(os.environ["CINN_RESOURCE_DIR"]) / "assets"
+        c = Llama4TextConfig.from_pretrained(str(config_path))
         c._attn_implementation = "eager"
         c.use_cache = False
         model = Llama4ForCausalLM(c)
     else:
-        c = load_guard_config(Path(__file__).parent / "llama_guard4" / "tiny_config.json", options.real)
+        config_path = options.config or Path(__file__).parent / "llama_guard4" / "tiny_config.json"
+        c = load_guard_config(config_path, options.real)
         model = Llama4ForConditionalGeneration(c)
     if options.checkpoint:
         if options.checkpoint.exists():
             strict_set_state_dict(model, paddle.load(str(options.checkpoint)))
         else:
             raise FileNotFoundError(options.checkpoint)
+    for name, parameter in model.named_parameters():
+        freeze_embedding = options.freeze_large_embeddings and (
+            name.endswith("embed_tokens.weight") or name.endswith("lm_head.weight")
+        )
+        freeze_moe = options.freeze_moe and ".feed_forward." in name
+        if freeze_embedding or freeze_moe:
+            parameter.stop_gradient = True
     c.save_pretrained(str(options.output / "config"))
     if options.adapt:
 
@@ -253,12 +268,22 @@ def main(kind, argv=None):
                 if options.infer
                 else ("real-data tiny validation" if options.real else "synthetic smoke"),
                 "steps": 0 if options.infer else options.steps,
+                "freeze_large_embeddings": options.freeze_large_embeddings,
+                "freeze_moe": options.freeze_moe,
             },
             indent=2,
         )
     )
-    ids = paddle.to_tensor([[1, 100, 2, 3, 4, 5, 6, 7]], dtype="int64")
-    pixels = paddle.randn([1, 3, 28, 28])
+    if options.kind == "guard":
+        image_token_count = int(
+            (c.vision_config.image_size // c.vision_config.patch_size * c.vision_config.pixel_shuffle_ratio) ** 2
+        )
+        ids = paddle.to_tensor([[1] + [c.image_token_index] * image_token_count + [2, 3, 4, 5, 6, 7]], dtype="int64")
+        pixels = paddle.randn([1, 3, c.vision_config.image_size, c.vision_config.image_size])
+    else:
+        image_token_count = 0
+        ids = paddle.to_tensor([[1, 100, 2, 3, 4, 5, 6, 7]], dtype="int64")
+        pixels = paddle.randn([1, 3, 28, 28])
     samples = []
     if options.real:
         from PIL import Image
@@ -278,17 +303,21 @@ def main(kind, argv=None):
         if len(texts) < 24:
             raise ValueError("Real-data runs require 20 training and 4 held-out samples")
         texts = texts[:24]
+        sequence_length = image_token_count + 64 if options.kind == "guard" else 65
         for i, text in enumerate(texts):
             values = tok.encode(text, add_special_tokens=False)
             if options.kind == "guard":
-                values = [c.image_token_index] + values
-            values = values[:65]
+                values = [c.image_token_index] * image_token_count + values
+            values = values[:sequence_length]
             n = len(values)
-            padded = values + [0] * (65 - n)
+            padded = values + [0] * (sequence_length - n)
             x = paddle.to_tensor([padded[:-1]], dtype="int64")
-            y = paddle.to_tensor([padded[1:n] + [-100] * (65 - n)], dtype="int64")
+            y = paddle.to_tensor([padded[1:n] + [-100] * (sequence_length - n)], dtype="int64")
             if options.kind == "guard":
-                im = np.asarray(Image.fromarray(data["images"][i]).resize((28, 28)), dtype="float32") / 127.5 - 1
+                im = np.asarray(
+                    Image.fromarray(data["images"][i]).resize((c.vision_config.image_size, c.vision_config.image_size)),
+                    dtype="float32",
+                ) / 127.5 - 1
                 sample = [x, paddle.to_tensor(im.transpose(2, 0, 1)[None])]
             else:
                 sample = [x]
@@ -302,10 +331,10 @@ def main(kind, argv=None):
                     "steps": options.steps,
                     "train_samples": 20,
                     "heldout_samples": 4,
-                    "sequence_length": 64,
+                    "sequence_length": int(samples[0][0][0].shape[-1]),
                     "tokenizer": token_path,
                     "data": "GSM8K first24" if options.kind == "text" else "ImageNet20train4val with class-ID text",
-                    "image_preprocessing": "RGB resize28 PIL default, /127.5-1; fixed test protocol, not original high-res tiling"
+                    "image_preprocessing": "RGB resize to model image_size with PIL default, /127.5-1; fixed test protocol"
                     if options.kind == "guard"
                     else None,
                     "precision": "FP32 TF32 off",
@@ -358,7 +387,7 @@ def main(kind, argv=None):
                             VisionTensor(vision),
                             full_graph=True,
                             backend="CINN",
-                            input_spec=[paddle.static.InputSpec([1, 3, 28, 28], "float32")],
+                            input_spec=[paddle.static.InputSpec(pixels.shape, pixels.dtype)],
                         )
 
                     def forward(self, pixel_values, **kwargs):
