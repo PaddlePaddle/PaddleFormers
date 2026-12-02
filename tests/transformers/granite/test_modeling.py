@@ -425,9 +425,7 @@ class GraniteCinnRegressionTest(unittest.TestCase):
                     actual_input = values.detach().clone()
                     expected_input.stop_gradient = False
                     actual_input.stop_gradient = False
-                    expected = paddle.concat(
-                        [-expected_input[..., 32:], expected_input[..., :32]], axis=-1
-                    )
+                    expected = paddle.concat([-expected_input[..., 32:], expected_input[..., :32]], axis=-1)
                     actual = rotate_half(actual_input)
                     weights = paddle.cos(values)
                     (expected * weights).sum().backward()
@@ -465,8 +463,6 @@ class GraniteCinnRegressionTest(unittest.TestCase):
             )
             with paddle.no_grad():
                 static_logits = static_wrapper(input_ids)
-            np.testing.assert_allclose(
-                dynamic_logits.numpy(), static_logits.numpy(), atol=1e-6, rtol=1e-6
-            )
+            np.testing.assert_allclose(dynamic_logits.numpy(), static_logits.numpy(), atol=1e-6, rtol=1e-6)
         finally:
             paddle.set_device(original_device)

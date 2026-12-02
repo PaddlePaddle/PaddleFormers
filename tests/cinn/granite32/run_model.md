@@ -34,3 +34,5 @@ Set `CHECKPOINT_DIR=/path/to/granite32_originalwidth_bf16_2text`. The repository
 | Weight file | Bytes | SHA256 |
 |---|---:|---|
 | `model.safetensors` | 444631256 | `7a32710fc919f80abcbf25eb93c797b8a87292eadfc1787edddfdbc8b3984cc8` |
+
+The uploaded file list and SHA256 values can be read from the [AI Studio checkpoint manifest](https://git.aistudio.baidu.com/api/v1/repos/sainalu/granite32_originalwidth_bf16_2text/media/upload_manifest.json).
