@@ -98,6 +98,7 @@ def main():
 
     training = args.task == "train"
     graph = Graph(model)
+    graph.train() if training else graph.eval()
     if args.mode == "cinn":
         graph = paddle.jit.to_static(graph, full_graph=True)
     optimizer = paddle.optimizer.AdamW(parameters=model.parameters(), learning_rate=args.learning_rate,

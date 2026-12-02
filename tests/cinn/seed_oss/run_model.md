@@ -12,3 +12,25 @@ RESULTS_DIR=/tmp/seed-cinn bash tests/cinn/seed_oss/run_model_cinn.sh
 ```
 
 Set `TASK=train|infer`, `STEPS`, `WARMUP`, `LEARNING_RATE`, `TIMEOUT_S`, and `DEVICE=cpu` for bounded checks. CPU is dynamic-only; GPU requires physical GPU0. The benchmark covers fixed-sequence prefill and training updates, not autoregressive decode or full-model quality.
+
+## Verified AI Studio checkpoint
+
+This PR uses **`sainalu/seed_oss_originalwidth_bf16_2text`**, uploaded and verified on 2026-12-02. It retains **2 text layers and 0 vision layers** at the original model width, with **BF16 checkpoint storage**. The weight bytes are the same as the recorded validation checkpoint.
+
+Download the complete checkpoint with the official AI Studio SDK:
+
+```bash
+python -m pip install aistudio-sdk
+```
+
+```python
+from aistudio_sdk.snapshot_download import snapshot_download
+
+snapshot_download(repo_id='sainalu/seed_oss_originalwidth_bf16_2text', revision='master', local_dir='/path/to/seed_oss_originalwidth_bf16_2text')
+```
+
+Set `CHECKPOINT_DIR=/path/to/seed_oss_originalwidth_bf16_2text`. The repository includes the matching configuration, tokenizer/processor, `checkpoint_manifest.json` and `upload_manifest.json`. The PR's `asset_manifest.json` pins the uploaded manifest and weight hashes; its verifier rejects missing or changed files. The preprocessed training/evaluation NPZ data remains a separate external input, specified below through the data/resource environment variables.
+
+| Weight file | Bytes | SHA256 |
+|---|---:|---|
+| `model.safetensors` | 5337355272 | `9b527fed8904c521e5afeac1d2a45ae16b216d175e62056f6c26ad570e804916` |
