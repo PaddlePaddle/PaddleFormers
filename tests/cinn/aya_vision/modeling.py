@@ -14,7 +14,7 @@ import numpy as np
 from common import ROOT, sha256
 
 
-sys.path.insert(0, os.environ.get("PADDLEFORMERS_DIR", str(ROOT.parents[3])))
+sys.path.insert(0, os.environ.get("PADDLEFORMERS_DIR", str(ROOT.parents[2])))
 
 
 def checkpoint_header(path):

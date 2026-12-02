@@ -24,9 +24,15 @@ run_one() {
   local output="$OUT-$split"
   [[ ! -e "$output" && ! -e "${output}.log" ]] || { echo "Refusing to overwrite $output or its log" >&2; exit 3; }
   "$PYTHON_BIN" "$HERE/verify_assets.py" aya_vision "$CHECKPOINT_DIR" "$CINN_RESOURCE_DIR"
-  local args=(--checkpoint "$CHECKPOINT_DIR" --batches "$CINN_RESOURCE_DIR/data/fixed_1024_20261124T0727Z" --output "$output" --mode "$task" --backend "$MODE" --device "$DEVICE" --steps "${STEPS:-2}" --warmup "${WARMUP:-0}" --learning-rate "${LEARNING_RATE:-1e-5}")
+  local backend="$MODE"
+  [[ "$backend" == dynamic ]] && backend=eager
+  local args=(--checkpoint "$CHECKPOINT_DIR" --batches "$CINN_RESOURCE_DIR/data/fixed_1024_20261124T0727Z" --output "$output" --mode "$task" --backend "$backend" --device "$DEVICE" --steps "${STEPS:-2}" --warmup "${WARMUP:-0}" --learning-rate "${LEARNING_RATE:-1e-5}")
   export PADDLEFORMERS_DIR CINN_ROOT="$CINN_RESOURCE_DIR" AYA_VISION_METADATA_DIR="$CINN_RESOURCE_DIR/metadata"
   if [[ "$DEVICE" == gpu ]]; then export CUDA_VISIBLE_DEVICES=0; args+=(--gpu-scheduled); else export CUDA_VISIBLE_DEVICES=; fi
+  if (( ${STEPS:-2} >= 100 )); then
+    "$PYTHON_BIN" "$HERE/freeze.py" --output "${output}.source.json"
+    args+=(--frozen-source "${output}.source.json")
+  fi
   timeout --foreground --signal=TERM --kill-after="${TIMEOUT_KILL_AFTER_S:-30}s" "${TIMEOUT_S:-7200}s" \
     "$PYTHON_BIN" -u "$HERE/run.py" "${args[@]}" 2>&1 | tee "${output}.log"
   if [[ "$MODE" == cinn ]]; then grep -q 'Compiling subgraph with CINN backend' "${output}.log"; fi

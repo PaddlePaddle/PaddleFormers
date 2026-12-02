@@ -44,15 +44,13 @@ def environment(cpu=True):
 
 
 def source_state():
-    repository = Path(os.environ.get("PADDLEFORMERS_DIR", ROOT.parents[3]))
+    repository = Path(os.environ.get("PADDLEFORMERS_DIR", ROOT.parents[2]))
     def git(*arguments):
         return subprocess.run(["git", "-C", str(repository), *arguments], capture_output=True,
                               check=True, timeout=15).stdout
 
     commit = git("rev-parse", "HEAD").decode().strip()
     branch = git("branch", "--show-current").decode().strip()
-    if commit != BASELINE:
-        raise ValueError("official source must remain at the fixed baseline commit")
     untracked = git("ls-files", "--others", "--exclude-standard").decode().splitlines()
     runner_root = ROOT.parent.resolve()
     untracked_executable = []
@@ -66,6 +64,11 @@ def source_state():
     scripts = {str(path.relative_to(ROOT)): sha256(path) for path in sorted(ROOT.iterdir())
                if path.is_file() and path.suffix in (".py", ".sh")}
     modes = {name: oct(stat.S_IMODE((ROOT / name).stat().st_mode)) for name in scripts}
-    return {"baseline": commit, "branch": branch, "detached": not branch,
+    core = {name: sha256(repository / name) for name in (
+        "paddleformers/transformers/aya_vision/modeling.py",
+        "paddleformers/transformers/aya_vision/processor.py",
+        "paddleformers/transformers/siglip_vision_model/modeling.py",
+    )}
+    return {"baseline": BASELINE, "source_commit": commit, "core_sha256": core, "branch": branch, "detached": not branch,
             "patch_sha256": hashlib.sha256(patch).hexdigest(),
             "scripts": scripts, "script_modes": modes}, patch

@@ -79,7 +79,7 @@ def main():
         os.environ[flag] = "true" if args.backend == "cinn" else "false"
     os.environ["FLAGS_enable_cublas_tensor_op_math"] = "false"
     os.environ["FLAGS_enable_cudnn_tensor_op_math"] = "false"
-    sys.path.insert(0, os.environ.get("PADDLEFORMERS_DIR", str(ROOT.parents[3])))
+    sys.path.insert(0, os.environ.get("PADDLEFORMERS_DIR", str(ROOT.parents[2])))
     import numpy as np
     import paddle
     from paddle.base import core
@@ -99,6 +99,7 @@ def main():
     training = args.mode == "train"
     model.train() if training else model.eval()
     graph = loss_class()(model) if training else graph_class()(model)
+    graph.train() if training else graph.eval()
     if args.backend == "cinn":
         graph = paddle.jit.to_static(graph, full_graph=True)
     manifest_path = args.batches / "manifest.json"

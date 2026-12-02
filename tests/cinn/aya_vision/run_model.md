@@ -10,3 +10,25 @@ export CINN_RESOURCE_DIR=/path/to/aya-vision-assets
 RESULTS_DIR=/tmp/aya-vision-dynamic bash tests/cinn/aya_vision/run_model.sh
 RESULTS_DIR=/tmp/aya-vision-cinn bash tests/cinn/aya_vision/run_model_cinn.sh
 ```
+
+## Verified AI Studio checkpoint
+
+This PR uses **`sainalu/aya_vision_originalwidth_fp16_4text_2vis`**, uploaded and verified on 2026-12-02. It retains **4 text layers and 2 vision layers** at the original model width, with **FP16 checkpoint storage**. The weight bytes are the same as the recorded validation checkpoint.
+
+Download the complete checkpoint with the official AI Studio SDK:
+
+```bash
+python -m pip install aistudio-sdk
+```
+
+```python
+from aistudio_sdk.snapshot_download import snapshot_download
+
+snapshot_download(repo_id='sainalu/aya_vision_originalwidth_fp16_4text_2vis', revision='master', local_dir='/path/to/aya_vision_originalwidth_fp16_4text_2vision')
+```
+
+Set `CHECKPOINT_DIR=/path/to/aya_vision_originalwidth_fp16_4text_2vision`. The repository includes the matching configuration, tokenizer/processor, `checkpoint_manifest.json` and `upload_manifest.json`. The PR's `asset_manifest.json` pins the uploaded manifest and weight hashes; its verifier rejects missing or changed files. The preprocessed training/evaluation NPZ data remains a separate external input, specified below through the data/resource environment variables.
+
+| Weight file | Bytes | SHA256 |
+|---|---:|---|
+| `model.safetensors` | 4287676320 | `e1ea41b4dc38d3f4023d0ca1222db5e0dafd09de32c6a4842cf8b30475047b10` |
