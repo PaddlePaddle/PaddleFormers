@@ -12,200 +12,245 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Tiny FastVLM real-image subset fitting; class-ID digit tokens, not caption quality."""
-import os
-
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ["NVIDIA_TF32_OVERRIDE"] = "0"
+"""Native original-width depth-only benchmark; shared initial weights."""
 import argparse
+import hashlib
 import json
+import os
+import platform
+import subprocess
 import sys
 import time
+import types
+from contextlib import nullcontext
 from pathlib import Path
 
-import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import paddle
-
-from paddleformers.transformers.fastvlm_legacy.configuration import FastVLMConfig
-from paddleformers.transformers.fastvlm_legacy.modeling import (
-    FastVLMForConditionalGeneration,
-)
-from tests.cinn.checkpoint_utils import strict_set_state_dict
-
-p = argparse.ArgumentParser()
-p.add_argument("--mode", choices=["dynamic", "cinn"], required=True)
-p.add_argument("--output", type=Path, required=True)
-p.add_argument("--split", action="store_true")
-p.add_argument("--steps", type=int, default=3000)
-p.add_argument("--infer", action="store_true")
-p.add_argument("--checkpoint", type=Path)
-a = p.parse_args()
-a.output.mkdir(parents=True, exist_ok=False)
-paddle.set_device("gpu:0")
-paddle.seed(20260930)
-c = FastVLMConfig(
-    vocab_size=128,
-    hidden_size=32,
-    intermediate_size=64,
-    num_hidden_layers=1,
-    num_attention_heads=4,
-    num_key_value_heads=2,
-    mm_vision_tower="mobileclip_l_64",
-    mm_hidden_size=128,
-    vision_config={"layers": [1, 1, 1, 1], "embed_dims": [8, 16, 32, 64]},
-    tie_word_embeddings=False,
-    use_cache=False,
-)
-c._attn_implementation = "eager"
-model = FastVLMForConditionalGeneration(c)
-if a.checkpoint:
-    strict_set_state_dict(model, paddle.load(str(a.checkpoint)))
-c.save_pretrained(str(a.output / "config"))
-paddle.save(model.state_dict(), str(a.output / "initial.pdparams"))
-
-
-class Boundary(paddle.nn.Layer):
-    def __init__(self, model):
-        super().__init__()
-        self.model = model
-
-    def forward(self, ids, pixels, labels):
-        if a.infer:
-            return self.model(input_ids=ids, pixel_values=pixels, use_cache=False, return_dict=False)[0]
-        return self.model(
-            input_ids=ids,
-            pixel_values=pixels,
-            labels=labels,
-            use_cache=False,
-            return_dict=False,
-        )[0]
-
-
-net = Boundary(model)
-if a.mode == "cinn" and a.split:
-    model.model.vision_tower.forward = paddle.jit.to_static(
-        model.model.vision_tower.forward, full_graph=True, backend="CINN"
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=["dynamic", "cinn"], required=True)
+    parser.add_argument("--task", choices=["train", "infer"], required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--steps", type=int, default=20, help="Total steps, including warmup")
+    parser.add_argument("--warmup", type=int, default=50)
+    parser.add_argument("--checkpoint-dir", type=Path, required=True)
+    parser.add_argument("--resource-dir", type=Path, required=True)
+    args = parser.parse_args()
+    if args.steps <= 0 or args.warmup < 0:
+        parser.error("steps must be positive; warmup must be nonnegative")
+    for key in os.environ:
+        if key.startswith("FLAGS_prim") or "blacklist" in key.lower():
+            raise RuntimeError(f"Unexpected inherited compiler policy: {key}")
+    os.environ["OMP_NUM_THREADS"] = "1"
+    os.environ["NVIDIA_TF32_OVERRIDE"] = "0"
+    os.environ["FLAGS_use_cinn"] = "true" if args.mode == "cinn" else "false"
+    os.environ["ENABLE_CINN_IN_DY2ST"] = "1" if args.mode == "cinn" else "0"
+    repo = Path(__file__).resolve().parents[3]
+    sys.path.insert(0, str(repo))
+    import numpy as np
+    import paddle
+    import transformers
+    from delivery_utils import parameter_hash, sha256_file
+    from model_adapter import (
+        EXPECTED_FROZEN,
+        EXPECTED_UNUSED,
+        GRADIENT_PREFIXES,
+        MODEL_MODULES,
+        SEED,
+        build_model,
+        forward_model,
+        prepare_inputs,
+        validate_config,
     )
-    for layer in model.model.layers:
-        layer.forward = paddle.jit.to_static(layer.forward, full_graph=True, backend="CINN")
-elif a.mode == "cinn":
-    net = paddle.jit.to_static(net, full_graph=True, backend="CINN")
-net.train()
-ids = paddle.to_tensor([[1, -200, 2, 3]], dtype="int64")
-labels = paddle.to_tensor([[1, -100, 2, 3]], dtype="int64")
-from PIL import Image
+    from paddle.distributed import fleet
+    from verify_assets import verify_assets
 
-raw = np.load(str(Path(os.environ["CINN_RESOURCE_DIR"]) / "data/images24.npz"))
-samples = []
-for image, label in zip(raw["images"], raw["labels"]):
-    # BOS, image placeholder, three decimal digit tokens, EOS; fixed 6 tokens.
-    tokens = [1, -200] + [10 + int(d) for d in f"{int(label):03d}"] + [2]
-    target = [-100, -100] + tokens[2:]
-    pixels_np = np.asarray(Image.fromarray(image).resize((64, 64)), dtype="float32")
-    pixels_np = (pixels_np / 255.0 - np.array([0.485, 0.456, 0.406])) / np.array([0.229, 0.224, 0.225])
-    samples.append(
-        (
-            paddle.to_tensor([tokens], dtype="int64"),
-            paddle.to_tensor(pixels_np.transpose(2, 0, 1)[None].astype("float32")),
-            paddle.to_tensor([target], dtype="int64"),
-        )
+    from paddleformers.transformers.configuration_utils import PretrainedConfig
+    from tests.cinn.checkpoint_utils import strict_set_state_dict
+
+    verify_assets(args.checkpoint_dir, args.resource_dir)
+    raw = json.loads((args.checkpoint_dir / "config.json").read_text())
+    validate_config(raw)
+    frozen = json.loads(Path(__file__).with_name("benchmark_identity.json").read_text())
+    args.output.mkdir(parents=True, exist_ok=False)
+    samples, label_audit, input_hash = prepare_inputs(args.resource_dir)
+    if input_hash != frozen["input_sha256"]:
+        raise ValueError("Preprocessed inputs differ from the frozen experiment")
+    (args.output / "label_audit.json").write_text(json.dumps(label_audit, indent=2))
+    paddle.set_device("gpu:0")
+    paddle.set_default_dtype("float32")
+    if paddle.distributed.get_world_size() != 1:
+        raise ValueError("This benchmark supports single-GPU execution only")
+    fleet.init(is_collective=True)
+    paddle.seed(SEED)
+    model = build_model(raw)
+    state = paddle.load(str(args.checkpoint_dir / "initial.pdparams"), return_numpy=True)
+    if any(value.dtype != np.float32 or not np.isfinite(value).all() for value in state.values()):
+        raise ValueError("Checkpoint must contain finite FP32 parameters")
+    strict_set_state_dict(model, state)
+    del state
+    initial_hash = parameter_hash(model)
+    parameters = sum(int(value.numel()) for value in model.parameters())
+    if initial_hash != frozen["initial_parameter_sha256"] or parameters != frozen["parameters"]:
+        raise ValueError("Loaded parameters differ from the recorded depth-only experiment")
+    frozen_names = {name for name, value in model.named_parameters() if value.stop_gradient}
+    if frozen_names != set(EXPECTED_FROZEN):
+        raise ValueError(f"Unexpected frozen state: {sorted(frozen_names)}")
+    if any(value.dtype != paddle.float32 for value in model.parameters()):
+        raise ValueError("Expected FP32 full-parameter training")
+
+    @paddle.jit.not_to_static
+    def config_get(self, key, default=None):
+        return PretrainedConfig.get(self, key, default)
+
+    # Only Python metadata access is excluded from AST translation. No tensor
+    # method or model operator is replaced, and the global class is not patched.
+    seen = set()
+    for layer in [model, *model.sublayers()]:
+        cfg = getattr(layer, "config", None)
+        if cfg is not None and id(cfg) not in seen:
+            seen.add(id(cfg))
+            cfg.get = types.MethodType(config_get, cfg)
+
+    class Net(paddle.nn.Layer):
+        def __init__(self, language_model, training):
+            super().__init__()
+            self.model = language_model
+            self.training_task = training
+
+        def forward(self, ids, mask, pixels, aux1, aux2, labels):
+            return forward_model(self.model, ids, mask, pixels, aux1, aux2, labels, self.training_task)
+
+    net = Net(model, args.task == "train")
+    net.train() if args.task == "train" else net.eval()
+    if args.mode == "cinn":
+        net = paddle.jit.to_static(net, full_graph=False, backend="CINN")
+    optimizer = (
+        paddle.optimizer.AdamW(learning_rate=2e-5, weight_decay=0.01, parameters=model.parameters())
+        if args.task == "train"
+        else None
     )
-ids, pixels, labels = samples[0]
-(a.output / "experiment.json").write_text(
-    json.dumps(
-        dict(
-            initialization="random tiny",
-            train_samples=20,
-            heldout_samples=4,
-            steps=a.steps,
-            precision="FP32 TF32 off",
-            seed=20260930,
-            task="image class-ID decimal digits; not natural captioning",
-            split=a.split,
-            source_commit=__import__("subprocess")
-            .check_output(["git", "-C", str(Path(__file__).resolve().parents[3]), "rev-parse", "HEAD"], text=True)
-            .strip(),
-        ),
-        indent=2,
+    samples = [tuple(paddle.to_tensor(value) for value in sample) for sample in samples]
+    entry = Path(__file__).parent
+    metadata = dict(
+        mode=args.mode,
+        task=args.task,
+        seed=SEED,
+        parameters=parameters,
+        config=raw,
+        initial_parameter_sha256=initial_hash,
+        input_sha256=input_hash,
+        initial_checkpoint_sha256=sha256_file(args.checkpoint_dir / "initial.pdparams"),
+        source_commit=subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip(),
+        source_diff_sha256=hashlib.sha256(
+            subprocess.check_output(["git", "-C", str(repo), "diff", "HEAD"])
+        ).hexdigest(),
+        script_sha256={p.name: sha256_file(p) for p in sorted(entry.glob("*.py"))},
+        shell_sha256={p.name: sha256_file(p) for p in sorted(entry.glob("*.sh"))},
+        model_sha256={
+            f"{name}/{p.name}": sha256_file(p)
+            for name in MODEL_MODULES
+            for p in sorted((repo / "paddleformers/transformers" / name).glob("*.py"))
+        },
+        asset_manifest_sha256=sha256_file(entry / "asset_manifest.json"),
+        acceptance_sha256=sha256_file(entry / "acceptance.json"),
+        paddle=paddle.__version__,
+        paddle_commit=paddle.version.commit,
+        python=platform.python_version(),
+        numpy=np.__version__,
+        transformers=transformers.__version__,
+        cuda=paddle.version.cuda(),
+        cudnn=paddle.version.cudnn(),
+        gpu=paddle.device.cuda.get_device_name(),
+        precision="FP32; TF32 disabled; no AMP",
+        batch=1,
+        sequence_length=samples[0][0].shape[1],
+        steps=args.steps,
+        warmup=args.warmup,
+        learning_rate=2e-5,
+        weight_decay=0.01,
+        training_samples=20,
+        initialization="shared random depth-only checkpoint; NOT pretrained",
+        boundary="whole model SOT; automatic graph breaks; no manually selected layers or operator blacklist",
+        gradient_clear_policy="clear_grad(set_to_zero=False), both modes",
+        inference_scope="fixed image/text forward; initial weights; no cache or generation",
+        label_policy="explicit next-token; prompt/image/padding ignored",
+        expected_unused_parameters=EXPECTED_UNUSED,
+        frozen_state=EXPECTED_FROZEN,
     )
-)
-np.savez(
-    a.output / "inputs.npz",
-    ids=ids.numpy(),
-    labels=labels.numpy(),
-    pixels=pixels.numpy(),
-)
-if a.infer:
-    if not a.checkpoint:
-        raise ValueError("Inference requires a shared checkpoint")
-    net.eval()
+    (args.output / "run.json").write_text(json.dumps(metadata, indent=2))
+    print(json.dumps(metadata), flush=True)
     times = []
-    with paddle.no_grad():
-        for i in range(40):
+    with (nullcontext() if optimizer else paddle.no_grad()), (args.output / "steps.jsonl").open("w") as log:
+        for step in range(args.steps):
+            inputs = samples[step % 20] if optimizer else samples[0]
             paddle.device.synchronize()
-            start = time.perf_counter()
-            out = net(ids, pixels, labels)
+            started = time.perf_counter()
+            result = net(*inputs)
+            if optimizer:
+                result.backward()
+                if step == 0:
+                    audit, gradients = {}, {}
+                    for name, value in model.named_parameters():
+                        if name in EXPECTED_FROZEN:
+                            audit[name] = dict(frozen_running_stat=True)
+                            continue
+                        if value.grad is None:
+                            if name in EXPECTED_UNUSED:
+                                audit[name] = dict(unused=True)
+                                continue
+                            raise ValueError(f"Missing gradient: {name}")
+                        array = value.grad.numpy().reshape(-1)
+                        if not np.isfinite(array).all():
+                            raise FloatingPointError(f"Nonfinite gradient: {name}")
+                        audit[name] = dict(nonzero=int(np.count_nonzero(array)), max_abs=float(np.abs(array).max()))
+                        gradients[name] = array[
+                            np.linspace(0, len(array) - 1, min(1024, len(array)), dtype=int)
+                        ].copy()
+                    for prefix in GRADIENT_PREFIXES:
+                        if not any(n.startswith(prefix) and v.get("nonzero", 0) for n, v in audit.items()):
+                            raise ValueError(f"No nonzero gradients in {prefix}")
+                    np.savez(args.output / "gradient_samples.npz", **gradients)
+                    (args.output / "gradient_audit.json").write_text(json.dumps(audit, indent=2))
+                optimizer.step()
+                optimizer.clear_grad(set_to_zero=False)
             paddle.device.synchronize()
-            if i >= 10:
-                times.append(1000 * (time.perf_counter() - start))
-    np.save(a.output / "logits.npy", out.numpy())
-    (a.output / "inference.json").write_text(
-        json.dumps(
-            dict(
-                median_ms=float(np.median(times)),
-                times_ms=times,
-                scope="fixed-image forward logits, not generation",
-                checkpoint=str(a.checkpoint),
-            ),
-            indent=2,
-        )
+            elapsed = (time.perf_counter() - started) * 1000
+            if not bool(paddle.isfinite(result).all().item()):
+                raise FloatingPointError("Nonfinite model output")
+            row = dict(
+                step=step, ms=elapsed, warmup=step < args.warmup, gradient_diagnostic=bool(optimizer and step == 0)
+            )
+            if optimizer:
+                row["loss"] = float(result.item())
+            elif step == 0:
+                np.save(args.output / "first_logits_sampled.npy", result[:, ::32, :].numpy())
+                np.save(args.output / "first_logits_last.npy", result[:, -1, :].numpy())
+                np.save(args.output / "first_argmax.npy", result.argmax(-1).numpy())
+            log.write(json.dumps(row) + "\n")
+            log.flush()
+            if not row["warmup"] and not row["gradient_diagnostic"]:
+                times.append(elapsed)
+            if step % 100 == 0 or step + 1 == args.steps:
+                print(json.dumps(row), flush=True)
+    for name, parameter in model.state_dict().items():
+        if not bool(paddle.isfinite(parameter).all().item()):
+            raise FloatingPointError(f"Nonfinite final parameter: {name}")
+    if optimizer:
+        for name, value in optimizer.state_dict().items():
+            if isinstance(value, paddle.Tensor) and not bool(paddle.isfinite(value).all().item()):
+                raise FloatingPointError(f"Nonfinite optimizer state: {name}")
+    result = dict(
+        metadata,
+        status="completed",
+        median_ms=float(np.median(times)) if times else None,
+        timed_steps=len(times),
+        peak_allocated_bytes=paddle.device.cuda.max_memory_allocated(),
+        final_checks=dict(parameters_finite=True, optimizer_finite=True),
     )
-    print("INFERENCE_FINISHED", flush=True)
-    sys.exit(0)
-opt = paddle.optimizer.AdamW(learning_rate=2e-5, parameters=model.parameters())
+    (args.output / "result.json").write_text(json.dumps(result, indent=2))
+    print("COMPLETED", flush=True)
 
 
-def evaluate(step):
-    net.eval()
-    with paddle.no_grad():
-        losses = [float(net(*sample)) for sample in samples[20:]]
-    net.train()
-    with (a.output / "validation.jsonl").open("a") as f:
-        f.write(json.dumps(dict(step=step, loss=float(np.mean(losses)))) + "\n")
-
-
-# Evaluate after training begins too, to exercise train/eval graph transitions.
-evaluate(0)
-with (a.output / "loss.jsonl").open("w") as log:
-    for step in range(a.steps):
-        ids, pixels, labels = samples[step % 20]
-        paddle.device.synchronize()
-        start = time.perf_counter()
-        loss = net(ids, pixels, labels)
-        loss.backward()
-        if step == 0:
-            np.savez(
-                a.output / "gradients.npz",
-                **{n: v.grad.numpy() for n, v in model.named_parameters() if v.grad is not None},
-            )
-        opt.step()
-        opt.clear_grad()
-        paddle.device.synchronize()
-        value = float(loss)
-        if not np.isfinite(value):
-            raise RuntimeError(f"Nonfinite loss: {value}")
-        row = dict(step=step, loss=value, ms=1000 * (time.perf_counter() - start))
-        log.write(json.dumps(row) + "\n")
-        log.flush()
-        if step % 100 == 0:
-            print(json.dumps(row), flush=True)
-        if (step + 1) % 500 == 0:
-            evaluate(step + 1)
-            paddle.save(
-                dict(model=model.state_dict(), optimizer=opt.state_dict(), step=step + 1),
-                str(a.output / "training_state.pdstate"),
-            )
-paddle.save(model.state_dict(), str(a.output / "final.pdparams"))
-print("FINISHED", a.steps, flush=True)
+if __name__ == "__main__":
+    main()
