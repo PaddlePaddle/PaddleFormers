@@ -12,3 +12,25 @@ RESULTS_DIR=/tmp/granite-cinn bash tests/cinn/granite32/run_model_cinn.sh
 ```
 
 Use `TASK=train|infer`, `STEPS`, `WARMUP`, `LEARNING_RATE`, `TIMEOUT_S`, `DEVICE=cpu`, and `PYTHON_BIN` for bounded smoke runs. CPU supports dynamic mode only; GPU mode requires physical GPU0. Training includes forward, loss, backward, AdamW, and gradient clearing. Inference is fixed-sequence full-logit prefill and does not claim autoregressive decode performance.
+
+## Verified AI Studio checkpoint
+
+This PR uses **`sainalu/granite32_originalwidth_bf16_2text`**, uploaded and verified on 2026-12-02. It retains **2 text layers and 0 vision layers** at the original model width, with **BF16 checkpoint storage**. The weight bytes are the same as the recorded validation checkpoint.
+
+Download the complete checkpoint with the official AI Studio SDK:
+
+```bash
+python -m pip install aistudio-sdk
+```
+
+```python
+from aistudio_sdk.snapshot_download import snapshot_download
+
+snapshot_download(repo_id='sainalu/granite32_originalwidth_bf16_2text', revision='master', local_dir='/path/to/granite32_originalwidth_bf16_2text')
+```
+
+Set `CHECKPOINT_DIR=/path/to/granite32_originalwidth_bf16_2text`. The repository includes the matching configuration, tokenizer/processor, `checkpoint_manifest.json` and `upload_manifest.json`. The PR's `asset_manifest.json` pins the uploaded manifest and weight hashes; its verifier rejects missing or changed files. The preprocessed training/evaluation NPZ data remains a separate external input, specified below through the data/resource environment variables.
+
+| Weight file | Bytes | SHA256 |
+|---|---:|---|
+| `model.safetensors` | 444631256 | `7a32710fc919f80abcbf25eb93c797b8a87292eadfc1787edddfdbc8b3984cc8` |
