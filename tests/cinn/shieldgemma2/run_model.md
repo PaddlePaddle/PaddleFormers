@@ -35,3 +35,5 @@ Set `CHECKPOINT_DIR=/path/to/shieldgemma2_originalwidth_bf16_17text_14vision`. T
 | Weight file | Bytes | SHA256 |
 |---|---:|---|
 | `model.safetensors` | 4994987512 | `a42097879f26cbe270f3eaccf39bea36ababdf6df69847739d0d930199ecf546` |
+
+The uploaded file list and SHA256 values can be read from the [AI Studio checkpoint manifest](https://git.aistudio.baidu.com/api/v1/repos/sainalu/shieldgemma2_originalwidth_bf16_17text_1/media/upload_manifest.json).

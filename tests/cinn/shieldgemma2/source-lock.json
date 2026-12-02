@@ -17,7 +17,7 @@
   "files_sha256": {
     "paddleformers/transformers/gemma3/modeling.py": "c717703ef9d28f70513e112c58b2d9b1cbf50ab2f73fd9bee1eb7354d580ed51",
     "paddleformers/transformers/gemma3/multimodal_text_modeling.py": "7eb1797c3481e73b8938de39d0aa4be952b3ef95c4a49b3e8c56b458021e5ccc",
-    "paddleformers/transformers/shieldgemma2/modeling.py": "a718c63d3acb9b2aa8b54f5dd14538ed2b3bd3cbdba6b76319f395148c6143ca"
+    "paddleformers/transformers/shieldgemma2/modeling.py": "7e5c871cb61905ab5ebb6bae44be45b8b8e6eebbc177c9fa157671c3bec0fbe9"
   },
   "source_verification": "Verify model file SHA256 values and record the actual Git revision before and after execution."
 }

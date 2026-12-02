@@ -21,7 +21,6 @@ import paddle
 import paddle.nn.functional as F
 from paddle import nn
 
-from ...utils.log import logger
 from ..activations import ACT2FN
 from ..cache_utils import Cache
 from ..configuration_utils import PretrainedConfig

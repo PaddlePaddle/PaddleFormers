@@ -1,11 +1,25 @@
+# Copyright (c) 2026 PaddlePaddle Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Bound a new process session and retain logs, timeout status and real exit codes."""
 
 import argparse
 import os
-from pathlib import Path
 import signal
 import subprocess
 import time
+from pathlib import Path
 
 from run import write_json
 
@@ -36,6 +50,7 @@ def run(command, log, status, timeout, grace=3):
         raise ValueError("invalid watchdog time budget")
     log.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
+
     def interrupt(signum, frame):
         raise KeyboardInterrupt(f"watchdog received signal {signum}")
 
@@ -54,8 +69,10 @@ def run(command, log, status, timeout, grace=3):
                     terminate_group(process, grace)
                     break
                 if now >= next_heartbeat:
-                    print(f"WATCHDOG elapsed_s={now - started:.1f} budget_s={timeout:g} log_bytes={log.stat().st_size}",
-                          flush=True)
+                    print(
+                        f"WATCHDOG elapsed_s={now - started:.1f} budget_s={timeout:g} log_bytes={log.stat().st_size}",
+                        flush=True,
+                    )
                     next_heartbeat = now + 10
                 try:
                     process.wait(timeout=min(1, max(0.01, timeout - (now - started))))
@@ -68,11 +85,18 @@ def run(command, log, status, timeout, grace=3):
         finally:
             if process.poll() is None:
                 terminate_group(process, grace)
-            result = {"command": command, "pid": process.pid, "process_group": process.pid,
-                      "timeout_s": timeout, "timed_out": timed_out, "interrupted": interrupted,
-                      "child_returncode": process.returncode, "elapsed_s": time.monotonic() - started,
-                      "returncode": 124 if timed_out else process.returncode,
-                      "log": str(log.resolve())}
+            result = {
+                "command": command,
+                "pid": process.pid,
+                "process_group": process.pid,
+                "timeout_s": timeout,
+                "timed_out": timed_out,
+                "interrupted": interrupted,
+                "child_returncode": process.returncode,
+                "elapsed_s": time.monotonic() - started,
+                "returncode": 124 if timed_out else process.returncode,
+                "log": str(log.resolve()),
+            }
             write_json(status, result)
             print(f"WATCHDOG_DONE returncode={result['returncode']} elapsed_s={result['elapsed_s']:.2f}", flush=True)
     return result

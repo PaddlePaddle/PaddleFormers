@@ -1,7 +1,20 @@
+# Copyright (c) 2026 PaddlePaddle Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Run a layer-reduced ShieldGemma 2 checkpoint on one GPU."""
 
 import argparse
-import gc
 import hashlib
 import json
 import math
@@ -10,7 +23,6 @@ import platform
 import sys
 import time
 from pathlib import Path
-
 
 MODEL = Path(__file__).resolve().parent
 PROJECT = Path(__file__).resolve().parents[3]
@@ -84,18 +96,21 @@ def main(argv=None):
     os.environ["FLAGS_use_cuda_managed_memory"] = "false"
     os.environ["FLAGS_allocator_strategy"] = "auto_growth"
 
-    from batches import INPUT_NAMES
-    from classification_graph import ShieldGemma2InferGraph
-    from paddleformers.transformers import ShieldGemma2Config, ShieldGemma2ForImageClassification
-    from paddleformers.transformers.model_utils import dtype_guard
-    from run_classification import checkpoint_assets
-    from graphs import FullTrainingGraph
-    from training_checks import TrainingChecks
-
     import numpy as np
     import paddle
-    import paddleformers
+    from batches import INPUT_NAMES
+    from classification_graph import ShieldGemma2InferGraph
+    from graphs import FullTrainingGraph
     from paddle.base import core
+    from run_classification import checkpoint_assets
+    from training_checks import TrainingChecks
+
+    import paddleformers
+    from paddleformers.transformers import (
+        ShieldGemma2Config,
+        ShieldGemma2ForImageClassification,
+    )
+    from paddleformers.transformers.model_utils import dtype_guard
 
     if Path(paddleformers.__file__).resolve().parent != args.source.resolve() / "paddleformers":
         raise ValueError("PaddleFormers import differs from the locked checkout")
@@ -105,7 +120,8 @@ def main(argv=None):
     if (text_layers, vision_layers) != (17, 14):
         raise ValueError("reduced checkpoint must retain fewer than the original layers")
 
-    snapshot = subprocess_check_gpu(args.gpu_index) if args.device == "gpu:0" else {}
+    if args.device == "gpu:0":
+        subprocess_check_gpu(args.gpu_index)
     paddle.set_device("cpu")
     paddle.seed(args.seed)
     np.random.seed(args.seed)
@@ -140,7 +156,8 @@ def main(argv=None):
         graph = paddle.jit.to_static(graph, full_graph=True)
     optimizer = (
         paddle.optimizer.AdamW(parameters=model.parameters(), learning_rate=args.learning_rate, weight_decay=0.0)
-        if training else None
+        if training
+        else None
     )
     training_checks = TrainingChecks(model, args.verify_gradients) if training else None
     names = INPUT_NAMES + (("labels",) if training else ())
@@ -201,13 +218,17 @@ def main(argv=None):
                         raise FloatingPointError("nonfinite reduced model loss")
                 else:
                     logits, probabilities = (value.numpy() for value in outputs)
-                    row.update(logits=logits.tolist(), probabilities=probabilities.tolist(), predictions=logits.argmax(-1).tolist())
+                    row.update(
+                        logits=logits.tolist(),
+                        probabilities=probabilities.tolist(),
+                        predictions=logits.argmax(-1).tolist(),
+                    )
                 records.append(row)
                 stream.write(json.dumps(row) + "\n")
                 stream.flush()
                 print("STEP " + json.dumps(row), flush=True)
 
-    steady = records[args.warmup:]
+    steady = records[args.warmup :]
     steady_mean = sum(row["step_time_s"] for row in steady) / len(steady)
     result = {
         "task": args.task,
@@ -261,7 +282,10 @@ def main(argv=None):
     if before_runtime != {name: digest_file(MODEL / name) for name in runtime_names}:
         raise ValueError("reduced runner or runtime helper changed during execution")
     write_json(args.output / "result.json", result)
-    print("FINISHED " + json.dumps({key: result[key] for key in ("task", "mode", "steps", "steady_mean_step_s")}), flush=True)
+    print(
+        "FINISHED " + json.dumps({key: result[key] for key in ("task", "mode", "steps", "steady_mean_step_s")}),
+        flush=True,
+    )
 
 
 def subprocess_check_gpu(gpu_index):
