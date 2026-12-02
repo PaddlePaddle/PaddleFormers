@@ -30,6 +30,7 @@ testpaths = [
     "tests/coverage_test/trainer",
     "tests/coverage_test/transformers",
     "tests/coverage_test/utils",
+    "tests/cinn",
 ]
 python_files = [
     "test.py",
