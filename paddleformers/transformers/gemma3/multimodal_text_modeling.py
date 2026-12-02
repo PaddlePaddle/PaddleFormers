@@ -66,9 +66,6 @@ def _restore_padding_query_rows(
         return causal_mask
 
     query_padding = attention_mask[:, cache_length : cache_length + seq_length] == 0
-    if not paddle.any(query_padding):
-        return causal_mask
-
     query_padding = query_padding.reshape([query_padding.shape[0], 1, query_padding.shape[1], 1])
     if causal_mask.dtype == paddle.bool:
         replacement = paddle.ones_like(causal_mask)
@@ -179,6 +176,7 @@ def load_hf_text_state_dict(
     model_prefix: str = "",
     include_lm_head: bool = False,
     source_prefix: str = "",
+    max_layer_id: Optional[int] = None,
 ):
     state_dict = {}
     qkv_buffers = defaultdict(dict)
@@ -212,6 +210,8 @@ def load_hf_text_state_dict(
 
         layer_suffix = hf_key[len("model.layers.") :]
         layer_id, rest = layer_suffix.split(".", 1)
+        if max_layer_id is not None and int(layer_id) >= max_layer_id:
+            continue
         prefix = f"{model_prefix}layers.{layer_id}"
 
         if rest in {

@@ -82,11 +82,7 @@ class Gemma3RMSNorm(nn.Layer):
             self.enable_sequence_parallel()
 
     def _norm(self, x):
-        if paddle.in_dynamic_mode():
-            with paddle.amp.auto_cast(False):
-                return x * paddle.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps)
-        else:
-            return x * paddle.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps)
+        return x * paddle.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps)
 
     def forward(self, x):
         output = self._norm(x.float())
@@ -157,17 +153,16 @@ class Gemma3RotaryEmbedding(nn.Layer):
 
     @dynamic_rope_update
     def forward(self, x, position_ids):
-        with paddle.amp.auto_cast(enable=False):
-            inv_freq_expanded = self.inv_freq[None, :, None].float().expand([position_ids.shape[0], -1, 1])
+        inv_freq_expanded = self.inv_freq[None, :, None].float().expand([position_ids.shape[0], -1, 1])
 
-            position_ids_expanded = position_ids[:, None, :].float()
+        position_ids_expanded = position_ids[:, None, :].float()
 
-            freqs = (inv_freq_expanded.float() @ position_ids_expanded.float()).transpose(1, 2)
+        freqs = (inv_freq_expanded.float() @ position_ids_expanded.float()).transpose(1, 2)
 
-            emb = paddle.concat((freqs, freqs), axis=-1)
+        emb = paddle.concat((freqs, freqs), axis=-1)
 
-            cos = emb.cos() * self.attention_scaling
-            sin = emb.sin() * self.attention_scaling
+        cos = emb.cos() * self.attention_scaling
+        sin = emb.sin() * self.attention_scaling
 
         return cos.to(dtype=x.dtype), sin.to(dtype=x.dtype)
 
@@ -368,14 +363,9 @@ class Gemma3DecoderLayer(nn.Layer):
         hidden_states = self.post_feedforward_layernorm(hidden_states)
         hidden_states = residual + hidden_states
 
-        outputs = (hidden_states,)
-
         if output_attentions:
-            outputs += (self_attn_weights,)
-        if type(outputs) is tuple and len(outputs) == 1:
-            outputs = outputs[0]
-
-        return outputs
+            return hidden_states, self_attn_weights
+        return hidden_states
 
 
 class Gemma3PreTrainedModel(PretrainedModel):
@@ -623,12 +613,11 @@ class Gemma3TextModel(Gemma3PreTrainedModel):
             if output_hidden_states:
                 all_hidden_states += (hidden_states,)
 
-            has_gradient = not hidden_states.stop_gradient
             if (
                 self.config.recompute_granularity == "full"
                 and self.config.recompute_method == "uniform"
                 and self.config.recompute_num_layers == 1
-                and has_gradient
+                and not hidden_states.stop_gradient
             ):
                 layer_outputs = self.recompute_training(
                     decoder_layer,
@@ -673,9 +662,14 @@ class Gemma3TextModel(Gemma3PreTrainedModel):
 
         # Return outputs
         if not return_dict:
-            return tuple(
-                v for v in [hidden_states, past_key_values, all_hidden_states, all_self_attns] if v is not None
-            )
+            outputs = (hidden_states,)
+            if past_key_values is not None:
+                outputs += (past_key_values,)
+            if all_hidden_states is not None:
+                outputs += (all_hidden_states,)
+            if all_self_attns is not None:
+                outputs += (all_self_attns,)
+            return outputs
 
         return BaseModelOutputWithPast(
             last_hidden_state=hidden_states,

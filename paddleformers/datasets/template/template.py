@@ -1240,6 +1240,22 @@ register_template(
     template_class=Llama2Template,
 )
 
+# Gemma3 uses the Gemma conversation format plus expanded image tokens.
+register_template(
+    name="gemma3",
+    format_user=StringFormatter(slots=["<start_of_turn>user\n{{content}}<end_of_turn>\n<start_of_turn>model\n"]),
+    format_assistant=StringFormatter(slots=["{{content}}"]),
+    format_system=StringFormatter(slots=["{{content}}\n\n"]),
+    format_observation=StringFormatter(
+        slots=["<start_of_turn>tool\n{{content}}<end_of_turn>\n<start_of_turn>model\n"]
+    ),
+    format_prefix=EmptyFormatter(slots=[{"bos_token"}]),
+    chat_sep="<end_of_turn>\n",
+    suffix=["<end_of_turn>"],
+    mm_plugin=get_mm_plugin(name="gemma3", image_token="<start_of_image>"),
+    template_class=Llama2Template,
+)
+
 register_template(
     name="granite",
     format_user=StringFormatter(
