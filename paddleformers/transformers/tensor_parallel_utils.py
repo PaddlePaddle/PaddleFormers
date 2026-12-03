@@ -30,7 +30,7 @@ def parallel_matmul(
     logit_weights,
     bias=None,
     transpose_y=False,
-    tensor_model_parallel_size=1,
+    tensor_model_parallel_size=None,
     tensor_parallel_output=True,
     training=True,
 ):
@@ -41,13 +41,21 @@ def parallel_matmul(
         logit_weights: y for matmul
         bias (Tensor, optional): Bias tensor. Default is None.
         transpose_y (bool, optional): Whether to transpose y. Default is False.
-        tensor_model_parallel_size (int, optional): Tensor parallel degree. Default is 1.
+        tensor_model_parallel_size (int, optional): Tensor parallel degree. When omitted,
+            use the initialized fleet group, or 1 when fleet is not initialized.
         tensor_parallel_output (bool, optional): Whether to output tensor parallel. Default is True.
         training (bool, optional): Training state. Default is False.
 
     Returns:
         rst for matmul
     """
+    if tensor_model_parallel_size is None:
+        try:
+            hcg = fleet.get_hybrid_communicate_group()
+            tensor_model_parallel_size = hcg.get_model_parallel_world_size()
+        except (AttributeError, RuntimeError, AssertionError):
+            tensor_model_parallel_size = 1
+
     if get_env_device() == "xpu":
         try:
             from paddle_xpu.layers.nn import parallel_matmul as xpu_parallel_matmul
