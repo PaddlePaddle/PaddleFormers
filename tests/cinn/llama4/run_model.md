@@ -50,20 +50,19 @@ curl -fL 'https://git.aistudio.baidu.com/api/v1/repos/sainalu/llama4_originalwid
   -o "$CHECKPOINT_DIR/initial.pdparams"
 curl -fL 'https://git.aistudio.baidu.com/api/v1/repos/sainalu/llama4_originalwidth_fp32_2text/media/inference.pdparams' \
   -o "$CHECKPOINT_DIR/inference.pdparams"
-export ASSET_MANIFEST="$PWD/tests/cinn/llama4/asset_manifest_original_width.json"
 "$PYTHON_BIN" tests/cinn/llama4/verify_assets.py "$CHECKPOINT_DIR"
 ```
 
 初始加载和续跑均严格检查 key、shape 和加载返回值；缺失或不匹配直接报错，不回退到随机初始化。
-必须使用上述 `asset_manifest_original_width.json`；不要使用兼容入口默认的历史 manifest。
+校验和运行入口默认使用 `asset_manifest_original_width.json` 与 `$CINN_RESOURCE_DIR/assets` 配置，不再选择历史 tiny 清单。
+SHA256 按块读取，避免校验大权重时将整个文件载入内存。
 
 ## 运行
 
-以下显式设置覆盖兼容入口的快速测试默认值，复现交付的 500 步训练与独立推理：
+运行入口默认复现交付设置：训练 500 步，冻结 embedding、LM head 和 MoE FFN；推理预热 2 次、计时 20 次。
+请在新的 shell 中运行，避免旧的 `ASSET_MANIFEST`、`MODEL_CONFIG`、冻结或步数环境变量覆盖这些默认值。
 
 ```bash
-export FREEZE_LARGE_EMBEDDINGS=1 FREEZE_MOE=1
-export STEPS=500 INFER_WARMUP_STEPS=2 INFER_STEPS=20
 export RESULTS_DIR=/path/to/new-llama4-results
 bash tests/cinn/llama4/run_model.sh
 bash tests/cinn/llama4/run_model_cinn.sh
@@ -98,6 +97,7 @@ bash tests/cinn/llama4/run_model_cinn.sh
 显式回归入口（不加入默认 CI 收集）：
 
 ```bash
+"$PYTHON_BIN" -m pytest -o addopts='' -q tests/cinn/test_llama_entrypoints.py
 "$PYTHON_BIN" -m pytest -o addopts='' -q \
   tests/cinn/test_checkpoint_utils.py tests/cinn/test_llama_runner.py
 ```

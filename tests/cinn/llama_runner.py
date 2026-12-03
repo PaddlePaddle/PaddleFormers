@@ -219,7 +219,11 @@ def main(kind, argv=None):
         c.use_cache = False
         model = Llama4ForCausalLM(c)
     else:
-        config_path = options.config or Path(__file__).parent / "llama_guard4" / "tiny_config.json"
+        config_path = options.config or (
+            Path(os.environ["CINN_RESOURCE_DIR"]) / "assets"
+            if options.real
+            else Path(__file__).parent / "llama_guard4" / "tiny_config.json"
+        )
         c = load_guard_config(config_path, options.real)
         model = Llama4ForConditionalGeneration(c)
     if options.checkpoint:
@@ -314,10 +318,16 @@ def main(kind, argv=None):
             x = paddle.to_tensor([padded[:-1]], dtype="int64")
             y = paddle.to_tensor([padded[1:n] + [-100] * (sequence_length - n)], dtype="int64")
             if options.kind == "guard":
-                im = np.asarray(
-                    Image.fromarray(data["images"][i]).resize((c.vision_config.image_size, c.vision_config.image_size)),
-                    dtype="float32",
-                ) / 127.5 - 1
+                im = (
+                    np.asarray(
+                        Image.fromarray(data["images"][i]).resize(
+                            (c.vision_config.image_size, c.vision_config.image_size)
+                        ),
+                        dtype="float32",
+                    )
+                    / 127.5
+                    - 1
+                )
                 sample = [x, paddle.to_tensor(im.transpose(2, 0, 1)[None])]
             else:
                 sample = [x]
