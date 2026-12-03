@@ -13,10 +13,13 @@
 # limitations under the License.
 
 import re
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+from PIL import Image
 
 from paddleformers.transformers.pixtral import PixtralProcessor
 
@@ -68,6 +71,35 @@ def make_processor():
 
 
 class PixtralProcessorTest(unittest.TestCase):
+    def test_plugin_accepts_pil_and_paths_with_the_same_pixel_budget(self):
+        from paddleformers.datasets.template.mm_plugin import PixtralPlugin
+        from paddleformers.transformers.pixtral import PixtralImageProcessor
+
+        processor = make_processor()
+        processor.image_processor = PixtralImageProcessor(size={"longest_edge": 64})
+        processor.image_max_pixels = 256
+        processor.image_min_pixels = 64
+        plugin = PixtralPlugin("[IMG]", None, None)
+        for mode in ("RGB", "L", "RGBA"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                image = Image.new(mode, (16, 32), 64)
+                original_pixels = image.tobytes()
+                path = str(Path(directory) / "image.png")
+                image.save(path)
+                with patch.object(plugin, "_img_download", wraps=plugin._img_download) as download:
+                    from_pil = plugin.get_mm_inputs([image], [], [], processor, imglens=[1])
+                    download.assert_not_called()
+                    from_path = plugin.get_mm_inputs([path], [], [], processor, imglens=[1])
+                    download.assert_called_once_with(path)
+                for key in ("pixel_values", "image_sizes"):
+                    np.testing.assert_array_equal(from_pil[key].numpy(), from_path[key].numpy())
+                resized = plugin._preprocess_image(image, image_max_pixels=256, image_min_pixels=64)
+                expected = processor.image_processor([resized], patch_size=processor.patch_size, return_tensors="pd")
+                np.testing.assert_array_equal(from_pil["pixel_values"].numpy(), expected["pixel_values"].numpy())
+                self.assertEqual(resized.size, (11, 22))
+                self.assertEqual(image.mode, mode)
+                self.assertEqual(image.tobytes(), original_pixels)
+
     def test_pixtral_is_the_single_processor_export(self):
         from paddleformers.transformers import PixtralImageProcessor
         from paddleformers.transformers import PixtralProcessor as PublicProcessor

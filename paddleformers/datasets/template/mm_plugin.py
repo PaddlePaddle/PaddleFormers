@@ -1784,11 +1784,14 @@ class PixtralPlugin(BasePlugin):
         mm_inputs = {}
         if len(images) != 0:
             image_processor = getattr(processor, "image_processor", None)
-            images = self._regularize_images(
-                images,
-                image_max_pixels=getattr(processor, "image_max_pixels", 768 * 768),
-                image_min_pixels=getattr(processor, "image_min_pixels", 32 * 32),
-            )["images"]
+            images = [
+                self._preprocess_image(
+                    self._img_download(image) if isinstance(image, str) else image,
+                    image_max_pixels=getattr(processor, "image_max_pixels", 768 * 768),
+                    image_min_pixels=getattr(processor, "image_min_pixels", 32 * 32),
+                )
+                for image in images
+            ]
             imglens = kwargs.get("imglens", None)
             if imglens is not None:
                 images = _make_batched_images(images, imglens)
