@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import platform
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -186,7 +187,8 @@ def main():
             "warmup": args.warmup,
             "checkpoint_sha256": sha256(checkpoint / "checkpoint_manifest.json"),
             "batch_manifest_sha256": sha256(args.batches / "manifest.json"),
-            "source_commit": "1d7c2679f24d9d245422afa4d59014cdd9689fd6",
+            "source_commit": subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip(),
+            "paddle_commit": paddle.version.commit,
             "environment": {"python": platform.python_version(), "paddle": paddle.__version__},
             "elapsed_s": time.perf_counter() - started,
             "records": records,
