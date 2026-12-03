@@ -412,6 +412,29 @@ class GraniteCompatibilityTest(unittest.TestCase):
 
 
 class GraniteCinnRegressionTest(unittest.TestCase):
+    def test_fused_lm_head_preserves_scaled_tuple(self):
+        original_device = paddle.get_device()
+        paddle.set_device("cpu")
+        try:
+            config = GraniteModelTester(self).get_config()
+            config._attn_implementation = "eager"
+            config.use_cache = False
+            config.use_fused_head_and_loss_fn = True
+            config.lm_head_bias = True
+            config.logits_scaling = 2.0
+            model = GraniteForCausalLM(config).eval()
+            model.lm_head.bias.set_value(paddle.arange(config.vocab_size, dtype="float32") / 100)
+            input_ids = paddle.arange(4, dtype="int64").reshape([1, 4])
+            with paddle.no_grad():
+                hidden_states = model.model(input_ids=input_ids, return_dict=True).last_hidden_state
+                output = model(input_ids=input_ids, return_dict=True).logits
+            np.testing.assert_allclose(output[0].numpy(), (hidden_states / 2.0).numpy(), rtol=1e-5, atol=1e-6)
+            self.assertIs(output[1], model.lm_head.weight)
+            np.testing.assert_allclose(output[2].numpy(), (model.lm_head.bias / 2.0).numpy())
+            self.assertTrue(output[3])
+        finally:
+            paddle.set_device(original_device)
+
     def test_rotary_half_forward_and_gradient(self):
         original_device = paddle.get_device()
         paddle.set_device("cpu")

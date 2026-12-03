@@ -13,24 +13,17 @@
 # limitations under the License.
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 
-
-def digest(path):
-    value = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
-            value.update(chunk)
-    return value.hexdigest()
+from common import sha256
 
 
 def check(path, entry):
     if (
         not path.is_file()
         or ("bytes" in entry and path.stat().st_size != entry["bytes"])
-        or digest(path) != entry["sha256"]
+        or sha256(path) != entry["sha256"]
     ):
         raise ValueError(f"asset mismatch: {path}")
 

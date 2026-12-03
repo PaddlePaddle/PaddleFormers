@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import platform
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -24,15 +25,13 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT))
-from common import checked_file, load_batches, sha256, write_json
 
 
 def load_model(checkpoint, training):
     import paddle
-    from safetensors import safe_open
 
     from paddleformers.transformers import GraniteConfig, GraniteForCausalLM
+    from paddleformers.utils.safetensors import fast_safe_open
 
     config = GraniteConfig.from_pretrained(str(checkpoint))
     config._attn_implementation = "eager"
@@ -48,7 +47,7 @@ def load_model(checkpoint, training):
         f"{name}.weight" for name in ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
     )
     loaded = {}
-    with safe_open(str(checkpoint / "model.safetensors"), framework="numpy") as source:
+    with fast_safe_open(str(checkpoint / "model.safetensors"), framework="numpy") as source:
         for name in source.keys():
             values = np.asarray(source.get_tensor(name), dtype=np.float32)
             if name.endswith(transposed):
@@ -82,7 +81,8 @@ def main():
     parser.add_argument("--learning-rate", type=float, default=1e-6)
     parser.add_argument("--seed", type=int, default=2026)
     args = parser.parse_args()
-    if args.output.exists() or not 0 <= args.warmup < args.steps:
+    logits_path = args.output.with_suffix(".logits.npz")
+    if args.output.exists() or (args.task == "infer" and logits_path.exists()) or not 0 <= args.warmup < args.steps:
         parser.error("new output and 0 <= warmup < steps are required")
     if args.device == "gpu:0" and os.environ.get("CUDA_VISIBLE_DEVICES") != "0":
         parser.error("GPU runs require CUDA_VISIBLE_DEVICES=0")
@@ -91,7 +91,15 @@ def main():
     for flag in ("FLAGS_use_cinn", "FLAGS_prim_enable_dynamic", "FLAGS_prim_all"):
         os.environ[flag] = "true" if args.mode == "cinn" else "false"
     os.environ["NVIDIA_TF32_OVERRIDE"] = "0"
+    sys.path.insert(0, str(ROOT))
     import paddle
+
+    from tests.cinn.granite32.common import (
+        checked_file,
+        load_batches,
+        sha256,
+        write_json,
+    )
 
     paddle.set_device(args.device)
     paddle.set_default_dtype("float32")
@@ -139,6 +147,7 @@ def main():
     for batch in batches:
         inputs.append(tuple(paddle.to_tensor(batch[name]) for name in names))
     records = []
+    logit_outputs = {}
     started = time.perf_counter()
     with paddle.enable_grad() if training else paddle.no_grad():
         for step in range(args.steps):
@@ -160,9 +169,13 @@ def main():
             if args.device == "gpu:0":
                 paddle.device.synchronize()
             elapsed = time.perf_counter() - tick
+            batch_key = f"batch_{step % len(inputs)}"
+            if not training and batch_key not in logit_outputs:
+                logit_outputs[batch_key] = result.numpy()
             records.append(
                 {
                     "step": step,
+                    "warmup": step < args.warmup,
                     "batch": step % len(inputs),
                     "seconds": elapsed,
                     "loss": value if training else None,
@@ -170,24 +183,52 @@ def main():
                 }
             )
             print(json.dumps(records[-1]), flush=True)
-    write_json(
-        args.output,
-        {
-            "model": "granite32",
-            "task": args.task,
-            "mode": args.mode,
-            "device": args.device,
-            "dtype": "float32",
-            "steps": args.steps,
-            "warmup": args.warmup,
-            "checkpoint_sha256": sha256(checkpoint / "checkpoint_manifest.json"),
-            "batch_manifest_sha256": sha256(args.batches / "manifest.json"),
-            "source_commit": "1d7c2679f24d9d245422afa4d59014cdd9689fd6",
-            "environment": {"python": platform.python_version(), "paddle": paddle.__version__},
-            "elapsed_s": time.perf_counter() - started,
-            "records": records,
-        },
-    )
+    try:
+        source_commit = subprocess.check_output(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL, timeout=15
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        source_commit = None
+    if not training:
+        logits_path.parent.mkdir(parents=True, exist_ok=True)
+        with logits_path.open("xb") as stream:
+            try:
+                np.savez(stream, **logit_outputs)
+            except BaseException:
+                logits_path.unlink(missing_ok=True)
+                raise
+    steady_seconds = [row["seconds"] for row in records[args.warmup :]]
+    mean_step_seconds = sum(steady_seconds) / len(steady_seconds)
+    try:
+        write_json(
+            args.output,
+            {
+                "model": "granite32",
+                "task": args.task,
+                "mode": args.mode,
+                "device": args.device,
+                "dtype": "float32",
+                "steps": args.steps,
+                "warmup": args.warmup,
+                "checkpoint_sha256": sha256(checkpoint / "checkpoint_manifest.json"),
+                "batch_manifest_sha256": sha256(args.batches / "manifest.json"),
+                "source_commit": source_commit,
+                "paddle_commit": paddle.version.commit,
+                "seed": args.seed,
+                "learning_rate": args.learning_rate if training else None,
+                "logits_file": logits_path.name if not training else None,
+                "logits_sha256": sha256(logits_path) if not training else None,
+                "steady_mean_step_s": mean_step_seconds,
+                "steady_samples_per_second": 1.0 / mean_step_seconds,
+                "environment": {"python": platform.python_version(), "paddle": paddle.__version__},
+                "elapsed_s": time.perf_counter() - started,
+                "records": records,
+            },
+        )
+    except BaseException:
+        if not training:
+            logits_path.unlink(missing_ok=True)
+        raise
 
 
 if __name__ == "__main__":
