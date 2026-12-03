@@ -53,6 +53,7 @@ Tokenizer 与 processor 来自上游固定 revision
 
 ```bash
 export PYTHON_BIN=/path/to/python
+"$PYTHON_BIN" -m pip install scipy matplotlib
 export CINN_RESOURCE_DIR=/path/to/new-mistral3-resources
 export CHECKPOINT_DIR=/path/to/mistral3-checkpoint
 
@@ -77,7 +78,7 @@ export CHECKPOINT_DIR=/path/to/mistral3-checkpoint
 ## 执行
 
 ```bash
-# 两端各 20 步训练与独立推理；各任务独立进程
+# 两端各 150 步训练与独立推理（前 50 步预热）；各任务独立进程
 export RESULTS_DIR=/path/to/new-smoke-results
 bash tests/cinn/mistral3_pixtral/run_model.sh
 bash tests/cinn/mistral3_pixtral/run_model_cinn.sh
@@ -133,3 +134,12 @@ batch=1 时训练 FPS = `1000 / step 耗时(ms)`，并非 tokens/s。
 前 20 步 loss 最大差 3.72e-5，满足上述本地验收门槛。
 
 ![原始 loss 曲线对比](reference/loss_raw.png)
+
+无 GPU 的入口回归检查：
+
+```bash
+"$PYTHON_BIN" -m pytest tests/cinn/mistral3_pixtral/test_compare_results.py tests/cinn/mistral3_pixtral/test_delivery.py -q
+```
+
+按维护者要求，CINN 测试暂不加入默认 CI 收集；以上命令显式执行 CPU 检查。
+自定义步数必须超过预热步数；训练首步梯度诊断不计时。缺少 matplotlib 时仍保存 comparison.json，安装后重跑比较命令生成 loss 图。

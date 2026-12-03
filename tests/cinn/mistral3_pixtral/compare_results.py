@@ -14,6 +14,7 @@
 """Fail-closed comparison of shared-checkpoint runs; optional preregistered convergence."""
 import argparse
 import json
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -76,11 +77,21 @@ def compare(root, convergence=False):
             argmax = [np.load(runs[m]["directory"] / "first_argmax.npy") for m in ("dynamic", "cinn")]
             require(np.array_equal(*argmax), "Initial greedy token mismatch")
             report[task].update(initial_sampled_logits_max_abs=maximum, all_position_argmax_equal=True)
-        times = [runs[m]["result"]["median_ms"] for m in ("dynamic", "cinn")]
+        times = []
+        for mode in ("dynamic", "cinn"):
+            rows = runs[mode]["rows"]
+            window_rows = rows[50:150] if len(rows) >= 150 else rows
+            window = [r["ms"] for r in window_rows if not r.get("warmup") and not r.get("gradient_diagnostic")]
+            require(bool(window), "No timed steps after warmup")
+            if len(rows) >= 150:
+                require(len(window) == 100, "Missing fixed timing window")
+            require(np.isfinite(window).all() and min(window) > 0, "Invalid timing values")
+            times.append(float(np.median(window)))
+        report[task]["timing_scope"] = "median steps 50..149" if len(rows) >= 150 else "short smoke; post-warmup"
         report[task].update(
             dynamic_ms=times[0],
             cinn_ms=times[1],
-            throughput_gain_percent=(times[0] / times[1] - 1) * 100 if all(times) else None,
+            throughput_gain_percent=(times[0] / times[1] - 1) * 100,
         )
         tasks[task] = runs
     train = tasks["train"]
@@ -126,16 +137,17 @@ def compare(root, convergence=False):
     return report, losses
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("results", type=Path)
-    parser.add_argument("--convergence", action="store_true")
-    args = parser.parse_args()
-    report, losses = compare(args.results, args.convergence)
-    import matplotlib
+def save_report(root, report, losses):
+    # Persist numerical evidence even when optional plotting is unavailable.
+    (root / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
+    try:
+        import matplotlib
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        warnings.warn("Loss plot unavailable: install matplotlib and rerun compare_results.py", RuntimeWarning)
+        return
 
     figure, axis = plt.subplots(figsize=(9, 4))
     for values, label in zip(losses, ["Paddle dynamic", "Paddle CINN"]):
@@ -143,9 +155,17 @@ def main():
     axis.set(xlabel="Step", ylabel="Loss", title="Mistral3/Pixtral: original width, 1+1 layers, FP32")
     axis.legend()
     figure.tight_layout()
-    figure.savefig(args.results / "loss_raw.png", dpi=160)
+    figure.savefig(root / "loss_raw.png", dpi=160)
     plt.close(figure)
-    (args.results / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("results", type=Path)
+    parser.add_argument("--convergence", action="store_true")
+    args = parser.parse_args()
+    report, losses = compare(args.results, args.convergence)
+    save_report(args.results, report, losses)
     print(json.dumps(report, indent=2))
 
 
