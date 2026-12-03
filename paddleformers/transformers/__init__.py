@@ -97,7 +97,6 @@ import_structure = {
     "auto.tokenizer": ["AutoTokenizer", "TOKENIZER_MAPPING"],
     "auto.video_processing": ["AutoVideoProcessor", "VIDEO_PROCESSOR_MAPPING"],
     "auto.feature_extraction": ["AutoFeatureExtractor"],
-    "deepseek_ocr2.configuration_legacy": ["DeepseekOCR2Config"],
     "deepseek_ocr2.processor": ["DeepseekOcr2ImageProcessor", "DeepseekOcr2Processor"],
     "deepseek_ocr2.configuration": [
         "DeepseekOcr2Config",
@@ -110,11 +109,6 @@ import_structure = {
         "DeepseekOcr2Model",
         "DeepseekOcr2ForCausalLM",
         "DeepseekOcr2ForConditionalGeneration",
-    ],
-    "deepseek_ocr2.modeling_legacy": [
-        "DeepseekOCR2Model",
-        "DeepseekOCR2ForCausalLM",
-        "DeepseekOCR2ForConditionalGeneration",
     ],
     "diff_transformer.configuration": ["DiffTransformerConfig"],
     "diff_transformer.modeling": [

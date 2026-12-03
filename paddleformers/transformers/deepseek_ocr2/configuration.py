@@ -150,15 +150,6 @@ class DeepseekOcr2Config(PretrainedConfig):
     model_type = "deepseek_ocr2"
     sub_configs = {"vision_config": DeepseekOcr2VisionConfig, "text_config": DeepseekOcr2TextConfig}
 
-    @classmethod
-    def from_dict(cls, config_dict, **kwargs):
-        # Remote-code and native checkpoints share model_type, but not their schema.
-        if "text_config" not in config_dict:
-            from .configuration_legacy import DeepseekOCR2Config
-
-            return DeepseekOCR2Config.from_dict(config_dict, **kwargs)
-        return super().from_dict(config_dict, **kwargs)
-
     def __init__(
         self, vision_config=None, text_config=None, image_token_id=128815, tie_word_embeddings=None, **kwargs
     ):

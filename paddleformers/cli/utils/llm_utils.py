@@ -562,29 +562,15 @@ def get_lora_target_modules(model):
             ".*w2.*",
             ".*w3.*",
         ]
-    elif model.config.model_type == "deepseek_ocr2" and hasattr(model.config, "text_config"):
+    elif model.config.model_type == "deepseek_ocr2":
         target_modules = [
             "model.language_model.*self_attn.(q_proj|k_proj|v_proj|o_proj)",
             "model.language_model.*mlp.*(gate_proj|up_proj|down_proj)",
             "model.vision_tower.sam_encoder.*attn.(qkv|proj)",
             "model.vision_tower.sam_encoder.*mlp.(lin1|lin2)",
-            "model.vision_tower.vision_encoder.*self_attn.(q_proj|k_proj|v_proj|o_proj)",
-            "model.vision_tower.vision_encoder.*mlp.(gate_proj|up_proj|down_proj)",
+            "model.vision_tower.vision_encoder.*self_attn.(q_proj|k_proj|v_proj|o_proj|qkv_proj)",
+            "model.vision_tower.vision_encoder.*mlp.(gate_proj|up_proj|down_proj|up_gate_proj)",
             "model.multi_modal_projector",
-        ]
-    elif model.config.model_type == "deepseek_ocr2":
-        target_modules = [
-            # Language Model (DeepseekV3)
-            "model.layers.*self_attn.(q_proj|q_a_proj|q_b_proj|kv_a_proj_with_mqa|kv_b_proj|k_proj|v_proj|o_proj)",
-            "model.layers.*mlp.*(gate_proj|up_proj|down_proj)",
-            # SAM Vision Encoder
-            "model.sam_model.*attn.(qkv|proj)",
-            "model.sam_model.*mlp.(lin1|lin2)",
-            # Qwen2 Encoder-as-Decoder
-            "model.qwen2_model.*self_attn.(qkv_proj|q_proj|k_proj|v_proj|o_proj)",
-            "model.qwen2_model.*mlp.(up_gate_proj|gate_proj|up_proj|down_proj)",
-            # Projector
-            "model.projector.layers",
         ]
     else:
         raise ValueError(f"Unknown base_model_prefix: {model.config.model_type}.")

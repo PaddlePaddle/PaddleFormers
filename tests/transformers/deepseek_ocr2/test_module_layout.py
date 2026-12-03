@@ -15,10 +15,7 @@
 import unittest
 
 from paddleformers.transformers import AutoModel, AutoModelForConditionalGeneration
-from paddleformers.transformers.deepseek_ocr2 import modeling, modeling_legacy
-from paddleformers.transformers.deepseek_ocr2.configuration_legacy import (
-    DeepseekOCR2Config,
-)
+from paddleformers.transformers.deepseek_ocr2 import modeling
 from tests.transformers.deepseek_ocr2.test_native import native_config
 
 
@@ -26,12 +23,12 @@ class DeepseekOcr2ModuleLayoutTest(unittest.TestCase):
     def test_auto_dispatch_does_not_require_legacy_reexports(self):
         self.assertFalse(hasattr(modeling, "DeepseekOCR2Model"))
         self.assertFalse(hasattr(modeling, "load_image"))
-        for config, module in ((native_config(), modeling), (DeepseekOCR2Config(), modeling_legacy)):
+        for config, module in ((native_config(), modeling),):
             for auto, suffix in (
                 (AutoModel, "Model"),
                 (AutoModelForConditionalGeneration, "ForConditionalGeneration"),
             ):
-                prefix = "DeepseekOcr2" if module is modeling else "DeepseekOCR2"
+                prefix = "DeepseekOcr2"
                 with self.subTest(prefix=prefix, suffix=suffix):
                     resolved = auto._get_model_class_from_config(None, None, config=config.to_dict())
                     self.assertIs(resolved, getattr(module, prefix + suffix))

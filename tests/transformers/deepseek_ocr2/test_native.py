@@ -96,17 +96,13 @@ def seed():
     paddle.seed(26)
 
 
-def test_native_auto_config_and_legacy_are_distinct():
-    from paddleformers.transformers import DeepseekOCR2Config
-
+def test_native_auto_config():
     with tempfile.TemporaryDirectory() as directory:
         native_config().save_pretrained(directory)
         config = AutoConfig.from_pretrained(directory)
         assert isinstance(config, DeepseekOcr2Config)
         assert isinstance(AutoModel.from_config(config), DeepseekOcr2Model)
         assert isinstance(AutoModelForConditionalGeneration.from_config(config), DeepseekOcr2ForConditionalGeneration)
-        DeepseekOCR2Config(hidden_size=32).save_pretrained(directory)
-        assert isinstance(AutoConfig.from_pretrained(directory), DeepseekOCR2Config)
 
 
 @pytest.mark.parametrize("tied,bias", [(False, True), (True, False)])
@@ -240,3 +236,50 @@ def test_lora_gradients_and_image_feature_outputs():
     for gradient in gradients:
         assert gradient is not None and bool(paddle.isfinite(gradient).all())
         assert float(gradient.abs().sum()) > 0
+
+
+def test_sam_neck_uses_configured_epsilon():
+    from paddleformers.transformers.deepseek_ocr2.modeling import (
+        DeepseekOcr2SamVisionEncoder,
+    )
+
+    config = native_config().vision_config.sam_config
+    config.layer_norm_eps = 0.003
+    encoder = DeepseekOcr2SamVisionEncoder(config)
+    assert encoder.neck[1]._epsilon == config.layer_norm_eps
+    assert encoder.neck[3]._epsilon == config.layer_norm_eps
+
+
+def test_export_uses_original_public_checkpoint_keys():
+    from pathlib import Path
+
+    from safetensors.numpy import load_file
+
+    model = DeepseekOcr2ForConditionalGeneration(native_config()).eval()
+    original_shapes = {key: list(value.shape) for key, value in model.state_dict().items()}
+    with tempfile.TemporaryDirectory() as directory:
+        model.save_pretrained(directory, save_checkpoint_format="flex_checkpoint")
+        state = {}
+        for file in Path(directory).glob("*.safetensors"):
+            state.update(load_file(file))
+        assert "model.sam_model.patch_embed.proj.weight" in state
+        assert "model.qwen2_model.query_768.weight" in state
+        assert "model.qwen2_model.model.model.layers.0.self_attn.q_proj.weight" in state
+        assert "model.projector.layers.weight" in state
+        assert "model.view_seperator" in state
+        for expert in range(model.config.text_config.n_routed_experts):
+            for projection in ("gate_proj", "up_proj", "down_proj"):
+                key = f"model.layers.1.mlp.experts.{expert}.{projection}.weight"
+                assert key in state
+        assert not any("language_model" in key or "vision_tower" in key for key in state)
+        restored = DeepseekOcr2ForConditionalGeneration.from_pretrained(directory)
+    for key, value in model.state_dict().items():
+        assert list(restored.state_dict()[key].shape) == original_shapes[key]
+        np.testing.assert_array_equal(restored.state_dict()[key].numpy(), value.numpy())
+
+
+def test_inverse_mapping_uses_original_qwen_temporary_keys():
+    statements = DeepseekOcr2ForConditionalGeneration._gen_inv_aoa_config(native_config())["aoa_statements"]
+    for projection in ("self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "mlp.gate_proj", "mlp.up_proj"):
+        key = f"model.qwen2_model.model.model.layers.0.{projection}.weight"
+        assert f"{key}^T -> {key}" in statements

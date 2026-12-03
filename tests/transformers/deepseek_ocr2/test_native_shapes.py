@@ -17,7 +17,7 @@ import unittest
 import numpy as np
 import paddle
 
-from paddleformers.transformers.deepseek_ocr2.modeling_legacy import (
+from paddleformers.transformers.deepseek_ocr2.modeling_sam import (
     window_partition,
     window_unpartition,
 )

@@ -33,6 +33,7 @@ Tokenizer 来自固定上游版本，不改变词表矩阵大小。
 
 ```bash
 export PYTHON_BIN=/path/to/python
+"$PYTHON_BIN" -m pip install scipy matplotlib
 export CHECKPOINT_DIR=/path/to/deepseek_ocr2-checkpoint
 export CINN_RESOURCE_DIR=/path/to/deepseek_ocr2-resources
 
@@ -51,7 +52,7 @@ export CINN_RESOURCE_DIR=/path/to/deepseek_ocr2-resources
 # 一轮：两端各 1000 步训练和 150 次独立推理
 "$PYTHON_BIN" tests/cinn/deepseek_ocr2/run_suite.py --output /path/to/new-results
 
-# 快速入口：各 20 步训练与独立推理
+# 快速入口：各 150 步训练与独立推理（前 50 步预热）
 export RESULTS_DIR=/path/to/new-smoke
 bash tests/cinn/deepseek_ocr2/run_model.sh
 bash tests/cinn/deepseek_ocr2/run_model_cinn.sh
@@ -95,3 +96,12 @@ RUN_CINN_TESTS=1 OMP_NUM_THREADS=1 "$PYTHON_BIN" -m pytest -o addopts='' -q \
 step50–149 中位数：推理 39.5052→40.4167 ms（吞吐 -2.26%），
 训练 173.1434→175.3498 ms（5.7756→5.7029 FPS，吞吐 -1.26%）。
 单轮未量化跨轮波动，不因收益为负而改计时窗口或更换初始权重。
+
+无 GPU 的入口回归检查：
+
+```bash
+"$PYTHON_BIN" -m pytest tests/cinn/deepseek_ocr2/test_compare_results.py tests/cinn/deepseek_ocr2/test_delivery.py -q
+```
+
+按维护者要求，CINN 测试暂不加入默认 CI 收集；以上命令显式执行 CPU 检查。
+自定义步数必须超过预热步数；训练首步梯度诊断不计时。缺少 matplotlib 时仍保存 comparison.json，安装后重跑比较命令生成 loss 图。

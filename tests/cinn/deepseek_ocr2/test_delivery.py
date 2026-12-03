@@ -26,6 +26,7 @@ ROOT = Path(__file__).parent
 utils = runpy.run_path(str(ROOT / "delivery_utils.py"))
 downloads = runpy.run_path(str(ROOT / "download_resources.py"))
 suite = runpy.run_path(str(ROOT / "run_suite.py"))
+runner = runpy.run_path(str(ROOT / "run_model.py"))
 
 
 class Response(io.BytesIO):
@@ -33,6 +34,35 @@ class Response(io.BytesIO):
 
 
 class DeliveryTest(unittest.TestCase):
+    def test_default_timing_and_invalid_short_run(self):
+        argv = [
+            "--mode",
+            "dynamic",
+            "--task",
+            "train",
+            "--output",
+            "unused",
+            "--checkpoint-dir",
+            "unused",
+            "--resource-dir",
+            "unused",
+        ]
+        args = runner["parse_args"](argv)
+        self.assertGreater(args.steps, args.warmup)
+        with self.assertRaises(SystemExit):
+            runner["parse_args"](argv + ["--steps", "20", "--warmup", "50"])
+
+    def test_data_reconstruction_assets_are_shipped(self):
+        self.assertTrue((ROOT / "prepare_data.py").is_file())
+        selection = json.dumps(json.loads((ROOT / "image_selection.json").read_text()), indent=2).encode()
+        spec = next(
+            x
+            for x in json.loads((ROOT / "asset_manifest.json").read_text())
+            if x["file"] == "data/images_manifest.json"
+        )
+        self.assertEqual(len(selection), spec["bytes"])
+        self.assertEqual(hashlib.sha256(selection).hexdigest(), spec["sha256"])
+
     def test_default_single_round(self):
         self.assertEqual(suite["parse_args"](["--output", "unused"]).repeats, 1)
 

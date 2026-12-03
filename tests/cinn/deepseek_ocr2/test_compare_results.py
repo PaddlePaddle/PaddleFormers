@@ -14,13 +14,15 @@
 
 """Synthetic negative gates; never used as model acceptance data."""
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
-from tests.cinn.deepseek_ocr2.compare_results import IDENTITY_KEYS, compare
+from tests.cinn.deepseek_ocr2.compare_results import IDENTITY_KEYS, compare, save_report
 
 
 class CompareResultsTest(unittest.TestCase):
@@ -40,6 +42,27 @@ class CompareResultsTest(unittest.TestCase):
                 for name in ("first_logits_sampled.npy", "first_logits_last.npy", "first_argmax.npy"):
                     np.save(folder / name, np.array([1.0], dtype="float32"))
                 np.savez(folder / "gradient_samples.npz", weight=np.array([1.0], dtype="float32"))
+
+    def test_reject_empty_timing_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.fixture(root)
+            path = root / "dynamic-train/steps.jsonl"
+            rows = [dict(json.loads(line), warmup=True) for line in path.read_text().splitlines()]
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            with self.assertRaisesRegex(ValueError, "No timed steps"):
+                compare(root)
+
+    def test_numeric_report_survives_missing_plot_dependency(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.fixture(root)
+            report, losses = compare(root)
+            with mock.patch.dict(sys.modules, {"matplotlib": None}), self.assertWarnsRegex(
+                RuntimeWarning, "matplotlib"
+            ):
+                save_report(root, report, losses)
+            self.assertEqual(json.loads((root / "comparison.json").read_text()), report)
 
     def test_short_and_convergence_gates(self):
         with tempfile.TemporaryDirectory() as directory:

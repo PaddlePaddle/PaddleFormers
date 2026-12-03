@@ -122,41 +122,19 @@ class DeepseekOcr2NativeTrainingTest(unittest.TestCase):
             self.assertTrue(all(g is not None and bool(paddle.isfinite(g).all()) for g in gradients), prefix)
             self.assertGreater(sum(float(g.abs().sum()) for g in gradients), 0, prefix)
 
-    def test_legacy_freeze_and_default_lora_still_target_all_components(self):
-        from paddleformers.transformers.deepseek_ocr2 import DeepseekOCR2ForCausalLM
-        from tests.transformers.deepseek_ocr2.test_modeling import (
-            DeepseekOCR2ModelTester,
-        )
-
-        config = DeepseekOCR2ModelTester(
-            self,
-            vocab_size=128,
-            hidden_size=32,
-            intermediate_size=64,
-            head_dim=8,
-            num_attention_heads=4,
-            num_key_value_heads=2,
-            num_hidden_layers=1,
-            n_routed_experts=4,
-            num_experts_per_tok=2,
-            moe_intermediate_size=16,
-            encoder_embed_dim=32,
-            encoder_depth=1,
-            encoder_global_attn_indexes=[],
-            decoder_layer=1,
-            vision_hidden_dimension=32,
-            vision_intermediate_size=64,
-            image_size=32,
-            image_token_id=7,
-        ).get_config()
-        model = DeepseekOCR2ForCausalLM(config)
-        freeze_model_parameters(model, ["freeze_vision"])
-        for name, parameter in model.named_parameters():
-            self.assertEqual(
-                parameter.stop_gradient, name.startswith(("model.sam_model.", "model.qwen2_model.")), name
-            )
-        targets = get_lora_target_modules(model)
-        adapted = LoRAModel(model, LoRAConfig(r=2, lora_alpha=4, target_modules=targets))
-        names = [name for name, _ in adapted.named_parameters() if "lora_B" in name]
-        for component in ("model.layers.", "model.sam_model.", "model.qwen2_model.", "model.projector."):
-            self.assertTrue(any(component in name for name in names), component)
+    def test_fused_vision_lora_targets_receive_gradients(self):
+        targets = get_lora_target_modules(self.model)
+        model = LoRAModel(self.model, LoRAConfig(r=2, lora_alpha=4, target_modules=targets))
+        model.mark_only_lora_as_trainable()
+        model(**self.collate(), use_cache=False).loss.backward()
+        for suffix in ("self_attn.qkv_proj.lora_B", "mlp.up_gate_proj.lora_B"):
+            matched = [
+                (n, p)
+                for n, p in model.named_parameters()
+                if "vision_tower.vision_encoder.layers.0." in n and n.endswith(suffix)
+            ]
+            self.assertEqual(len(matched), 1, suffix)
+            name, parameter = matched[0]
+            self.assertIsNotNone(parameter.grad, name)
+            self.assertTrue(bool(paddle.isfinite(parameter.grad).all()), name)
+            self.assertGreater(float(parameter.grad.abs().sum()), 0, name)

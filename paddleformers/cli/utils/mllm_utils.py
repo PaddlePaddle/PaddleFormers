@@ -79,13 +79,6 @@ def get_multimodel_target_modules(
 ) -> Optional[Union[ModelKeys, MultiModelKeys]]:
     if not model_type:
         return None
-    if model_type == "deepseek_ocr2" and hasattr(config, "text_config"):
-        return MultiModelKeys(
-            model_dtype=model_type,
-            llm=["model.language_model", "lm_head"],
-            aligner=["model.multi_modal_projector", "model.view_separator"],
-            vision="model.vision_tower",
-        )
     return _MULTIMODEL_KEY_REGISTRY.get(model_type)
 
 
@@ -290,8 +283,8 @@ register_multimodel_keys(
 register_multimodel_keys(
     MultiModelKeys(
         model_dtype=MLLMModelMapping.deepseek_ocr2,
-        aligner=["model.projector", "model.view_seperator"],
-        llm=["model.embed_tokens", "model.layers", "model.norm", "lm_head"],
-        vision=["model.sam_model", "model.qwen2_model"],
+        aligner=["model.multi_modal_projector", "model.view_separator"],
+        llm=["model.language_model", "lm_head"],
+        vision="model.vision_tower",
     )
 )

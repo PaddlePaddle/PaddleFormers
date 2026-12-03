@@ -41,7 +41,6 @@ CONFIG_MAPPING_NAMES = OrderedDict(
         ("paligemma", "PaliGemma2Config"),
         ("paligemma2", "PaliGemma2Config"),
         ("diff_transformer", "DiffTransformerConfig"),
-        ("deepseek_vl_v2", "DeepseekOCR2Config"),
         ("ernie4_5", "Ernie4_5Config"),
         ("ernie4_5_moe", "Ernie4_5_MoeConfig"),
         ("ernie4_5_moe_vl", "Ernie4_5_VLConfig"),
@@ -180,7 +179,6 @@ SPECIAL_MODEL_TYPE_TO_MODULE_NAME = OrderedDict(
         ("phi4mm", "phi4_multimodal"),
         ("qwen3_vl_text", "qwen3_vl"),
         ("qwen3_vl_moe_text", "qwen3_vl_moe"),
-        ("deepseek_vl_v2", "deepseek_ocr2"),
         ("internlm3", "intern_lm3"),
         ("internlm2", "intern"),
         # TODO(VL): Remove these when Gemma4 VL module (gemma4/) is created

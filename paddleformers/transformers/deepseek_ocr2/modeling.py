@@ -15,12 +15,17 @@
 
 """Native Transformers DeepSeek-OCR-2: SAM, hybrid Qwen2 vision and MHA/MoE text."""
 
+import copy
 from dataclasses import dataclass
 from functools import partial
 
 import paddle
 import paddle.nn.functional as F
 from paddle import nn
+from paddle.distributed.fleet.utils.sequence_parallel_utils import GatherOp, ScatterOp
+from paddle.distributed.flex_checkpoint.dcp.sharded_weight import (
+    build_sharded_state_dict,
+)
 
 from ...nn.activation import ACT2FN
 from ...nn.criterion.interface import CriterionLayer
@@ -36,7 +41,7 @@ from ..model_outputs import (
 from ..model_utils import PretrainedModel, register_base_model
 from ..qwen2.modeling import Qwen2Model
 from .configuration import DeepseekOcr2Config
-from .modeling_legacy import ImageEncoderViT
+from .modeling_sam import ImageEncoderViT
 
 
 class DeepseekOcr2SamLayerNorm(nn.LayerNorm):
@@ -67,8 +72,8 @@ class DeepseekOcr2SamVisionEncoder(ImageEncoderViT):
             global_attn_indexes=config.global_attn_indexes,
             attn_implementation=config._attn_implementation,
         )
-        self.neck[1] = DeepseekOcr2SamLayerNorm(config.output_channels, epsilon=1e-6)
-        self.neck[3] = DeepseekOcr2SamLayerNorm(config.output_channels, epsilon=1e-6)
+        self.neck[1] = DeepseekOcr2SamLayerNorm(config.output_channels, epsilon=config.layer_norm_eps)
+        self.neck[3] = DeepseekOcr2SamLayerNorm(config.output_channels, epsilon=config.layer_norm_eps)
         self.net_2 = nn.Conv2D(
             config.output_channels, config.downsample_channels[0], 3, stride=2, padding=1, bias_attr=False
         )
@@ -173,6 +178,15 @@ class DeepseekOcr2TextExperts(nn.Layer):
         self.act = ACT2FN[config.hidden_act]
         self.num_experts = config.n_routed_experts
 
+    def sharded_state_dict(self, structured_name_prefix=""):
+        # AOA concatenates 2-D per-expert source weights. Expose flattened views,
+        # like Qwen2MoeExperts, without changing the packed model/checkpoint layout.
+        state = {
+            "gate_up_proj": self.gate_up_proj.reshape([-1, self.gate_up_proj.shape[-1]]),
+            "down_proj": self.down_proj.reshape([-1, self.down_proj.shape[-1]]),
+        }
+        return build_sharded_state_dict(state, None, structured_name_prefix)
+
     def forward(self, hidden, weights, indices):
         result = paddle.zeros_like(hidden)
         for expert in range(self.num_experts):
@@ -191,16 +205,24 @@ class DeepseekOcr2TextExperts(nn.Layer):
 class DeepseekOcr2TextMoe(nn.Layer):
     def __init__(self, config):
         super().__init__()
-        if config.tensor_model_parallel_size > 1 or config.sequence_parallel:
-            raise NotImplementedError("Native packed OCR-2 experts currently require single-device execution")
+        self.sequence_parallel = config.sequence_parallel
+        # Match Qwen2-MoE's gather/compute/scatter boundary. Routed packed
+        # experts and the router are replicated; shared MLP uses standard TP.
+        # Do not mutate the parent config or incorrectly mark packed experts as sharded.
+        if self.sequence_parallel:
+            config = copy.deepcopy(config)
+            config.sequence_parallel = False
         self.gate = DeepseekOcr2TextTopkRouter(config)
         self.experts = DeepseekOcr2TextExperts(config)
         self.shared_experts = MLP(config, intermediate_size=config.moe_intermediate_size * config.n_shared_experts)
 
     def forward(self, hidden):
+        if self.sequence_parallel:
+            hidden = GatherOp.apply(hidden)
         flat = hidden.reshape([-1, hidden.shape[-1]])
         weights, indices = self.gate(flat)
-        return self.experts(flat, weights, indices).reshape(hidden.shape) + self.shared_experts(hidden)
+        result = self.experts(flat, weights, indices).reshape(hidden.shape) + self.shared_experts(hidden)
+        return ScatterOp.apply(result) if self.sequence_parallel else result
 
 
 class DeepseekOcr2TextModel(LlamaModel):
@@ -269,13 +291,14 @@ class DeepseekOcr2PreTrainedModel(PretrainedModel):
                 source, target = target, source
             statements.append(f"{source}{'^T' if transpose else ''} -> {target}")
 
-        add("view_separator")
-        add("multi_modal_projector.weight", transpose=True)
-        add("multi_modal_projector.bias")
+        add("view_seperator", "view_separator")
+        add("projector.layers.weight", "multi_modal_projector.weight", transpose=True)
+        add("projector.layers.bias", "multi_modal_projector.bias")
         for name in ("query_768_resolution", "query_1024_resolution"):
-            add(f"vision_tower.{name}.weight")
+            resolution = "768" if "768" in name else "1024"
+            add(f"qwen2_model.query_{resolution}.weight", f"vision_tower.{name}.weight")
         for source, target, transpose in _sam_mapping(config.vision_config.sam_config):
-            add("vision_tower.sam_encoder." + source, "vision_tower.sam_encoder." + target, transpose)
+            add("sam_model." + target, "vision_tower.sam_encoder." + target, transpose)
         # Reuse Qwen2's fused QKV/FFN mappings, excluding its (absent) token embedding.
         method = Qwen2Model._gen_inv_aoa_config if inverse else Qwen2Model._gen_aoa_config
         for line in method(config.vision_config.encoder_config)["aoa_statements"]:
@@ -284,40 +307,58 @@ class DeepseekOcr2PreTrainedModel(PretrainedModel):
             left, right = line.split(" -> ")
             if inverse:
                 left = (
-                    left.replace("model.", "model.vision_tower.vision_encoder.")
+                    left.replace("model.", "model.qwen2_model.model.model.")
                     if left.startswith("model.")
                     else prefix + "vision_tower.vision_encoder." + left
                 )
-                right = right.replace("model.", "model.vision_tower.vision_encoder.")
+                right = right.replace("model.", "model.qwen2_model.model.model.")
             else:
-                left = left.replace("model.", "model.vision_tower.vision_encoder.")
+                left = left.replace("model.", "model.qwen2_model.model.model.")
                 right = prefix + "vision_tower.vision_encoder." + right
             statements.append(left + " -> " + right)
-        add("language_model.embed_tokens.weight")
-        add("language_model.norm.weight")
+        add("embed_tokens.weight", "language_model.embed_tokens.weight")
+        add("norm.weight", "language_model.norm.weight")
         text = config.text_config
         for index, kind in enumerate(text.mlp_layer_types):
-            layer = f"language_model.layers.{index}"
+            layer = f"layers.{index}"
             for name in ("input_layernorm", "post_attention_layernorm"):
-                add(f"{layer}.{name}.weight")
+                add(f"{layer}.{name}.weight", f"language_model.{layer}.{name}.weight")
             for name in ("q_proj", "k_proj", "v_proj", "o_proj"):
-                add(f"{layer}.self_attn.{name}.weight", transpose=True)
+                add(
+                    f"{layer}.self_attn.{name}.weight",
+                    f"language_model.{layer}.self_attn.{name}.weight",
+                    transpose=True,
+                )
                 if text.attention_bias:
-                    add(f"{layer}.self_attn.{name}.bias")
+                    add(f"{layer}.self_attn.{name}.bias", f"language_model.{layer}.self_attn.{name}.bias")
             mlp = f"{layer}.mlp"
             if kind == "sparse":
-                for name in ("gate.weight", "experts.gate_up_proj", "experts.down_proj"):
-                    add(f"{mlp}.{name}")
+                add(f"{mlp}.gate.weight", f"language_model.{mlp}.gate.weight")
+                hf = f"model.{mlp}.experts"
+                pd = f"{prefix}language_model.{mlp}.experts"
+                combined = [f"ocr2_expert_tmp.{index}.{e}" for e in range(text.n_routed_experts)]
+                down = [f"{hf}.{e}.down_proj.weight" for e in range(text.n_routed_experts)]
+                if inverse:
+                    statements.append(f"{pd}.gate_up_proj -> {', '.join(combined)}, axis=0")
+                    statements.append(f"{pd}.down_proj -> {', '.join(down)}, axis=0")
+                for expert, temporary in enumerate(combined):
+                    parts = f"{hf}.{expert}.gate_proj.weight, {hf}.{expert}.up_proj.weight"
+                    statements.append(
+                        f"{temporary} -> {parts}, axis=0" if inverse else f"{parts} -> {temporary}, axis=0"
+                    )
+                if not inverse:
+                    statements.append(f"{', '.join(combined)} -> {pd}.gate_up_proj, axis=0")
+                    statements.append(f"{', '.join(down)} -> {pd}.down_proj, axis=0")
                 mlp += ".shared_experts"
             for name in ("gate_proj", "up_proj", "down_proj"):
-                add(f"{mlp}.{name}.weight", transpose=True)
+                add(f"{mlp}.{name}.weight", f"language_model.{mlp}.{name}.weight", transpose=True)
                 if text.mlp_bias:
-                    add(f"{mlp}.{name}.bias")
+                    add(f"{mlp}.{name}.bias", f"language_model.{mlp}.{name}.bias")
         if not is_base:
             if not config.tie_word_embeddings:
                 statements.append("lm_head.weight -> lm_head.weight")
             elif not inverse:
-                statements.append("model.language_model.embed_tokens.weight -> lm_head.weight")
+                statements.append("model.embed_tokens.weight -> lm_head.weight")
         return {"aoa_statements": statements}
 
     @classmethod
@@ -350,6 +391,10 @@ class DeepseekOcr2ModelOutputWithPooling(BaseModelOutputWithPooling):
 class DeepseekOcr2Model(DeepseekOcr2PreTrainedModel):
     def __init__(self, config):
         super().__init__(config)
+        if config.tensor_model_parallel_size > 1 or config.sequence_parallel:
+            config.text_config.tensor_model_parallel_size = config.tensor_model_parallel_size
+            config.text_config.sequence_parallel = config.sequence_parallel
+            config.text_config.max_sequence_length = config.max_sequence_length
         self.vision_tower = DeepseekOcr2VisionModel(config.vision_config)
         self.multi_modal_projector = Linear.create(
             config.vision_config.encoder_config.hidden_size,

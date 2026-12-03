@@ -15,6 +15,8 @@ PaddleFormers 通过在训练配置文件中指定字段`model_name_or_path`来�
 
 您也可以将对应的字段指定成您的本地路径，来加载已经下载好的模型。
 
+本入口使用原生 Transformers 的 `deepseek_ocr2` 嵌套配置（`deepseek-community/DeepSeek-OCR-2`），配合 `template_backend: custom` 和 `template: deepseek_ocr2_native`。不再加载旧 remote-code 类或复制自定义 Python 文件；公开 safetensors 的原始键名由 AOA 自动映射，无需先调用 Transformers 重新导出。上方耗时/显存表属于历史记录，并非本次原生代码修改后的复测结果。
+
 ## 2.2 数据集准备
 
 **Demo 数据**
@@ -106,12 +108,11 @@ dataset_type: map
 dataloader_num_workers: 8
 mix_strategy: concat
 template_backend: custom
-template: deepseek_ocr2
+template: deepseek_ocr2_native
 
 ### model
-model_name_or_path: deepseek-ai/DeepSeek-OCR-2
+model_name_or_path: deepseek-community/DeepSeek-OCR-2
 _attn_implementation: flashmask
-copy_custom_file_list: "configuration_deepseek_v2.py conversation.py deepencoderv2.py modeling_deepseekocr2.py modeling_deepseekv2.py"
 
 ### finetuning
 # base
@@ -187,15 +188,14 @@ dataset_type: map
 dataloader_num_workers: 8
 mix_strategy: concat
 template_backend: custom
-template: deepseek_ocr2
+template: deepseek_ocr2_native
 
 ### model
-model_name_or_path: deepseek-ai/DeepSeek-OCR-2
+model_name_or_path: deepseek-community/DeepSeek-OCR-2
 _attn_implementation: flashmask
 lora: true
 lora_rank: 8
 lora_alpha: 32
-copy_custom_file_list: "configuration_deepseek_v2.py conversation.py deepencoderv2.py modeling_deepseekocr2.py modeling_deepseekv2.py"
 
 ### finetuning
 # base
@@ -261,7 +261,7 @@ load_checkpoint_format: "flex_checkpoint"
 ```shell
 CUDA_VISIBLE_DEVICES=0 \
 paddleformers-cli train examples/best_practices/DeepSeek-OCR-2/deepseek_ocr2_full_8k_config.yaml \
-                        model_name_or_path=deepseek-ai/DeepSeek-OCR-2 \
+                        model_name_or_path=deepseek-community/DeepSeek-OCR-2 \
                         train_dataset_path=./ocr_vl_sft-train_Bengali.jsonl \
                         eval_dataset_path=./ocr_vl_sft-test_Bengali.jsonl \
                         pre_alloc_memory=52
@@ -303,7 +303,7 @@ visualdl --logdir ./Deepseek-OCR2-SFT-Bengali/visualdl_logs/ --port 8084
 ```shell
 CUDA_VISIBLE_DEVICES=0 \
 paddleformers-cli train examples/best_practices/DeepSeek-OCR-2/deepseek_ocr2_lora_8k_config.yaml \
-                        model_name_or_path=deepseek-ai/DeepSeek-OCR-2 \
+                        model_name_or_path=deepseek-community/DeepSeek-OCR-2 \
                         train_dataset_path=./ocr_vl_sft-train_Bengali.jsonl \
                         eval_dataset_path=./ocr_vl_sft-test_Bengali.jsonl\
                         pre_alloc_memory=36
@@ -338,7 +338,7 @@ LoRA 训练结束后，模型会保存在 `output_dir=./Deepseek-OCR2-SFT-Bengal
 ```shell
 CUDA_VISIBLE_DEVICES=0 \
 paddleformers-cli export examples/best_practices/DeepSeek-OCR-2/deepseek_ocr2_lora_export.yaml \
-    model_name_or_path=deepseek-ai/DeepSeek-OCR-2 \
+    model_name_or_path=deepseek-community/DeepSeek-OCR-2 \
     output_dir=./Deepseek-OCR2-SFT-Bengali-lora
 ```
 
@@ -364,19 +364,23 @@ python generate.py
   <summary><b> 单样本推理脚本（点击展开/收起）</b></summary>
 
 ```python
-from paddleformers.transformers import AutoModel, AutoModelForCausalLM, AutoTokenizer
+import paddle
+from transformers.image_utils import load_image
+from paddleformers.transformers import AutoModelForConditionalGeneration, AutoProcessor
 
-model_name = './Deepseek-OCR2-SFT-Bengali'
+model_name = "./Deepseek-OCR2-SFT-Bengali"
+processor = AutoProcessor.from_pretrained(model_name)
+model = AutoModelForConditionalGeneration.from_pretrained(
+    model_name, _attn_implementation="eager"
+).eval()
 
-tokenizer = AutoTokenizer.from_pretrained(model_name, trust_remote_code=True)
-model = AutoModelForCausalLM.from_pretrained(model_name, _attn_implementation='sdpa')
-model = model.eval().bfloat16()
-
-prompt = "<image>\nFree OCR. "
-image_file = "https://paddle-model-ecology.bj.bcebos.com/PPOCRVL/dataset/bengali_sft/5b/7a/5b7a5c1c-207a-4924-b5f3-82890dc7b94a.png"
-output_path = './output'
-
-res = model.infer(tokenizer, prompt=prompt, image_file=image_file, output_path = output_path, base_size = 1024, image_size = 768, crop_mode=True, save_results = False)
+image = load_image(
+    "https://paddle-model-ecology.bj.bcebos.com/PPOCRVL/dataset/bengali_sft/5b/7a/5b7a5c1c-207a-4924-b5f3-82890dc7b94a.png"
+)
+inputs = processor(images=image, text="<image>\nFree OCR. ", return_tensors="pd")
+with paddle.no_grad():
+    outputs = model.generate(**inputs, max_new_tokens=256, decode_strategy="greedy_search")
+print(processor.tokenizer.batch_decode(outputs[0], skip_special_tokens=True)[0])
 ```
 
 </details>

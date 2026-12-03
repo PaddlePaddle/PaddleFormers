@@ -27,15 +27,11 @@ import_structure = {
         "DeepseekOcr2VisionEncoderConfig",
     ],
     "modeling": ["DeepseekOcr2Model", "DeepseekOcr2ForCausalLM", "DeepseekOcr2ForConditionalGeneration"],
-    "configuration_legacy": ["DeepseekOCR2Config"],
-    "modeling_legacy": ["DeepseekOCR2Model", "DeepseekOCR2ForCausalLM", "DeepseekOCR2ForConditionalGeneration"],
 }
 
 if TYPE_CHECKING:
     from .configuration import *
-    from .configuration_legacy import *
     from .modeling import *
-    from .modeling_legacy import *
     from .processor import *
 else:
     sys.modules[__name__] = _LazyModule(
