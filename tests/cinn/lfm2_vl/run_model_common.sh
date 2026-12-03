@@ -40,7 +40,7 @@ run_task() {
     if [[ "$task" = infer ]]; then
         args+=(--steps "${INFER_STEPS:-150}")
     else
-        args+=(--steps "${STEPS:-20}")
+        args+=(--steps "${STEPS:-150}")
     fi
     "$PYTHON_BIN" "$here/run_model.py" "${args[@]}" 2>&1 | tee "$output.log"
     if [[ "$MODE" = cinn ]]; then

@@ -86,7 +86,6 @@ from paddle.distributed.fleet.utils.hybrid_parallel_util import (
     fused_allreduce_gradients,
 )
 from paddle.distributed.fleet.utils.sequence_parallel_utils import (
-    is_sequence_parallel_parameter,
     register_sequence_parallel_allreduce_hooks,
 )
 from paddle.io import DataLoader, Dataset
@@ -4100,11 +4099,7 @@ class Trainer:
             else:
                 model, self.optimizer = decorated
 
-        if self.args.tensor_model_parallel_size > 1 and (
-            self.args.sequence_parallel or any(is_sequence_parallel_parameter(p) for p in model.parameters())
-        ):
-            # Shared parameters over sharded heads also need TP reduction without SP.
-            # Use the same accumulation/master-grad aware path as SP parameters.
+        if self.args.tensor_model_parallel_size > 1 and self.args.sequence_parallel:
             # use callback for sp grad sync in case of unexpected behaviour (except sharding stage 2&3)
             if ShardingOption.SHARD_GRAD_OP in self.args.sharding or ShardingOption.FULL_SHARD in self.args.sharding:
                 # stage 2 or stage 3
