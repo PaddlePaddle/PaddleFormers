@@ -162,7 +162,7 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     </tr>
     <!-- VLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="8" style="vertical-align: top;">VLM</td>
+      <td rowspan="7" style="vertical-align: top;">VLM</td>
       <td>DeepSeek-OCR-2</td>
       <td>deepseek-community/DeepSeek-OCR-2</td>
       <td>deepseek_ocr2_native</td>
@@ -209,8 +209,6 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     </tr>
   </tbody>
 </table>
-
-
 
 * 更多关于模型训练能力的支持细节，请参考：[PaddleFormers 模型能力矩阵](./docs/zh/model_capability.md)
 * 带有🏛️标签的模型是 PaddleFormers 官方维护的模型

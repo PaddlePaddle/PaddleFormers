@@ -60,6 +60,39 @@ def test_preprocess_global_local_and_native_sft():
     np.testing.assert_array_equal(mm["pixel_values"].numpy(), output["pixel_values"].numpy())
 
 
+@pytest.mark.parametrize("return_tensors", [None, "np", "pd"])
+def test_multi_image_patch_counts_and_tokens(return_tensors):
+    proc = processor()
+    images = [Image.new("RGB", (48, 24)), Image.new("RGB", (16, 16))]
+    inputs = proc.image_processor(images, return_tensors=return_tensors)
+    assert list(inputs["num_local_patches"].shape) == [2]
+    assert inputs["num_local_patches"].tolist() == [2, 0]
+    assert proc.image_token_counts(inputs) == [433, 145]
+    # Also accept tensor conversion paths that retain a leading batch axis.
+    inputs["num_local_patches"] = inputs["num_local_patches"].reshape([1, 2])
+    assert proc.image_token_counts(inputs) == [433, 145]
+    inputs["num_local_patches"] = [[2, 0]]
+    assert proc.image_token_counts(inputs) == [433, 145]
+    inputs["num_local_patches"] = [2]
+    with pytest.raises(ValueError, match="one count per image"):
+        proc.image_token_counts(inputs)
+
+
+def test_multi_image_native_sft_matches_processor():
+    proc = processor()
+    images = [Image.new("RGB", (48, 24)), Image.new("RGB", (16, 16))]
+    output = proc(images=images, text="hello <image> <image>", return_tensors="pd")
+    assert output["num_local_patches"].tolist() == [2, 0]
+    assert output["input_ids"].tolist()[0].count(7) == 578
+    plugin = get_mm_plugin("deepseek_ocr2_native", image_token="<image>")
+    inputs = plugin.get_mm_inputs(images, [], [], proc)
+    expanded = plugin.process_messages(
+        [{"role": "user", "content": "hello <image> <image>"}], images, [], [], inputs, proc
+    )
+    assert expanded[0]["content"].count("<image>") == 578
+    assert inputs["num_local_patches"].tolist() == [2, 0]
+
+
 def test_processor_validates_placeholders_and_truncation():
     proc = processor()
     image = Image.new("RGB", (16, 16))

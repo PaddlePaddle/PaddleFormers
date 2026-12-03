@@ -120,7 +120,8 @@ class DeepseekOcr2ImageProcessor(BaseImageProcessor):
                 fill=tuple(background),
             )
             global_views.append(normalize(global_view))
-        data = {"pixel_values": np.stack(global_views), "num_local_patches": counts}
+        # Materialize one integer count per image before tensor conversion.
+        data = {"pixel_values": np.stack(global_views), "num_local_patches": np.asarray(counts, dtype=np.int64)}
         if local_views:
             data["pixel_values_local"] = np.stack(local_views)
         return BatchFeature(data=data, tensor_type=return_tensors)
@@ -147,6 +148,11 @@ class DeepseekOcr2Processor(ProcessorMixin):
             return 144 if patches <= 144 else 256
 
         counts = image_inputs["num_local_patches"]
+        if isinstance(counts, (list, tuple)):
+            counts = np.asarray(counts)
+        counts = counts.reshape([-1])
+        if len(counts) != image_inputs["pixel_values"].shape[0]:
+            raise ValueError("num_local_patches must contain one count per image")
         global_count = query_count(image_inputs["pixel_values"])
         local_count = query_count(image_inputs["pixel_values_local"]) if "pixel_values_local" in image_inputs else 0
         return [global_count + int(count) * local_count + 1 for count in counts]
