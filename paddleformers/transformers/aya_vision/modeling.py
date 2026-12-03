@@ -134,7 +134,7 @@ class AyaVisionLMHead(GeneralLMHead):
 class AyaVisionEmbedding(nn.Embedding):
     def forward(self, input_ids):
         hidden_states = nn.functional.embedding(input_ids, self.weight, padding_idx=None)
-        if self._padding_idx >= 0:
+        if self._padding_idx is not None and self._padding_idx >= 0:
             padding_mask = (input_ids == self._padding_idx).unsqueeze(-1)
             hidden_states = paddle.where(padding_mask, hidden_states.detach(), hidden_states)
         return hidden_states
@@ -548,7 +548,19 @@ class AyaVisionForConditionalGeneration(AyaVisionPreTrainedModel):
             slice_indices = logits_to_keep
         hidden_states = hidden_states[:, slice_indices, :]
         logits = self.lm_head(hidden_states)
-        logits = logits * self.config.text_config.logit_scale
+        if self.config.text_config.logit_scale is not None:
+            if isinstance(logits, tuple):
+                hidden_states, lm_head_weight, lm_head_bias, transpose_y = logits
+                if lm_head_bias is not None:
+                    lm_head_bias = lm_head_bias * self.config.text_config.logit_scale
+                logits = (
+                    hidden_states * self.config.text_config.logit_scale,
+                    lm_head_weight,
+                    lm_head_bias,
+                    transpose_y,
+                )
+            else:
+                logits = logits * self.config.text_config.logit_scale
         loss = None
         if labels is not None:
             loss = self.criterion(logits, labels, loss_mask=loss_mask)

@@ -31,6 +31,9 @@ from paddleformers.transformers import (
     AyaVisionModel,
     AyaVisionProcessor,
 )
+from paddleformers.transformers.aya_vision.modeling import AyaVisionEmbedding
+from paddleformers.transformers.siglip_vision_model.modeling import SiglipAttention
+from paddleformers.utils.masking_utils import _gen_from_sparse_attn_mask_indices
 from tests.testing_utils import gpu_device_initializer
 from tests.transformers.test_generation_utils import GenerationTesterMixin
 from tests.transformers.test_modeling_common import (
@@ -445,6 +448,69 @@ class AyaVisionGenerationRegressionTest(unittest.TestCase):
             )
         self.assertEqual(outputs.logits.shape[:2], [1, tester.seq_length])
         self.assertEqual(generated[0].shape[1], tester.seq_length + 1)
+
+
+class AyaVisionCinnCompatibilityTest(unittest.TestCase):
+    def setUp(self):
+        self.previous_device = paddle.get_device()
+        paddle.set_device("cpu")
+        self.model_tester = AyaVisionModelTester(self)
+
+    def tearDown(self):
+        paddle.set_device(self.previous_device)
+
+    def test_embedding_accepts_none_padding_index(self):
+        embedding = AyaVisionEmbedding(16, 4, padding_idx=None)
+        input_ids = paddle.to_tensor([[1, 2]], dtype="int64")
+        expected = paddle.nn.functional.embedding(input_ids, embedding.weight, padding_idx=None)
+        np.testing.assert_allclose(embedding(input_ids).numpy(), expected.numpy())
+
+    def test_bidirectional_indices_allow_every_position(self):
+        config = self.model_tester.get_config()
+        attention = SiglipAttention(config.vision_config)
+        indices = attention._get_bidirectional_indices(2, 6, "float32")
+        mask = _gen_from_sparse_attn_mask_indices(indices, "float32", is_causal=False)
+        np.testing.assert_array_equal(mask.numpy(), np.zeros(mask.shape, dtype="float32"))
+
+    def test_logits_apply_text_logit_scale(self):
+        config, input_ids, attention_mask, pixel_values, _ = self.model_tester.prepare_config_and_inputs()
+        config.text_config.logit_scale = 0.125
+        config.text_config._attn_implementation = "eager"
+        config.vision_config._attn_implementation = "eager"
+        model = AyaVisionForConditionalGeneration(config).eval()
+        inputs = dict(input_ids=input_ids, attention_mask=attention_mask, pixel_values=pixel_values)
+        with paddle.no_grad():
+            hidden_states = model.model(**inputs, return_dict=True).last_hidden_state
+            expected = model.lm_head(hidden_states) * config.text_config.logit_scale
+            actual = model(**inputs, return_dict=True).logits
+        np.testing.assert_allclose(actual.numpy(), expected.numpy(), rtol=1e-5, atol=1e-6)
+
+    def test_fused_head_scales_hidden_states_and_bias(self):
+        config, input_ids, attention_mask, pixel_values, _ = self.model_tester.prepare_config_and_inputs()
+        config.text_config.use_fused_head_and_loss_fn = True
+        config.text_config.logit_scale = 0.125
+        config.text_config._attn_implementation = "eager"
+        config.vision_config._attn_implementation = "eager"
+        model = AyaVisionForConditionalGeneration(config).eval()
+        inputs = dict(input_ids=input_ids, attention_mask=attention_mask, pixel_values=pixel_values)
+        with paddle.no_grad():
+            hidden_states = model.model(**inputs, return_dict=True).last_hidden_state
+            for bias in (None, paddle.randn([config.text_config.vocab_size])):
+                with self.subTest(has_bias=bias is not None):
+                    model.lm_head.bias = bias
+                    actual = model(**inputs, return_dict=True).logits
+                    np.testing.assert_allclose(
+                        actual[0].numpy(),
+                        (hidden_states * config.text_config.logit_scale).numpy(),
+                        rtol=1e-5,
+                        atol=1e-6,
+                    )
+                    self.assertIs(actual[1], model.lm_head.weight)
+                    if bias is None:
+                        self.assertIsNone(actual[2])
+                    else:
+                        np.testing.assert_allclose(actual[2].numpy(), (bias * config.text_config.logit_scale).numpy())
+                    self.assertTrue(actual[3])
 
 
 class AyaVisionProcessorTest(unittest.TestCase):

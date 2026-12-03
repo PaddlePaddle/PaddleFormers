@@ -23,14 +23,6 @@ ROOT = Path(__file__).resolve().parent
 BASELINE = "1d7c2679f24d9d245422afa4d59014cdd9689fd6"
 
 
-def shared_tools_root():
-    for ancestor in (Path(os.environ.get("CINN_ROOT", "")), ROOT, *ROOT.parents):
-        candidate = ancestor / "shared_tools"
-        if (candidate / "gpu0.py").is_file():
-            return candidate
-    raise ValueError("shared GPU0 scheduling tool is missing")
-
-
 def sha256(path):
     digest = hashlib.sha256()
     with Path(path).open("rb") as stream:

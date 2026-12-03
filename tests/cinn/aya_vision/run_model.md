@@ -34,3 +34,7 @@ Set `CHECKPOINT_DIR=/path/to/aya_vision_originalwidth_fp16_4text_2vision`. The r
 | `model.safetensors` | 4287676320 | `e1ea41b4dc38d3f4023d0ca1222db5e0dafd09de32c6a4842cf8b30475047b10` |
 
 The uploaded file list and SHA256 values can be read from the [AI Studio checkpoint manifest](https://git.aistudio.baidu.com/api/v1/repos/sainalu/aya_vision_originalwidth_fp16_4text_2vis/media/upload_manifest.json).
+
+Recorded dynamic and CINN training logs contain all 500 loss steps per mode. The corresponding inference directory contains the recorded inputs, outputs and performance logs. [Training logs](https://git.aistudio.baidu.com/sainalu/aya_vision_originalwidth_fp16_4text_2vis/src/branch/master/scripts/train_log) · [Inference data and logs](https://git.aistudio.baidu.com/sainalu/aya_vision_originalwidth_fp16_4text_2vis/src/branch/master/scripts/infer_log)
+
+AI Studio rejects the `.log` suffix. `dy.txt` and `cinn.txt` preserve the original log bytes, and `logs.tgz` preserves the original `dy.log` and `cinn.log` filenames. Extract the archive in its downloaded directory with `tar -xzf logs.tgz`. Large NPZ files use `.lfs.npz` filenames under the existing repository LFS rules. `metadata.json` records their original filenames and SHA256 values.
