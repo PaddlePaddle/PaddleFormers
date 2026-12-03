@@ -128,3 +128,7 @@ Set `CHECKPOINT_DIR=/path/to/gemma3_originalwidth_bf16_4text_2vision`. The repos
 | `model_state.pdparams` | 3517742411 | `33029a880dc17d16abdac2327e7891bbb1fb7483bfaaf4d962916c5fa8f4f75c` |
 
 The uploaded file list and SHA256 values can be read from the [AI Studio checkpoint manifest](https://git.aistudio.baidu.com/api/v1/repos/sainalu/gemma3_originalwidth_bf16_4text_2vision/media/upload_manifest.json).
+
+Recorded dynamic and CINN training logs contain all 1000 loss steps per mode. The corresponding inference directory contains the recorded inputs, outputs and performance logs. [Training logs](https://git.aistudio.baidu.com/sainalu/gemma3_originalwidth_bf16_4text_2vision/src/branch/master/scripts/train_log) · [Inference data and logs](https://git.aistudio.baidu.com/sainalu/gemma3_originalwidth_bf16_4text_2vision/src/branch/master/scripts/infer_log)
+
+AI Studio rejects the `.log` suffix. `dy.txt` and `cinn.txt` preserve the original log bytes, and `logs.tgz` preserves the original `dy.log` and `cinn.log` filenames. Extract the archive in its downloaded directory with `tar -xzf logs.tgz`. Large NPZ files use `.lfs.npz` filenames under the existing repository LFS rules. `metadata.json` records their original filenames and SHA256 values.
