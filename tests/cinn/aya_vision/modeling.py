@@ -156,15 +156,15 @@ def load_model(checkpoint, source_metadata=None):
             array = array.reshape(entry["shape"])
             if not np.isfinite(array).all():
                 raise ValueError(f"nonfinite original tensor: {source_name}")
-            tensor = None
+            tensors = {}
             for rule in source_rules:
                 converted = np.ascontiguousarray(array.T if rule["transpose"] else array)
                 parameter = parameters[rule["target"]]
                 if list(converted.shape) != list(parameter.shape):
                     raise ValueError(f"tensor shape mismatch: {source_name} -> {rule['target']}")
-                if tensor is None or rule["transpose"]:
-                    tensor = paddle.to_tensor(converted, dtype="float32")
-                loaded[rule["target"]] = tensor
+                if rule["transpose"] not in tensors:
+                    tensors[rule["transpose"]] = paddle.to_tensor(converted, dtype="float32")
+                loaded[rule["target"]] = tensors[rule["transpose"]]
                 records.append(
                     {
                         **rule,

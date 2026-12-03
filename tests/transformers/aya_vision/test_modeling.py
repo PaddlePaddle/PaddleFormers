@@ -31,7 +31,10 @@ from paddleformers.transformers import (
     AyaVisionModel,
     AyaVisionProcessor,
 )
-from paddleformers.transformers.aya_vision.modeling import AyaVisionEmbedding
+from paddleformers.transformers.aya_vision.modeling import (
+    AyaVisionEmbedding,
+    AyaVisionLMHead,
+)
 from paddleformers.transformers.siglip_vision_model.modeling import SiglipAttention
 from paddleformers.utils.masking_utils import _gen_from_sparse_attn_mask_indices
 from tests.testing_utils import gpu_device_initializer
@@ -464,6 +467,29 @@ class AyaVisionCinnCompatibilityTest(unittest.TestCase):
         input_ids = paddle.to_tensor([[1, 2]], dtype="int64")
         expected = paddle.nn.functional.embedding(input_ids, embedding.weight, padding_idx=None)
         np.testing.assert_allclose(embedding(input_ids).numpy(), expected.numpy())
+
+    def test_static_lm_head_matches_projection(self):
+        config = self.model_tester.get_config().text_config
+        head = AyaVisionLMHead(config).eval()
+        values = paddle.randn([1, 3, config.hidden_size], dtype="float32")
+        expected = paddle.matmul(values, head.weight, transpose_y=True)
+        actual = paddle.jit.to_static(head, full_graph=True)(values)
+        np.testing.assert_allclose(actual.numpy(), expected.numpy(), atol=1e-6, rtol=1e-6)
+
+    def test_vocabulary_resize_preserves_padding_gradient_behavior(self):
+        config = self.model_tester.get_config()
+        config.text_config.pad_token_id = 0
+        model = AyaVisionForConditionalGeneration(config)
+        previous = model.get_input_embeddings().weight.numpy().copy()
+        model.resize_token_embeddings(config.text_config.vocab_size + 3)
+        embedding = model.get_input_embeddings()
+        self.assertIsInstance(embedding, AyaVisionEmbedding)
+        self.assertEqual(embedding._padding_idx, 0)
+        np.testing.assert_allclose(embedding.weight.numpy()[: len(previous)], previous)
+        values = embedding(paddle.to_tensor([[0, 1]], dtype="int64"))
+        values.sum().backward()
+        np.testing.assert_array_equal(embedding.weight.grad[0].numpy(), np.zeros(config.text_config.hidden_size))
+        np.testing.assert_array_equal(embedding.weight.grad[1].numpy(), np.ones(config.text_config.hidden_size))
 
     def test_bidirectional_indices_allow_every_position(self):
         config = self.model_tester.get_config()

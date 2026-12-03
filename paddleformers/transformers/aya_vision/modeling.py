@@ -323,6 +323,13 @@ class AyaVisionModel(AyaVisionPreTrainedModel):
         return self.language_model.get_input_embeddings()
 
     def set_input_embeddings(self, value):
+        if isinstance(value, nn.Embedding) and not isinstance(value, AyaVisionEmbedding):
+            value = AyaVisionEmbedding(
+                value.weight.shape[0],
+                value.weight.shape[1],
+                padding_idx=value._padding_idx,
+                _weight=value.weight,
+            )
         self.language_model.set_input_embeddings(value)
 
     def get_image_features(
