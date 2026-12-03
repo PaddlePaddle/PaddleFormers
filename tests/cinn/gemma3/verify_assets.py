@@ -33,9 +33,9 @@ def check_file(path: Path, expected: dict):
         raise FileNotFoundError(path)
     actual_size = path.stat().st_size
     actual_hash = sha256(path)
-    if actual_size != expected["bytes"] or actual_hash != expected["sha256"]:
+    if ("bytes" in expected and actual_size != expected["bytes"]) or actual_hash != expected["sha256"]:
         raise ValueError(
-            f"Asset mismatch: {path} size={actual_size}/{expected['bytes']} "
+            f"Asset mismatch: {path} size={actual_size}/{expected.get('bytes', 'not recorded')} "
             f"sha256={actual_hash}/{expected['sha256']}"
         )
 
@@ -45,7 +45,7 @@ def verify_data_manifest(data_root: Path, relative_path: str):
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     for record in manifest.get("records", []):
         batch = data_root / Path(relative_path).parent / record["batch"]
-        check_file(batch, {"bytes": batch.stat().st_size, "sha256": record["sha256"]})
+        check_file(batch, record)
     return manifest
 
 

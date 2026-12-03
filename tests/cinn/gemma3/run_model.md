@@ -24,6 +24,8 @@
 
 `BATCHES_DIR` 指向包含 `fixed-train/`、`fixed-eval/` 及其 `manifest.json` 的预处理数据根目录。正式对照协议是 batch size 1、序列长度 512、每个 batch 一张图；动态图和 CINN 必须使用相同的 NPZ 文件。`mini/` 是序列长度 2048 的短文本/多图 smoke 数据，不用于本入口的固定 shape 对照。长跑可以使用 `long-train-100/`，并将 `VERIFY_DATA_SETS` 改为 `long-train-100 fixed-eval`。
 
+Checkpoint 文件和数据清单按固定的文件大小及 SHA256 校验。Batch NPZ 按数据清单中的 SHA256 校验；条目记录 `bytes` 时也校验该大小，不用当前文件大小作为期望值。
+
 ```bash
 cd /path/to/PaddleFormers
 export CHECKPOINT_DIR=/path/to/gemma3-4b-text4-vision2-bf16
