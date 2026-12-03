@@ -15,7 +15,7 @@
 
 import os
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Union
 
 import paddle
 import paddle.nn.functional as F
@@ -419,7 +419,7 @@ class ShieldGemma2ForImageClassification(Gemma3ForConditionalGeneration):
         return_dict: Optional[bool] = None,
         logits_to_keep=0,
         **kwargs,
-    ) -> ShieldGemma2ImageClassifierOutputWithNoAttention:
+    ) -> Union[tuple, ShieldGemma2ImageClassifierOutputWithNoAttention]:
         return_dict = return_dict if return_dict is not None else self.config.use_return_dict
         outputs = super().forward(
             input_ids=input_ids,

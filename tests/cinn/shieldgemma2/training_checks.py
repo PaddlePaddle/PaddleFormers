@@ -99,7 +99,7 @@ class TrainingChecks:
             "first_step_absent_gradient_parameters": self.absent,
             "parameter_dtypes": sorted({str(parameter.dtype) for parameter in model.parameters()}),
             "optimizer_state_dtypes": states,
-            "parameters_changed": bool(changes),
+            "parameters_changed": any(delta > 0 for delta in changes.values()),
             "updated_parameters_finite": True,
             "final_parameters": final_parameters,
             "parameter_check_scope": "all finite; first64 per parameter for updates",

@@ -50,13 +50,3 @@ class ShieldGemma2InferGraph(paddle.nn.Layer):
             logits = paddle.tanh(logits / self.final_logit_softcapping) * self.final_logit_softcapping
         logits = logits[:, 0, :].astype("float32")
         return logits, functional.softmax(logits, axis=-1)
-
-
-class ShieldGemma2TrainGraph(paddle.nn.Layer):
-    def __init__(self, model):
-        super().__init__()
-        self.classifier = ShieldGemma2InferGraph(model)
-
-    def forward(self, input_ids, pixel_values, attention_mask, position_ids, token_type_ids, labels):
-        logits, probabilities = self.classifier(input_ids, pixel_values, attention_mask, position_ids, token_type_ids)
-        return functional.cross_entropy(logits, labels)
