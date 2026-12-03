@@ -468,7 +468,9 @@ class Lfm2VlPlugin(BasePlugin):
         if not images:
             return {}
 
-        processed_images = [self._img_download(image).convert("RGB") for image in images]
+        processed_images = [
+            (self._img_download(image) if isinstance(image, str) else image).convert("RGB") for image in images
+        ]
         mm_inputs = dict(processor.image_processor(processed_images, return_tensors="pd", return_row_col_info=True))
         return mm_inputs
 

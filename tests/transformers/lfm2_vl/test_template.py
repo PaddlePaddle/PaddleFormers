@@ -16,7 +16,7 @@ import os
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 import paddle
@@ -106,6 +106,29 @@ class Lfm2VlTemplateTest(unittest.TestCase):
         self.assertIn("pixel_attention_mask", mm_inputs)
         self.assertNotIn("image_grid_thw", mm_inputs)
         self.assertNotIn("feature_attention_mask", mm_inputs)
+
+    def test_plugin_accepts_pil_images_like_paths(self):
+        processor = get_processor()
+        plugin = get_mm_plugin(name="lfm2_vl", image_token="<image>")
+        for mode in ("RGB", "L", "RGBA"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                image = Image.new(mode, (8, 12), 64)
+                original_pixels = image.tobytes()
+                path = os.path.join(directory, "image.png")
+                image.save(path)
+                with patch.object(plugin, "_img_download", wraps=plugin._img_download) as download:
+                    from_pil = plugin.get_mm_inputs([image], [], [], processor)
+                    download.assert_not_called()
+                    from_path = plugin.get_mm_inputs([path], [], [], processor)
+                    download.assert_called_once_with(path)
+                self.assertEqual(set(from_pil), set(from_path))
+                for key in from_pil:
+                    actual, expected = from_pil[key], from_path[key]
+                    actual = actual.numpy() if isinstance(actual, paddle.Tensor) else actual
+                    expected = expected.numpy() if isinstance(expected, paddle.Tensor) else expected
+                    np.testing.assert_array_equal(actual, expected, err_msg=key)
+                self.assertEqual(image.mode, mode)
+                self.assertEqual(image.tobytes(), original_pixels)
 
     def test_processor_special_tokens_match_hf_default_and_override(self):
         processor = get_processor()
