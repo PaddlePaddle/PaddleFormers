@@ -16,7 +16,10 @@ import argparse
 import json
 from pathlib import Path
 
-from common import sha256
+if __package__:
+    from .common import sha256
+else:
+    from common import sha256
 
 
 def check(path, entry):

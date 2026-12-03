@@ -1,5 +1,7 @@
 # Granite 3.2 CINN entry
 
+The comparison requires the dynamic result first and the CINN result second. Legacy JSON without `logits_file` uses the adjacent `.logits.npz` archive, falling back to the earlier `.npz` filename. The comparison and asset verifier support both script execution and package imports.
+
 This directory validates the original-width two-layer checkpoint with BF16 storage and FP32 computation used by the CINN acceptance run. It does not include weights, NPZ batches, logs, or benchmark results.
 
 Set `CHECKPOINT_DIR` to the downloaded `granite32_originalwidth_bf16_2text` directory and `CINN_RESOURCE_DIR` to the external CINN asset root containing `data/causal-128/{train,eval}`. Both checkpoint and batch manifests are checked before execution. The pinned PaddleFormers base is `1d7c2679f24d9d245422afa4d59014cdd9689fd6`; the PR contains the Granite source change in `paddleformers/transformers/granite/modeling.py` and its regression test.
