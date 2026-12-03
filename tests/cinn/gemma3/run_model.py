@@ -108,19 +108,16 @@ def make_graph_classes(paddle):
 
         def forward(self, input_ids, pixel_values, attention_mask, position_ids, token_type_ids, labels):
             outputs = self.model.model(
-                input_ids,
-                pixel_values,
-                attention_mask,
-                None,
-                position_ids,
-                None,
-                token_type_ids,
-                None,
-                None,
-                False,
-                False,
-                False,
-                False,
+                input_ids=input_ids,
+                pixel_values=pixel_values,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                token_type_ids=token_type_ids,
+                labels=labels,
+                use_cache=False,
+                output_attentions=False,
+                output_hidden_states=False,
+                return_dict=False,
             )
             logits = paddle.matmul(outputs[0], self.model.lm_head.weight, transpose_y=True)
             logits = logits.astype("float32").reshape([-1, self.model.config.text_config.vocab_size])
@@ -136,18 +133,15 @@ def make_graph_classes(paddle):
 
         def forward(self, input_ids, pixel_values, attention_mask, position_ids, token_type_ids):
             outputs = self.model.model(
-                input_ids,
-                pixel_values,
-                attention_mask,
-                None,
-                position_ids,
-                None,
-                token_type_ids,
-                None,
-                None,
-                False,
-                False,
-                False,
+                input_ids=input_ids,
+                pixel_values=pixel_values,
+                attention_mask=attention_mask,
+                position_ids=position_ids,
+                token_type_ids=token_type_ids,
+                use_cache=False,
+                output_attentions=False,
+                output_hidden_states=False,
+                return_dict=False,
             )
             return paddle.matmul(outputs[0], self.model.lm_head.weight, transpose_y=True)
 

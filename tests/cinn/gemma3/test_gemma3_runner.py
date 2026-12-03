@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import hashlib
 import importlib.util
+import json
 import os
 import runpy
 import sys
@@ -84,3 +86,28 @@ def test_backend_flags_are_mode_specific(monkeypatch):
         assert runner.configure_backend(mode) is expected
         assert os.environ["FLAGS_use_cinn"] == ("true" if expected else "false")
         assert os.environ["FLAGS_prim_all"] == ("true" if expected else "false")
+
+
+@pytest.mark.parametrize("recorded_bytes", (None, 12345))
+def test_batch_verification_uses_recorded_hash_and_optional_size(tmp_path, recorded_bytes):
+    verifier = runpy.run_path(str(ROOT / "verify_assets.py"))
+    directory = tmp_path / "fixed-train"
+    directory.mkdir()
+    batch = directory / "batch.npz"
+    batch.write_bytes(b"fixed batch bytes")
+    record = {"batch": batch.name, "sha256": hashlib.sha256(batch.read_bytes()).hexdigest()}
+    if recorded_bytes is not None:
+        record["bytes"] = recorded_bytes
+    (directory / "manifest.json").write_text(json.dumps({"records": [record]}))
+    verify = verifier["verify_data_manifest"]
+    if recorded_bytes is not None:
+        with pytest.raises(ValueError, match="Asset mismatch"):
+            verify(tmp_path, "fixed-train/manifest.json")
+    else:
+        verify(tmp_path, "fixed-train/manifest.json")
+        batch.write_bytes(b"changed batch bytes")
+        with pytest.raises(ValueError, match="Asset mismatch"):
+            verify(tmp_path, "fixed-train/manifest.json")
+        batch.unlink()
+        with pytest.raises(FileNotFoundError):
+            verify(tmp_path, "fixed-train/manifest.json")

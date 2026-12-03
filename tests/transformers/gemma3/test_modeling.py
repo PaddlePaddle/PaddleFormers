@@ -35,6 +35,9 @@ from paddleformers.transformers.gemma3.modeling import (
     _convert_hf_vision_tensor,
     _use_high_precision_cublas_for_fp32,
 )
+from paddleformers.transformers.gemma3.multimodal_text_modeling import (
+    load_hf_text_state_dict,
+)
 from paddleformers.transformers.gemma3_text.configuration import Gemma3TextConfig
 from tests.transformers.test_configuration_common import ConfigTester
 
@@ -210,6 +213,36 @@ class Gemma3ModelTest(unittest.TestCase):
 
         self.assertTrue(paddle.equal_all(converted, tensor.transpose([1, 0])))
         self.assertIs(unchanged, tensor)
+
+    def test_hf_text_layer_limit_discards_complete_fusion_groups(self):
+        config = self.model_tester.get_config().text_config
+        sizes = {
+            "self_attn.q_proj.weight": (config.num_attention_heads * config.head_dim, config.hidden_size),
+            "self_attn.k_proj.weight": (config.num_key_value_heads * config.head_dim, config.hidden_size),
+            "self_attn.v_proj.weight": (config.num_key_value_heads * config.head_dim, config.hidden_size),
+            "mlp.gate_proj.weight": (config.intermediate_size, config.hidden_size),
+            "mlp.up_proj.weight": (config.intermediate_size, config.hidden_size),
+        }
+        tensors = [
+            (f"model.layers.{layer}.{name}", paddle.full(shape, layer + 1, dtype="float32"))
+            for name, shape in sizes.items()
+            for layer in range(3)
+        ]
+        for limit, expected_layers in ((0, set()), (1, {0}), (None, {0, 1, 2})):
+            with self.subTest(max_layer_id=limit), mock.patch(
+                "paddleformers.transformers.gemma3.multimodal_text_modeling._iter_hf_tensors",
+                return_value=iter(tensors),
+            ):
+                loaded = load_hf_text_state_dict("unused-checkpoint", config, max_layer_id=limit)
+            expected_keys = {
+                f"layers.{layer}.{name}"
+                for layer in expected_layers
+                for name in ("self_attn.qkv_proj.weight", "mlp.up_gate_proj.weight")
+            }
+            self.assertEqual(set(loaded), expected_keys)
+            for name, value in loaded.items():
+                layer = int(name.split(".")[1])
+                self.assertTrue(paddle.equal_all(value, paddle.full(value.shape, layer + 1, dtype="float32")))
 
     def test_fp32_gpu_disables_tf32_cublas(self):
         fake_tensor = SimpleNamespace(

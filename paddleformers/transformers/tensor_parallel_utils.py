@@ -74,16 +74,10 @@ def parallel_matmul(
         except ImportError:
             pass
 
-    if tensor_model_parallel_size == 1:
-        logits = paddle.matmul(lm_output, logit_weights, transpose_y=transpose_y)
-        if bias is not None:
-            logits += bias
-        return logits
-
-    is_logit_weight_distributed = logit_weights.is_distributed
     #  `is_distributed` in static mode is always False
-    if in_declarative_mode() and tensor_model_parallel_size > 1:
-        is_logit_weight_distributed = True
+    is_logit_weight_distributed = tensor_model_parallel_size > 1 and (
+        logit_weights.is_distributed or in_declarative_mode()
+    )
 
     if is_logit_weight_distributed:
         hcg = fleet.get_hybrid_communicate_group()
@@ -98,11 +92,10 @@ def parallel_matmul(
             return logits
 
         return paddle.distributed.collective._c_concat(logits, group=model_parallel_group)
-    else:
-        logits = paddle.matmul(lm_output, logit_weights, transpose_y=transpose_y)
-        if bias is not None:
-            logits += bias
-        return logits
+    logits = paddle.matmul(lm_output, logit_weights, transpose_y=transpose_y)
+    if bias is not None:
+        logits += bias
+    return logits
 
 
 def fused_head_and_loss_fn(
