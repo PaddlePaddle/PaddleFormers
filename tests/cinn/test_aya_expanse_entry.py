@@ -14,6 +14,7 @@
 
 import ast
 import hashlib
+import importlib
 import json
 import shutil
 import subprocess
@@ -153,7 +154,7 @@ def test_comparison_accepts_final_window_loss_alignment(tmp_path):
 
 def test_comparison_rejects_different_finite_logits(tmp_path):
     paths = [tmp_path / "dynamic.json", tmp_path / "cinn.json"]
-    for path, values in zip(paths, ([1.0, -1.0], [-1.0, 1.0])):
+    for path, values, mode in zip(paths, ([1.0, -1.0], [-1.0, 1.0]), ("dynamic", "cinn")):
         output = path.with_suffix(".npz")
         np.savez(output, batch_0=np.asarray(values, dtype="float32"))
         path.write_text(
@@ -161,6 +162,7 @@ def test_comparison_rejects_different_finite_logits(tmp_path):
                 {
                     "model": ROOT.name,
                     "task": "infer",
+                    "mode": mode,
                     "steps": 1,
                     "records": [{"step": 0, "max_abs_logit": 1.0}],
                     "logits_file": output.name,
@@ -172,3 +174,32 @@ def test_comparison_rejects_different_finite_logits(tmp_path):
     )
     assert result.returncode != 0
     assert "Not equal to tolerance" in result.stderr
+
+
+@pytest.mark.parametrize("modes", (("dynamic", "dynamic"), ("cinn", "cinn"), ("cinn", "dynamic"), (None, "cinn")))
+def test_comparison_requires_distinct_modes_in_argument_order(tmp_path, modes):
+    compare = importlib.import_module(f"tests.cinn.{ROOT.name}.compare_results").compare
+    paths = [tmp_path / "left.json", tmp_path / "right.json"]
+    for path, mode in zip(paths, modes):
+        path.write_text(
+            json.dumps(
+                {"model": ROOT.name, "task": "train", "mode": mode, "steps": 1, "records": [{"step": 0, "loss": 1.0}]}
+            )
+        )
+    with pytest.raises(ValueError, match="dynamic result"):
+        compare(*paths)
+
+
+@pytest.mark.parametrize("suffix", (".logits.npz", ".npz"))
+def test_package_comparison_supports_unlisted_logits_archives(tmp_path, suffix):
+    compare = importlib.import_module(f"tests.cinn.{ROOT.name}.compare_results").compare
+    importlib.import_module(f"tests.cinn.{ROOT.name}.verify_assets")
+    paths = [tmp_path / "dynamic.json", tmp_path / "cinn.json"]
+    for path, mode in zip(paths, ("dynamic", "cinn")):
+        np.savez(path.with_suffix(suffix), batch_0=np.asarray([1.0, -1.0], dtype="float32"))
+        path.write_text(
+            json.dumps({"model": ROOT.name, "task": "infer", "mode": mode, "steps": 1, "records": [{"step": 0}]})
+        )
+    report = compare(*paths)
+    assert report["logits_arrays"] == 1
+    assert report["logits_max_abs_difference"] == 0.0

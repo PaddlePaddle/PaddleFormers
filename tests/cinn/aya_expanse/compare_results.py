@@ -19,12 +19,18 @@ import json
 from pathlib import Path
 
 import numpy as np
-from common import sha256
+
+if __package__:
+    from .common import sha256
+else:
+    from common import sha256
 
 
 def compare(dynamic_path, cinn_path, loss_atol=1e-3, logits_atol=1e-4):
     paths = [Path(dynamic_path), Path(cinn_path)]
     runs = [json.loads(path.read_text()) for path in paths]
+    if [run.get("mode") for run in runs] != ["dynamic", "cinn"]:
+        raise ValueError("Expected a dynamic result followed by a CINN result")
     identity = (
         "model",
         "task",
@@ -65,7 +71,14 @@ def compare(dynamic_path, cinn_path, loss_atol=1e-3, logits_atol=1e-4):
         archives = []
         try:
             for path, run in zip(paths, runs):
-                output = path.parent / (run.get("logits_file") or path.with_suffix(".npz").name)
+                if run.get("logits_file"):
+                    output = path.parent / run["logits_file"]
+                else:
+                    output = path.with_suffix(".logits.npz")
+                    if not output.is_file():
+                        output = path.with_suffix(".npz")
+                if not output.is_file():
+                    raise ValueError(f"Missing logits archive for result: {path}")
                 if run.get("logits_sha256") and sha256(output) != run["logits_sha256"]:
                     raise ValueError(f"Logits file checksum differs: {output}")
                 archives.append(np.load(output, allow_pickle=False))

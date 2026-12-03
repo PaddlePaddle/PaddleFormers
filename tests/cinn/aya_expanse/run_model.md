@@ -1,5 +1,7 @@
 # Aya Expanse CINN entry
 
+The comparison requires the dynamic result first and the CINN result second. Legacy JSON without `logits_file` uses the adjacent `.logits.npz` archive, falling back to the earlier `.npz` filename. The comparison and asset verifier support both script execution and package imports.
+
 This entry runs the verified original-width two-layer Aya Expanse checkpoint with FP16 storage and FP32 computation. Set `CHECKPOINT_DIR` to the external downloaded `aya_expanse_originalwidth_fp16_2text` directory and `CINN_RESOURCE_DIR` to the external asset root containing `data/causal-128-20261124-a/{train,eval}` and the pinned metadata directory. The manifest and original source config/index hashes are checked before model loading.
 
 The source baseline is `1d7c2679f24d9d245422afa4d59014cdd9689fd6`; the PR contains only the Cohere static-head fix. Training uses the v1 code policy, while production inference used the v2 lock with parallel-matmul fusion disabled. This entry is a fixed-sequence prefill/optimizer regression and makes no decode or full-model claim.
