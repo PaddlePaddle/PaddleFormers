@@ -3,11 +3,17 @@
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 
+import re
+
 from ..configuration_utils import PretrainedConfig
 from ..qwen3.configuration import Qwen3Config
 from ..qwen3_moe.configuration import Qwen3MoeConfig
 
 __all__ = ["InternVisionConfig", "InternVLChatConfig"]
+
+_LLM_CONFIG_CLASSES = {"qwen3": Qwen3Config, "qwen3_moe": Qwen3MoeConfig}
+# Matches `Qwen3ForCausalLM`, `Qwen3MoeModel`, ... but not other Qwen3 families such as `Qwen3NextForCausalLM`.
+_LLM_ARCHITECTURE_PATTERN = re.compile(r"Qwen3(Moe)?(Model|ForCausalLM[A-Za-z]*)")
 
 
 def _get_llm_config_class(llm_config):
@@ -19,12 +25,18 @@ def _get_llm_config_class(llm_config):
     else:
         model_type = getattr(llm_config, "model_type", None)
         architectures = getattr(llm_config, "architectures", None) or []
-    if model_type == "qwen3_moe" or any(architecture.startswith("Qwen3Moe") for architecture in architectures):
-        return Qwen3MoeConfig
-    if model_type == "qwen3" or any(architecture.startswith("Qwen3") for architecture in architectures):
-        return Qwen3Config
     if model_type is None and not architectures:
         return Qwen3Config
+    if model_type is not None:
+        # `model_type` is authoritative; `architectures` only decides when it is missing.
+        llm_config_classes = {_LLM_CONFIG_CLASSES.get(model_type)}
+    else:
+        llm_config_classes = set()
+        for architecture in architectures:
+            match = _LLM_ARCHITECTURE_PATTERN.fullmatch(architecture)
+            llm_config_classes.add(match and (Qwen3MoeConfig if match.group(1) else Qwen3Config))
+    if len(llm_config_classes) == 1 and None not in llm_config_classes:
+        return llm_config_classes.pop()
     raise ValueError(
         f"Unsupported InternVL3.5 llm_config (model_type={model_type!r}, architectures={architectures}); "
         "only Qwen3 (model_type 'qwen3') and Qwen3-MoE (model_type 'qwen3_moe') language models are supported."
@@ -126,9 +138,12 @@ class InternVLChatConfig(PretrainedConfig):
         self.tie_word_embeddings = self.llm_config.tie_word_embeddings
         self.vocab_size = self.llm_config.vocab_size
         self.hidden_size = self.llm_config.hidden_size
-        self.pad_token_id = getattr(self.llm_config, "pad_token_id", getattr(self, "pad_token_id", None))
-        self.eos_token_id = getattr(self.llm_config, "eos_token_id", getattr(self, "eos_token_id", None))
-        self.bos_token_id = getattr(self.llm_config, "bos_token_id", getattr(self, "bos_token_id", None))
+        # Prefer the language model's special token ids, but keep the top-level ones it does not define: the
+        # HF checkpoints only set `pad_token_id` at the top level.
+        for token_name in ("pad_token_id", "eos_token_id", "bos_token_id"):
+            token_id = getattr(self.llm_config, token_name, None)
+            if token_id is not None:
+                setattr(self, token_name, token_id)
 
     @property
     def text_config(self):

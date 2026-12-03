@@ -142,12 +142,73 @@ class InternVLModelTest(unittest.TestCase):
             self.assertIs(type(loaded.llm_config), type(config.llm_config))
             self.assertEqual(loaded.llm_config.to_dict(), config.llm_config.to_dict())
 
+    @staticmethod
+    def get_llm_config_dict(config, model_type=None, architectures=None):
+        # Only the keys that are given end up in the dict, like in a checkpoint's config.json.
+        llm_config = config.llm_config.to_dict()
+        llm_config.pop("model_type", None)
+        llm_config.pop("architectures", None)
+        if model_type is not None:
+            llm_config["model_type"] = model_type
+        if architectures is not None:
+            llm_config["architectures"] = architectures
+        return llm_config
+
     def test_config_rejects_unsupported_llm_type(self):
         config = self.get_config()
-        llm_config = config.llm_config.to_dict()
-        llm_config.update({"model_type": "gpt_oss", "architectures": ["GptOssForCausalLM"]})
-        with self.assertRaises(ValueError):
-            self.get_config_with_llm_config(config, llm_config)
+        unsupported = [
+            {"model_type": "gpt_oss", "architectures": ["GptOssForCausalLM"]},
+            # Other Qwen3 families share the `Qwen3` prefix but are not the Qwen3 / Qwen3-MoE language models.
+            {"model_type": "qwen3_next", "architectures": ["Qwen3NextForCausalLM"]},
+            {"model_type": "qwen3_5_text", "architectures": ["Qwen3_5ForCausalLM"]},
+            {"model_type": "qwen3_vl_text", "architectures": ["Qwen3VLTextModel"]},
+            # `model_type` is authoritative, a supported architecture name does not override it.
+            {"model_type": "gpt_oss", "architectures": ["Qwen3ForCausalLM"]},
+            {"model_type": None, "architectures": ["GptOssForCausalLM"]},
+            {"model_type": None, "architectures": ["Qwen3NextForCausalLM"]},
+            {"model_type": None, "architectures": ["Qwen3ForCausalLM", "Qwen3MoeForCausalLM"]},
+        ]
+        for overrides in unsupported:
+            with self.subTest(**overrides):
+                with self.assertRaises(ValueError):
+                    self.get_config_with_llm_config(config, self.get_llm_config_dict(config, **overrides))
+
+    def test_config_llm_type_dispatch(self):
+        from paddleformers.transformers import Qwen3Config
+
+        config = self.get_config()
+        supported = [
+            ({"model_type": None, "architectures": None}, Qwen3Config),
+            ({"model_type": "qwen3", "architectures": None}, Qwen3Config),
+            ({"model_type": "qwen3_moe", "architectures": None}, Qwen3MoeConfig),
+            ({"model_type": None, "architectures": ["Qwen3ForCausalLM"]}, Qwen3Config),
+            ({"model_type": None, "architectures": ["Qwen3MoeForCausalLM"]}, Qwen3MoeConfig),
+            ({"model_type": "qwen3", "architectures": ["Qwen3ForCausalLMDeprecated"]}, Qwen3Config),
+            ({"model_type": "qwen3_moe", "architectures": ["Qwen3MoeForCausalLMPipe"]}, Qwen3MoeConfig),
+        ]
+        for overrides, expected_class in supported:
+            with self.subTest(**overrides):
+                actual = self.get_config_with_llm_config(config, self.get_llm_config_dict(config, **overrides))
+                self.assertIs(type(actual.llm_config), expected_class)
+
+    def test_config_keeps_top_level_special_token_ids(self):
+        # The HF checkpoints set `pad_token_id` only at the top level, the language model config has none.
+        llm_config = self.get_config().llm_config.to_dict()
+        llm_config.pop("pad_token_id")
+        config = InternVLChatConfig(llm_config=llm_config, pad_token_id=7, eos_token_id=8)
+
+        self.assertIsNone(config.llm_config.pad_token_id)
+        self.assertEqual(config.pad_token_id, 7)
+        # The language model's ids win when it defines them.
+        self.assertEqual(config.eos_token_id, 2)
+        self.assertEqual(config.bos_token_id, 0)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config.save_pretrained(tmp_dir)
+            loaded = InternVLChatConfig.from_pretrained(tmp_dir)
+        self.assertEqual(loaded.pad_token_id, 7)
+        self.assertEqual(loaded.eos_token_id, 2)
+        self.assertEqual(loaded.bos_token_id, 0)
 
     def test_forward_and_loss(self):
         model = InternVLChatModel(self.get_config()).eval()
