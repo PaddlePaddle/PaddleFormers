@@ -31,6 +31,7 @@ testpaths = [
     "tests/coverage_test/transformers",
     "tests/coverage_test/utils",
     "tests/cinn/gemma3",
+    "tests/cinn/test_checkpoint_utils.py",
 ]
 python_files = [
     "test.py",
