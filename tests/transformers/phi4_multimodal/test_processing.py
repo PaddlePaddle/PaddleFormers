@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+from PIL import Image
 
 from paddleformers.transformers.feature_extraction_utils import FEATURE_EXTRACTOR_NAME
 from paddleformers.transformers.phi4_multimodal.feature_extraction import (
@@ -32,6 +33,35 @@ from paddleformers.transformers.phi4_multimodal.processor import Phi4MultimodalP
 
 
 class Phi4MultimodalProcessorTest(unittest.TestCase):
+    def test_plugin_accepts_pil_and_paths_with_the_same_pixel_budget(self):
+        from paddleformers.datasets.template.mm_plugin import Phi4MultimodalPlugin
+
+        image_processor = Phi4MultimodalImageProcessor(size={"height": 28, "width": 28}, patch_size=14, dynamic_hd=4)
+        processor = SimpleNamespace(image_processor=image_processor, image_max_pixels=256, image_min_pixels=64)
+        plugin = Phi4MultimodalPlugin(image_token="IMG", video_token=None, audio_token=None)
+        for mode in ("RGB", "L", "RGBA"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                image = Image.new(mode, (16, 32), 64)
+                original_pixels = image.tobytes()
+                path = str(Path(directory) / "image.png")
+                image.save(path)
+                with patch.object(plugin, "_img_download", wraps=plugin._img_download) as download:
+                    from_pil = plugin.get_mm_inputs([image], [], [], processor)
+                    download.assert_not_called()
+                    from_path = plugin.get_mm_inputs([path], [], [], processor)
+                    download.assert_called_once_with(path)
+                self.assertEqual(set(from_pil), set(from_path))
+                for key in from_pil:
+                    np.testing.assert_array_equal(from_pil[key].numpy(), from_path[key].numpy(), err_msg=key)
+                resized = plugin._preprocess_image(image, image_max_pixels=256, image_min_pixels=64)
+                expected = image_processor([resized], return_tensors="pd")
+                np.testing.assert_array_equal(
+                    from_pil["image_pixel_values"].numpy(), expected["image_pixel_values"].numpy()
+                )
+                self.assertEqual(resized.size, (11, 22))
+                self.assertEqual(image.mode, mode)
+                self.assertEqual(image.tobytes(), original_pixels)
+
     def test_shifted_labels_preserve_text_after_image(self):
         from paddleformers.datasets.template.mm_plugin import BasePlugin
 
