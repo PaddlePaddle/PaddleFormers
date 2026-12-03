@@ -12,10 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import io
 import json
 import os
 import tempfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
@@ -79,6 +80,37 @@ def test_native_processor_matches_hf_llava_and_masks_labels():
     )
     assert expanded[0]["content"].count("<image>") == 4
     assert messages[0]["content"].count("<image>") == 1
+
+
+@pytest.mark.parametrize("image_mode", ["RGB", "L", "RGBA"])
+@pytest.mark.parametrize("source", ["path", "url"])
+def test_plugin_accepts_pil_and_string_images_without_mutating_inputs(tmp_path, image_mode, source):
+    tokenizer, image_processor = components()
+    processor = PaddleLlavaProcessor(image_processor, tokenizer, patch_size=64)
+    plugin = get_mm_plugin("fast_vlm", image_token="<image>")
+    image = Image.new(image_mode, (96, 160), 64)
+    original_pixels = image.tobytes()
+    image_path = tmp_path / "image.png"
+    image.save(image_path)
+    content = io.BytesIO()
+    image.save(content, format="PNG")
+    location = str(image_path) if source == "path" else "https://example.test/image.png"
+    expected = image_processor([image.convert("RGB"), image.convert("RGB")], return_tensors="np")
+    with (
+        patch(
+            "paddleformers.datasets.template.mm_plugin.requests.get", return_value=Mock(content=content.getvalue())
+        ) as get,
+        patch.object(plugin, "_img_download", wraps=plugin._img_download) as download,
+    ):
+        actual = plugin.get_mm_inputs([image, location], [], [], processor)
+    download.assert_called_once_with(location)
+    if source == "url":
+        get.assert_called_once_with(location)
+    else:
+        get.assert_not_called()
+    np.testing.assert_array_equal(actual["pixel_values"].numpy(), expected["pixel_values"])
+    assert image.mode == image_mode
+    assert image.tobytes() == original_pixels
 
 
 def test_processor_validates_missing_images_and_truncation():
