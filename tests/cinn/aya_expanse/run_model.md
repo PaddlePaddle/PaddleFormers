@@ -1,11 +1,11 @@
 # Aya Expanse CINN entry
 
-This entry runs the verified real two-layer Aya Expanse prefix in FP32. Set `CHECKPOINT_DIR` to the external `aya-expanse-8b-prefix2` directory and `CINN_RESOURCE_DIR` to the external asset root containing `data/causal-128-20261124-a/{train,eval}` and the pinned metadata directory. The manifest and original source config/index hashes are checked before model loading.
+This entry runs the verified original-width two-layer Aya Expanse checkpoint with FP16 storage and FP32 computation. Set `CHECKPOINT_DIR` to the external downloaded `aya_expanse_originalwidth_fp16_2text` directory and `CINN_RESOURCE_DIR` to the external asset root containing `data/causal-128-20261124-a/{train,eval}` and the pinned metadata directory. The manifest and original source config/index hashes are checked before model loading.
 
 The source baseline is `1d7c2679f24d9d245422afa4d59014cdd9689fd6`; the PR contains only the Cohere static-head fix. Training uses the v1 code policy, while production inference used the v2 lock with parallel-matmul fusion disabled. This entry is a fixed-sequence prefill/optimizer regression and makes no decode or full-model claim.
 
 ```bash
-export CHECKPOINT_DIR=/path/to/aya-expanse-8b-prefix2
+export CHECKPOINT_DIR=/path/to/aya_expanse_originalwidth_fp16_2text
 export CINN_RESOURCE_DIR=/path/to/aya-expanse-assets
 RESULTS_DIR=/tmp/aya-expanse-dynamic bash tests/cinn/aya_expanse/run_model.sh
 RESULTS_DIR=/tmp/aya-expanse-cinn bash tests/cinn/aya_expanse/run_model_cinn.sh
@@ -36,3 +36,18 @@ Set `CHECKPOINT_DIR=/path/to/aya_expanse_originalwidth_fp16_2text`. The reposito
 | `model.safetensors` | 2969593864 | `dce8fa5177ce38c108866043b994c12fb119db7d7a4190f1624181b445f9d0d2` |
 
 The uploaded file list and SHA256 values can be read from the [AI Studio checkpoint manifest](https://git.aistudio.baidu.com/api/v1/repos/sainalu/aya_expanse_originalwidth_fp16_2text/media/upload_manifest.json).
+
+Recorded dynamic and CINN training logs contain all 500 loss steps per mode. The corresponding inference directory contains the recorded inputs, outputs and performance logs. [Training logs](https://git.aistudio.baidu.com/sainalu/aya_expanse_originalwidth_fp16_2text/src/branch/master/scripts/train_log) · [Inference data and logs](https://git.aistudio.baidu.com/sainalu/aya_expanse_originalwidth_fp16_2text/src/branch/master/scripts/infer_log)
+
+AI Studio rejects the `.log` suffix. `dy.txt` and `cinn.txt` preserve the original log bytes, and `logs.tgz` preserves the original `dy.log` and `cinn.log` filenames. Extract the archive in its downloaded directory with `tar -xzf logs.tgz`. Large NPZ files use `.lfs.npz` filenames under the existing repository LFS rules. `metadata.json` records their original filenames and SHA256 values.
+
+After both modes complete, compare their result files with the model's comparison entry. The comparison requires matching checkpoint, input and run metadata. Training uses a final-10%-window mean absolute loss tolerance of `0.001` and also reports the full-run maximum difference. Inference compares all saved logits with absolute tolerance `0.0001`.
+
+```bash
+python tests/cinn/aya_expanse/compare_results.py /tmp/aya-expanse-dynamic-train.json /tmp/aya-expanse-cinn-train.json
+python tests/cinn/aya_expanse/compare_results.py /tmp/aya-expanse-dynamic-eval.json /tmp/aya-expanse-cinn-eval.json
+```
+
+Inference writes the associated `.logits.npz` file and its checksum in the result JSON. Each record marks warmup steps, and `steady_mean_step_s` and `steady_samples_per_second` exclude them.
+
+The checkpoint, prepared batches and source config/index files listed in `asset_manifest.json` are required. Raw text sources referenced by batch manifests are optional provenance files and are checked against their recorded SHA256 when present.

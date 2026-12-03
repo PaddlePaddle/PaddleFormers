@@ -30,7 +30,6 @@ MODE=${MODE:-dynamic}; TASK=${TASK:-all}; DEVICE=${DEVICE:-gpu:0}
 case "$MODE" in dynamic|cinn) ;; *) exit 2;; esac
 case "$TASK" in train|infer|all) ;; *) exit 2;; esac
 OUT=${RESULTS_DIR:-${OUTPUT_DIR:-$HERE/results/$MODE-$TASK}}
-[[ ! -e "$OUT" ]] || { echo "Refusing to overwrite $OUT" >&2; exit 3; }
 mkdir -p "$(dirname "$OUT")"
 run_one() {
   local split=$1 task=$2

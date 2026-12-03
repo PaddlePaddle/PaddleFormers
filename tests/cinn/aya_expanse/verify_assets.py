@@ -13,24 +13,19 @@
 # limitations under the License.
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 
-
-def digest(path):
-    value = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
-            value.update(chunk)
-    return value.hexdigest()
+from common import sha256
 
 
 def check(path, entry):
+    if not isinstance(entry, dict) or not entry.get("sha256"):
+        raise ValueError(f"missing SHA256 in asset manifest: {path}")
     if (
         not path.is_file()
         or ("bytes" in entry and path.stat().st_size != entry["bytes"])
-        or digest(path) != entry["sha256"]
+        or sha256(path) != entry["sha256"]
     ):
         raise ValueError(f"asset mismatch: {path}")
 
@@ -51,12 +46,11 @@ def main():
         if entry.get("manifest"):
             data = json.loads(path.read_text())
             for name, nested in data.get("files", {}).items():
-                if isinstance(nested, dict) and "bytes" in nested and "sha256" in nested:
-                    check(path.parent / name, nested)
+                check(path.parent / name, nested)
             for batch in data.get("batches", []):
                 check(path.parent / batch["file"], batch)
             source = data.get("source")
-            if isinstance(source, dict) and source.get("file") and source.get("bytes"):
+            if isinstance(source, dict) and source.get("file"):
                 source_path = path.parent.parent / source["file"]
                 if source_path.is_file():
                     check(source_path, source)

@@ -31,8 +31,12 @@ def write_json(path, value):
         raise ValueError(f"refusing to overwrite result: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("x") as stream:
-        json.dump(value, stream, ensure_ascii=False, indent=2, allow_nan=False)
-        stream.write("\n")
+        try:
+            json.dump(value, stream, ensure_ascii=False, indent=2, allow_nan=False)
+            stream.write("\n")
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
 
 
 def checked_file(path, expected_hash=None):
