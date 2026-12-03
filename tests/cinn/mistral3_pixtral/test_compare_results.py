@@ -36,7 +36,7 @@ class CompareResultsTest(unittest.TestCase):
                 folder = root / f"{mode}-{task}"
                 folder.mkdir()
                 meta = {key: "same" for key in IDENTITY_KEYS}
-                meta.update(status="completed", steps=steps, median_ms=1.0)
+                meta.update(status="completed", steps=steps, median_ms=1.0, warmup=min(50, steps // 2))
                 (folder / "result.json").write_text(json.dumps(meta))
                 rows = [dict(step=i, loss=10.0 if i < 100 else 0.001, ms=1.0) for i in range(steps)]
                 (folder / "steps.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
@@ -46,6 +46,32 @@ class CompareResultsTest(unittest.TestCase):
                 for name in ("first_logits_sampled.npy", "first_logits_last.npy", "first_argmax.npy"):
                     np.save(folder / name, np.array([1.0], dtype="float32"))
                 np.savez(folder / "gradient_samples.npz", weight=np.array([1.0], dtype="float32"))
+
+    def test_custom_warmup_and_short_timing_windows(self):
+        for warmup, steps in ((0, 150), (25, 150), (50, 150), (100, 1000), (100, 150)):
+            with self.subTest(warmup=warmup, steps=steps), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.fixture(root, steps)
+                for mode in ("dynamic", "cinn"):
+                    for task in ("train", "infer"):
+                        folder = root / f"{mode}-{task}"
+                        meta_path = folder / "result.json"
+                        meta = json.loads(meta_path.read_text())
+                        meta["warmup"] = warmup
+                        meta_path.write_text(json.dumps(meta))
+                        path = folder / "steps.jsonl"
+                        rows = [json.loads(line) for line in path.read_text().splitlines()]
+                        for row in rows:
+                            row["warmup"] = row["step"] < warmup
+                            row["ms"] = 3.0 if warmup <= row["step"] < warmup + 100 else 99.0
+                        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+                report, _ = compare(root)
+                for task in ("train", "infer"):
+                    self.assertEqual(report[task]["dynamic_ms"], 3.0)
+                    self.assertEqual(report[task]["cinn_ms"], 3.0)
+                    self.assertEqual(
+                        report[task]["dynamic_timing_steps"], list(range(warmup, min(steps, warmup + 100)))
+                    )
 
     def test_reject_empty_timing_window(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -68,7 +94,7 @@ class CompareResultsTest(unittest.TestCase):
                 save_report(root, report, losses)
             self.assertEqual(json.loads((root / "comparison.json").read_text()), report)
 
-    def test_short_and_convergence_gates(self):
+    def test_long_run_rejects_tail_mismatch(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.fixture(root, 1000)
@@ -76,7 +102,34 @@ class CompareResultsTest(unittest.TestCase):
             path = root / "cinn-train/steps.jsonl"
             original = path.read_text()
             path.write_text(original.replace('"loss": 0.001', '"loss": 1.0'))
-            with self.assertRaisesRegex(ValueError, "converged"):
+            with self.assertRaisesRegex(ValueError, "Tail loss curves differ"):
+                compare(root, True)
+
+    def test_long_run_has_no_absolute_loss_or_reduction_gate(self):
+        # Identical curves need not approach zero or decrease to pass alignment.
+        for tail_loss in (0.1540912, 1.0, 10.0):
+            with self.subTest(tail_loss=tail_loss), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.fixture(root, 1000)
+                for mode in ("dynamic", "cinn"):
+                    path = root / f"{mode}-train/steps.jsonl"
+                    rows = [json.loads(line) for line in path.read_text().splitlines()]
+                    for row in rows[100:]:
+                        row["loss"] = tail_loss
+                    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+                report, _ = compare(root, True)
+                self.assertEqual(report["status"], "passed")
+                self.assertEqual(report["scope"], "long_run_alignment")
+                self.assertAlmostEqual(report["convergence"]["last100_mean"][0], tail_loss)
+                self.assertIn("NOT a convergence verdict", report["convergence"]["scope"])
+                self.assertNotIn("tail_mean_max", report["criteria"]["convergence"])
+                self.assertNotIn("minimum_loss_reduction", report["criteria"]["convergence"])
+
+    def test_long_run_rejects_short_logs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.fixture(root)
+            with self.assertRaisesRegex(ValueError, "Too few steps"):
                 compare(root, True)
 
     def test_reject_loss_gradients_identity_and_missing_backend(self):
