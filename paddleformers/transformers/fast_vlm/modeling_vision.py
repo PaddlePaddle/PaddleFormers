@@ -14,7 +14,6 @@
 # limitations under the License.
 
 import copy
-from functools import partial
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
 import paddle
@@ -27,6 +26,10 @@ def _make_norm(num_features, norm_layer=paddle.compat.nn.BatchNorm2d):
         value = getattr(layer, name, None)
         if value is not None and value.shape[0] == 0:
             setattr(layer, name, paddle.nn.Parameter(paddle.zeros(num_features)))
+    if isinstance(layer, paddle.compat.nn.BatchNorm2d):
+        # Paddle BatchNorm kernels require FP32 affine parameters and statistics,
+        # including when from_pretrained constructs the model under a BF16 guard.
+        layer.to(dtype="float32")
     return layer
 
 
@@ -1302,73 +1305,3 @@ class FastViT(paddle.nn.Layer):
             return out_dict
         else:
             return cls_out
-
-
-def fastvithd(pretrained=False, **kwargs):
-    """Instantiate FastViTHD model variant."""
-    layers = [2, 12, 24, 4, 2]
-    embed_dims = [96, 192, 384, 768, 1536]
-    mlp_ratios = [4, 4, 4, 4, 4]
-    downsamples = [True, True, True, True, True]
-    pos_embs = [None, None, None, partial(RepCPE, spatial_shape=(7, 7)), partial(RepCPE, spatial_shape=(7, 7))]
-    token_mixers = "repmixer", "repmixer", "repmixer", "attention", "attention"
-    model = FastViT(
-        layers,
-        token_mixers=token_mixers,
-        embed_dims=embed_dims,
-        pos_embs=pos_embs,
-        mlp_ratios=mlp_ratios,
-        downsamples=downsamples,
-        norm_layer=LayerNormChannel,
-        stem_scale_branch=False,
-        inference_mode=True,
-        **kwargs,
-    )
-    model.default_cfg = default_cfgs["fastvit_m"]
-    if pretrained:
-        raise ValueError("Functionality not implemented.")
-    return model
-
-
-class FastVLMVisionModel(paddle.nn.Layer):
-    """MobileCLIP/FastViT-HD vision tower used by FastVLM."""
-
-    def __init__(self, image_size=1024, projection_dim=768, trainable=True, vision_config=None):
-        super().__init__()
-        self.image_size = image_size
-        self.patch_size = 64
-        if vision_config is None:
-            self.hidden_size = 3072
-            self.vision_model = fastvithd(num_classes=0)
-        else:
-            layers = vision_config.get("layers", [1, 1, 1, 1])
-            embed_dims = vision_config.get("embed_dims", [8, 16, 32, 64])
-            self.hidden_size = int(embed_dims[-1] * vision_config.get("cls_ratio", 2.0))
-            self.patch_size = vision_config.get("patch_size", 16)
-            self.vision_model = FastViT(
-                num_classes=0,
-                layers=layers,
-                token_mixers=vision_config.get("token_mixers", ["repmixer", "repmixer", "attention", "attention"]),
-                embed_dims=embed_dims,
-                mlp_ratios=vision_config.get("mlp_ratios", [2] * len(layers)),
-                downsamples=[True] * len(layers),
-                pos_embs=[None] * len(layers),
-                norm_layer=LayerNormChannel,
-                down_patch_size=3,
-                cls_ratio=vision_config.get("cls_ratio", 2.0),
-                stem_scale_branch=False,
-                inference_mode=True,
-            )
-        self.vision_model.head = GlobalPool2D(self.hidden_size, projection_dim)
-        if not trainable:
-            for parameter in self.parameters():
-                parameter.stop_gradient = True
-
-    def forward(self, pixel_values):
-        image_features = self.vision_model.forward_features(pixel_values)
-        batch_size, channels, height, width = image_features.shape
-        return image_features.reshape([batch_size, channels, height * width]).transpose([0, 2, 1])
-
-    @property
-    def num_patches(self):
-        return (self.image_size // self.patch_size) ** 2

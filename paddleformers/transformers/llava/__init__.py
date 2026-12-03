@@ -12,8 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Legacy public name for the shared image processor."""
+from .processor import LlavaProcessor
 
-from ..fast_vlm_components.image_processor import FastVLMImageProcessor
-
-__all__ = ["FastVLMImageProcessor"]
+__all__ = ["LlavaProcessor"]

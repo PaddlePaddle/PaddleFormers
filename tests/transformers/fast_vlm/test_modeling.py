@@ -78,19 +78,29 @@ def test_native_config_and_auto_registration():
     assert isinstance(AutoModelForConditionalGeneration.from_config(loaded), FastVlmForConditionalGeneration)
 
 
-def test_vision_features_bypass_classification_head():
-    from paddleformers.transformers.fast_vlm_components.modeling import (
-        FastVLMVisionModel,
-    )
+def test_native_vision_features_bypass_classification_head():
+    from paddleformers.transformers.fast_vlm.modeling import FastVlmVisionModel
 
-    tower = FastVLMVisionModel(image_size=64, vision_config={}).eval()
-    pixels = paddle.randn([1, 3, 64, 64])
-    expected = tower.vision_model.forward_features(pixels)
-    expected = expected.flatten(2).transpose([0, 2, 1])
-    # The upstream projection weights remain loadable, but their unused output
-    # must not add classification/pooling work to multimodal inference.
-    with patch.object(tower.vision_model.head, "forward", side_effect=AssertionError("unused head")):
+    tower = FastVlmVisionModel(config().vision_config).eval()
+    pixels = paddle.randn([1, 3, 128, 128])
+    expected = tower.timm_model.forward_features(pixels)
+    with patch.object(tower.timm_model.head, "forward", side_effect=AssertionError("unused head")):
         np.testing.assert_array_equal(tower(pixels).numpy(), expected.numpy())
+
+
+@pytest.mark.parametrize("dtype", ["float16", "bfloat16"])
+def test_from_pretrained_keeps_batch_norm_in_float32(dtype):
+    model = FastVlmForConditionalGeneration(config()).eval()
+    with tempfile.TemporaryDirectory() as directory:
+        model.save_pretrained(directory, save_checkpoint_format="flex_checkpoint")
+        loaded = FastVlmForConditionalGeneration.from_pretrained(
+            directory, load_checkpoint_format="flex_checkpoint", dtype=dtype
+        )
+    batch_norms = [layer for layer in loaded.sublayers() if isinstance(layer, paddle.compat.nn.BatchNorm2d)]
+    assert batch_norms
+    for layer in batch_norms:
+        assert all(p.dtype == paddle.float32 for p in layer.state_dict().values())
+    assert loaded.model.multi_modal_projector.linear_1.weight.dtype == getattr(paddle, dtype)
 
 
 @pytest.mark.parametrize("tied", [False, True])
@@ -180,10 +190,8 @@ def test_native_hf_format_roundtrip(tied, bias):
 
 
 def test_native_base_model_hf_format_roundtrip():
-    from paddleformers.transformers.fastvlm_legacy.modeling import FastVLMModel
     from paddleformers.transformers.qwen2.modeling import Qwen2Model
 
-    assert FastVLMModel.base_model_class is FastVLMModel
     assert Qwen2Model.base_model_class is Qwen2Model
     model = FastVlmModel(config()).eval()
     with tempfile.TemporaryDirectory() as directory:

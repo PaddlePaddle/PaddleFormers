@@ -12,50 +12,37 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""LLaVA-style preprocessing for the native FastVLM checkpoint format."""
+"""Shared LLaVA image-token expansion and Paddle tensor conversion."""
 
-from transformers import CLIPImageProcessor, LlavaProcessor
+from transformers import LlavaProcessor as HFLlavaProcessor
+from transformers.image_processing_utils import BaseImageProcessor
 
-from ..fast_vlm_components.image_processor import FastVLMImageProcessor
 from ..feature_extraction_utils import BatchFeature
 from ..processing_utils import ProcessorMixin
 
 
-class FastVlmImageProcessor(FastVLMImageProcessor):
-    serialized_processor_class = LlavaProcessor.__name__
-
-    def __init__(self, **kwargs):
-        # Native HF FastVLM uses CLIP resize/center-crop, not remote-code square padding.
-        kwargs.setdefault("image_aspect_ratio", None)
-        super().__init__(**kwargs)
-
-    def to_dict(self):
-        output = super().to_dict()
-        output["image_processor_type"] = CLIPImageProcessor.__name__
-        output["processor_class"] = self.serialized_processor_class
-        return output
-
-
-class FastVlmProcessor(ProcessorMixin):
+class LlavaProcessor(ProcessorMixin):
     attributes = ["image_processor", "tokenizer"]
-    image_processor_class = "FastVlmImageProcessor"
+    image_processor_class = "CLIPImageProcessor"
     tokenizer_class = "AutoTokenizer"
-    serialized_processor_class = FastVlmImageProcessor.serialized_processor_class
+    serialized_processor_class = "LlavaProcessor"
 
     def __init__(
         self,
         image_processor,
         tokenizer,
-        patch_size=64,
+        patch_size=None,
         image_token="<image>",
-        vision_feature_select_strategy="full",
+        vision_feature_select_strategy=None,
         num_additional_image_tokens=0,
         chat_template=None,
         **kwargs
     ):
-        if vision_feature_select_strategy not in (None, "full") or num_additional_image_tokens != 0:
-            raise ValueError("FastVLM uses all spatial tokens and no additional CLS token")
-        if patch_size <= 0:
+        if vision_feature_select_strategy not in (None, "full", "default"):
+            raise ValueError("Unknown vision_feature_select_strategy")
+        if num_additional_image_tokens < 0:
+            raise ValueError("num_additional_image_tokens must be nonnegative")
+        if patch_size is not None and patch_size <= 0:
             raise ValueError("patch_size must be positive")
         self.patch_size = patch_size
         self.image_token = image_token
@@ -63,6 +50,11 @@ class FastVlmProcessor(ProcessorMixin):
         self.vision_feature_select_strategy = vision_feature_select_strategy
         self.num_additional_image_tokens = num_additional_image_tokens
         super().__init__(image_processor, tokenizer, chat_template=chat_template, **kwargs)
+
+    def check_argument_for_proper_class(self, argument_name, argument):
+        if argument_name == "image_processor" and isinstance(argument, BaseImageProcessor):
+            return BaseImageProcessor
+        return super().check_argument_for_proper_class(argument_name, argument)
 
     def to_dict(self, legacy_serialization=True):
         output = super().to_dict(legacy_serialization=legacy_serialization)
@@ -73,7 +65,7 @@ class FastVlmProcessor(ProcessorMixin):
         # Delegate the native-format serialization to the upstream processor.
         # It stamps the same alias into every component before saving, without
         # patching shared setters or reopening tokenizer_config.json afterward.
-        processor = LlavaProcessor(
+        processor = HFLlavaProcessor(
             image_processor=self.image_processor,
             tokenizer=self.tokenizer,
             patch_size=self.patch_size,
@@ -85,9 +77,13 @@ class FastVlmProcessor(ProcessorMixin):
         return processor.save_pretrained(save_directory, **kwargs)
 
     def image_token_count(self, image_inputs):
+        if self.patch_size is None:
+            raise ValueError("Set patch_size to expand image tokens")
         height, width = image_inputs["pixel_values"].shape[-2:]
-        count = (height // self.patch_size) * (width // self.patch_size)
-        if count == 0:
+        count = (height // self.patch_size) * (width // self.patch_size) + self.num_additional_image_tokens
+        if self.vision_feature_select_strategy == "default":
+            count -= 1
+        if count <= 0:
             raise ValueError("Image dimensions are smaller than the effective vision patch size")
         return count
 
@@ -101,7 +97,7 @@ class FastVlmProcessor(ProcessorMixin):
 
     def __call__(self, images=None, text=None, return_tensors=None, **kwargs):
         if text is None:
-            raise ValueError("FastVLM requires text containing the image placeholders")
+            raise ValueError("LLaVA requires text containing the image placeholders")
         texts = [text] if isinstance(text, str) else list(text)
         image_inputs = (
             self.image_processor(images, return_tensors="np", **kwargs.pop("images_kwargs", {}))
@@ -127,4 +123,4 @@ class FastVlmProcessor(ProcessorMixin):
         return list(dict.fromkeys(self.tokenizer.model_input_names + self.image_processor.model_input_names))
 
 
-__all__ = ["FastVlmProcessor", "FastVlmImageProcessor"]
+__all__ = ["LlavaProcessor"]

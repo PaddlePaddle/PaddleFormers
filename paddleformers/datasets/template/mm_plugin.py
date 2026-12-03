@@ -44,7 +44,7 @@ from paddleformers.transformers.qwen3_omni_moe.processor import (
     Qwen3OmniMoeProcessorKwargs,
 )
 
-from ...transformers.fastvlm_legacy.constants import IMAGE_TOKEN_INDEX
+from ...transformers.feature_extraction_utils import BatchFeature
 from ...utils.log import logger
 from .augment_utils import (
     JpegCompression,
@@ -394,31 +394,15 @@ class BasePlugin(MMPluginMixin):
 
 
 @dataclass
-class FastVLMPlugin(BasePlugin):
-    image_token_id: int = IMAGE_TOKEN_INDEX
-
-    @override
-    def process_messages(
-        self,
-        messages,
-        images,
-        videos,
-        audios,
-        mm_inputs,
-        processor,
-    ):
-        self._validate_input(processor, images, videos, audios)
-        self._validate_messages(messages, images, videos, audios)
-        if len(images) > 1:
-            raise ValueError("FastVLM currently supports exactly one image per sample.")
-        return messages
+class FastVlmPlugin(BasePlugin):
+    """Native FastVLM image tokens are expanded before collation."""
 
     @override
     def process_tokens(self, tokens, processor, labels=None):
         labels = deepcopy(tokens) if labels is None else deepcopy(labels)
         if len(labels) != len(tokens):
             raise ValueError("FastVLM tokens and labels must have the same length.")
-        image_token_id = getattr(processor, "image_token_id", self.image_token_id)
+        image_token_id = processor.image_token_id
         return [-100 if token == image_token_id else label for token, label in zip(tokens, labels)]
 
     @override
@@ -437,12 +421,8 @@ class FastVLMPlugin(BasePlugin):
             return {}
 
         processed_images = [self._img_download(image).convert("RGB") for image in images]
-        return dict(processor.image_processor(processed_images, return_tensors="pd"))
-
-
-@dataclass
-class FastVlmPlugin(FastVLMPlugin):
-    """Native fast_vlm expands real vocabulary tokens before collation."""
+        image_inputs = processor.image_processor(processed_images, return_tensors="np")
+        return dict(BatchFeature(data=dict(image_inputs), tensor_type="pd"))
 
     def process_messages(self, messages, images, videos, audios, mm_inputs, processor):
         self._validate_input(processor, images, videos, audios)
@@ -1941,7 +1921,6 @@ class KimiK3Plugin(BasePlugin):
 
 PLUGINS = {
     "base": BasePlugin,
-    "fastvlm": FastVLMPlugin,
     "fast_vlm": FastVlmPlugin,
     "phi4_multimodal": Phi4MultimodalPlugin,
     "ernie_vl": ErnieVLPlugin,

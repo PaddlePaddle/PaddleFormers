@@ -18,17 +18,14 @@ import json
 from pathlib import Path
 
 import numpy as np
-from transformers import AutoTokenizer
+from transformers import AutoTokenizer, CLIPImageProcessor
 
 from paddleformers.transformers.fast_vlm import FastVlmConfig as Config
 from paddleformers.transformers.fast_vlm import FastVlmForConditionalGeneration as Model
-from paddleformers.transformers.fast_vlm.processor import (
-    FastVlmImageProcessor,
-    FastVlmProcessor,
-)
+from paddleformers.transformers.llava import LlavaProcessor
 
 MODEL_NAME = "fastvlm"
-MODEL_MODULES = ["fast_vlm", "fast_vlm_components", "qwen2"]
+MODEL_MODULES = ["fast_vlm", "llava", "qwen2"]
 EXPECTED_UNUSED = []
 GRADIENT_PREFIXES = ["model.language_model.", "model.vision_tower.", "model.multi_modal_projector."]
 SEED = 20261202
@@ -58,8 +55,13 @@ def make_processor(assets):
     tokenizer.add_tokens(AddedToken("<image>", special=True, normalized=False), special_tokens=True)
     if tokenizer.convert_tokens_to_ids("<image>") != 151646:
         raise ValueError("Unexpected image-token ID")
-    return FastVlmProcessor(
-        FastVlmImageProcessor(image_size=1024, image_mean=[0.0] * 3, image_std=[1.0] * 3),
+    return LlavaProcessor(
+        CLIPImageProcessor(
+            size={"shortest_edge": 1024},
+            crop_size={"height": 1024, "width": 1024},
+            image_mean=[0.0] * 3,
+            image_std=[1.0] * 3,
+        ),
         tokenizer,
         patch_size=64,
     )

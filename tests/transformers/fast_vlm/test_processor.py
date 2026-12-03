@@ -23,14 +23,12 @@ from PIL import Image
 from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from tokenizers.pre_tokenizers import Whitespace
+from transformers import CLIPImageProcessor
 
 from paddleformers.datasets.template.mm_plugin import get_mm_plugin
 from paddleformers.transformers import AutoProcessor
-from paddleformers.transformers.fast_vlm import (
-    FastVlmConfig,
-    FastVlmImageProcessor,
-    FastVlmProcessor,
-)
+from paddleformers.transformers.fast_vlm import FastVlmConfig
+from paddleformers.transformers.llava import LlavaProcessor as PaddleLlavaProcessor
 
 
 def components():
@@ -41,7 +39,9 @@ def components():
     tokenizer = PreTrainedTokenizerFast(
         tokenizer_object=tokenizer, unk_token="[UNK]", pad_token="[PAD]", additional_special_tokens=["<image>"]
     )
-    image_processor = FastVlmImageProcessor(image_size=128)
+    image_processor = CLIPImageProcessor(
+        size={"shortest_edge": 128}, crop_size={"height": 128, "width": 128}, image_mean=[0.0] * 3, image_std=[1.0] * 3
+    )
     return tokenizer, image_processor
 
 
@@ -49,7 +49,7 @@ def test_native_processor_matches_hf_llava_and_masks_labels():
     from transformers import CLIPImageProcessor, LlavaProcessor
 
     tokenizer, image_processor = components()
-    processor = FastVlmProcessor(image_processor, tokenizer)
+    processor = PaddleLlavaProcessor(image_processor, tokenizer, patch_size=64)
     reference = LlavaProcessor(
         CLIPImageProcessor(
             size={"shortest_edge": 128},
@@ -68,6 +68,8 @@ def test_native_processor_matches_hf_llava_and_masks_labels():
     for key in ("input_ids", "attention_mask", "pixel_values"):
         np.testing.assert_allclose(actual[key].numpy(), expected[key], atol=0, rtol=0)
     plugin = get_mm_plugin("fast_vlm", image_token="<image>")
+    mm_inputs = plugin.get_mm_inputs([image], [], [], processor)
+    np.testing.assert_array_equal(mm_inputs["pixel_values"].numpy(), expected["pixel_values"][:1])
     tokens = actual["input_ids"][0].tolist()
     labels = plugin.process_tokens(tokens, processor)
     assert labels.count(-100) == 4
@@ -81,7 +83,7 @@ def test_native_processor_matches_hf_llava_and_masks_labels():
 
 def test_processor_validates_missing_images_and_truncation():
     tokenizer, image_processor = components()
-    processor = FastVlmProcessor(image_processor, tokenizer)
+    processor = PaddleLlavaProcessor(image_processor, tokenizer, patch_size=64)
     image = Image.new("RGB", (128, 128))
     with pytest.raises(ValueError, match="require images"):
         processor(text="hello <image>")
@@ -93,7 +95,7 @@ def test_processor_validates_missing_images_and_truncation():
 
 def test_plugin_rejects_mismatched_placeholder_and_preserves_labels():
     tokenizer, image_processor = components()
-    processor = FastVlmProcessor(image_processor, tokenizer)
+    processor = PaddleLlavaProcessor(image_processor, tokenizer, patch_size=64)
     plugin = get_mm_plugin("fast_vlm", image_token="<image>")
     assert plugin.process_tokens([2, 7, 3], processor, labels=[-100, 7, 3]) == [-100, -100, 3]
     processor.image_token = "<different>"
@@ -120,7 +122,7 @@ def test_auto_processor_loads_native_hf_processor_name():
         reference.save_pretrained(directory)
         FastVlmConfig().save_pretrained(directory)
         actual = AutoProcessor.from_pretrained(directory)
-        assert isinstance(actual, FastVlmProcessor)
+        assert isinstance(actual, PaddleLlavaProcessor)
         batch = actual(images=Image.new("RGB", (128, 128)), text="hello <image>", return_tensors="pd")
         assert batch["input_ids"].tolist()[0].count(7) == 4
 
@@ -131,7 +133,9 @@ def test_saved_processor_loads_in_paddle_and_transformers(strategy, legacy_seria
     from transformers import AutoProcessor as HFAutoProcessor
 
     tokenizer, image_processor = components()
-    processor = FastVlmProcessor(image_processor, tokenizer, vision_feature_select_strategy=strategy)
+    processor = PaddleLlavaProcessor(
+        image_processor, tokenizer, patch_size=64, vision_feature_select_strategy=strategy
+    )
     image = Image.new("RGB", (96, 160), "red")
     expected = processor(images=image, text="hello <image>", return_tensors="np")
     with tempfile.TemporaryDirectory() as directory:
@@ -145,25 +149,29 @@ def test_saved_processor_loads_in_paddle_and_transformers(strategy, legacy_seria
             actual = restored(images=image, text="hello <image>", return_tensors="np")
             for key in ("input_ids", "attention_mask", "pixel_values"):
                 np.testing.assert_array_equal(actual[key], expected[key])
-    with pytest.raises(ValueError, match="spatial tokens"):
-        FastVlmProcessor(image_processor, tokenizer, vision_feature_select_strategy="default")
+    default = PaddleLlavaProcessor(
+        image_processor,
+        tokenizer,
+        patch_size=64,
+        vision_feature_select_strategy="default",
+        num_additional_image_tokens=1,
+    )
+    assert default.image_token_count({"pixel_values": np.zeros([1, 3, 128, 128])}) == 4
 
 
 def test_auto_processor_reuses_config_and_preserves_standalone_llava_fallback():
     tokenizer, image_processor = components()
-    processor = FastVlmProcessor(image_processor, tokenizer)
+    processor = PaddleLlavaProcessor(image_processor, tokenizer, patch_size=64)
     with tempfile.TemporaryDirectory() as directory:
         processor.save_pretrained(directory)
         with patch("paddleformers.transformers.auto.processing.AutoConfig.from_pretrained") as load_config:
             actual = AutoProcessor.from_pretrained(directory, config=FastVlmConfig())
-            assert isinstance(actual, FastVlmProcessor)
+            assert isinstance(actual, PaddleLlavaProcessor)
             load_config.assert_not_called()
         with patch(
             "paddleformers.transformers.auto.processing.AutoConfig.from_pretrained",
             side_effect=ValueError("unsupported model type"),
         ):
             restored = AutoProcessor.from_pretrained(directory)
-        # Generic LlavaProcessor is not locally registered; retain AutoProcessor's
-        # existing tokenizer fallback instead of failing in the FastVLM config probe.
-        assert isinstance(restored, type(tokenizer))
-        assert restored.get_vocab() == tokenizer.get_vocab()
+        assert isinstance(restored, PaddleLlavaProcessor)
+        assert restored.tokenizer.get_vocab() == tokenizer.get_vocab()

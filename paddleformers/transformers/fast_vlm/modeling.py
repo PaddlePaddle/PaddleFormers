@@ -26,7 +26,6 @@ from ...nn.activation import ACT2FN
 from ...nn.criterion.interface import CriterionLayer
 from ...nn.linear import Linear
 from ...nn.lm_head import LMHead
-from ..fast_vlm_components.modeling import FastViT, LayerNormChannel, RepCPE
 from ..model_outputs import (
     BaseModelOutputWithPast,
     BaseModelOutputWithPooling,
@@ -35,6 +34,7 @@ from ..model_outputs import (
 from ..model_utils import PretrainedModel, register_base_model
 from ..qwen2.modeling import Qwen2ForCausalLMDeprecated, Qwen2Model
 from .configuration import FastVlmConfig
+from .modeling_vision import FastViT, LayerNormChannel, RepCPE
 
 
 class FastVlmLayerNorm2d(LayerNormChannel):
@@ -89,7 +89,7 @@ class FastVlmVisionModel(nn.Layer):
             inference_mode=True,
             num_classes=0,
         )
-        # The legacy tower uses torch-layout compat Linear. Native Paddle LoRA
+        # The FastViT tower uses torch-layout compat Linear. Native Paddle LoRA
         # expects [in, out] weights, so normalize these projections at construction.
         for name, layer in list(self.timm_model.named_sublayers()):
             if isinstance(layer, paddle.compat.nn.Linear):
@@ -190,6 +190,7 @@ class FastVlmPreTrainedModel(PretrainedModel):
     config_class = FastVlmConfig
     base_model_prefix = "model"
     _tied_weights_keys = ["lm_head.weight"]
+    _keep_in_fp32_modules = [".bn."]
 
     @classmethod
     def _mapping(cls, config, inverse=False):

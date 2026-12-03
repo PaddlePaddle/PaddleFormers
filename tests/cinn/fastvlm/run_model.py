@@ -26,18 +26,25 @@ from contextlib import nullcontext
 from pathlib import Path
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=["dynamic", "cinn"], required=True)
     parser.add_argument("--task", choices=["train", "infer"], required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--steps", type=int, default=20, help="Total steps, including warmup")
+    parser.add_argument("--steps", type=int, default=150, help="Total steps, including warmup")
     parser.add_argument("--warmup", type=int, default=50)
     parser.add_argument("--checkpoint-dir", type=Path, required=True)
     parser.add_argument("--resource-dir", type=Path, required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.steps <= 0 or args.warmup < 0:
         parser.error("steps must be positive; warmup must be nonnegative")
+    if args.steps <= max(args.warmup, 1 if args.task == "train" else 0):
+        parser.error("steps must include timing after warmup and first-step gradient diagnostics")
+    return args
+
+
+def main():
+    args = parse_args()
     for key in os.environ:
         if key.startswith("FLAGS_prim") or "blacklist" in key.lower():
             raise RuntimeError(f"Unexpected inherited compiler policy: {key}")

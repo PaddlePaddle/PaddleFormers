@@ -19,7 +19,6 @@ from ...utils.lazy_import import _LazyModule
 
 import_structure = {
     "configuration": ["FastVlmConfig", "FastVlmVisionConfig"],
-    "processor": ["FastVlmProcessor", "FastVlmImageProcessor"],
     "modeling": ["FastVlmPreTrainedModel", "FastVlmModel", "FastVlmForConditionalGeneration"],
 }
 if TYPE_CHECKING:
@@ -29,6 +28,5 @@ if TYPE_CHECKING:
         FastVlmModel,
         FastVlmPreTrainedModel,
     )
-    from .processor import FastVlmImageProcessor, FastVlmProcessor
 else:
     sys.modules[__name__] = _LazyModule(__name__, globals()["__file__"], import_structure, module_spec=__spec__)

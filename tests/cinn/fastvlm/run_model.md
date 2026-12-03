@@ -32,6 +32,7 @@ Tokenizer 来自固定上游版本，运行时按原生转换流程添加 `<imag
 
 ```bash
 export PYTHON_BIN=/path/to/python
+"$PYTHON_BIN" -m pip install scipy matplotlib
 export CHECKPOINT_DIR=/path/to/fastvlm-checkpoint
 export CINN_RESOURCE_DIR=/path/to/fastvlm-resources
 
@@ -50,7 +51,7 @@ export CINN_RESOURCE_DIR=/path/to/fastvlm-resources
 # 一轮：两端各 1000 步训练和 150 次独立推理
 "$PYTHON_BIN" tests/cinn/fastvlm/run_suite.py --output /path/to/new-results
 
-# 快速入口：各 20 步训练与独立推理
+# 快速入口：各 150 步训练与独立推理（前 50 步预热）
 export RESULTS_DIR=/path/to/new-smoke
 bash tests/cinn/fastvlm/run_model.sh
 bash tests/cinn/fastvlm/run_model_cinn.sh
@@ -85,3 +86,12 @@ Paddle 将 BatchNorm 的 running mean/variance 注册为 stop_gradient 参数；
 因此 run_suite 的收敛检查会返回非零，不能将该轮写成收敛验收通过。
 随机部署态视觉塔的首部卷积梯度约 1e-13，而 projector bias 梯度较大；尚未完成收敛原因定论。
 本次按一轮限制保留真实结果，不通过放宽门槛或混用旧结果宣称完成。
+
+无 GPU 的入口回归检查：
+
+```bash
+"$PYTHON_BIN" -m pytest tests/cinn/fastvlm/test_compare_results.py tests/cinn/fastvlm/test_delivery.py -q
+```
+
+按维护者要求，CINN 测试暂不加入默认 CI 收集；以上命令显式执行 CPU 检查。
+自定义步数必须超过预热步数；训练首步梯度诊断不计时。缺少 matplotlib 时仍保存 comparison.json，安装后重跑比较命令生成 loss 图。

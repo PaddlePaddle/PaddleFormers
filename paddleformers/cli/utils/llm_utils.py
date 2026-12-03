@@ -136,7 +136,7 @@ def get_lora_target_modules(model):
             "model.vision_tower.*token_mixer.(qkv|proj)",
             "model.vision_tower.*convffn.(fc1|fc2)",
         ]
-    elif model.config.model_type in ["qwen2", "llava_qwen2"]:
+    elif model.config.model_type == "qwen2":
         target_modules = [
             ".*qkv_proj.*",
             ".*up_gate_proj.*",
