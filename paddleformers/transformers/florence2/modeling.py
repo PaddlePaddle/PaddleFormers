@@ -2,6 +2,16 @@
 # Copyright 2024 Microsoft and the HuggingFace Inc. team. All rights reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
 import math
 
@@ -47,6 +57,15 @@ def _causal_mask(batch_size, target_length, past_length, dtype):
         paddle.full([target_length, target_length + past_length], paddle.finfo(dtype).min, dtype=dtype),
     )
     return mask[None, None, :, :].expand([batch_size, 1, target_length, target_length + past_length])
+
+
+def _check_position_limit(length, max_positions, part, hint):
+    # Positions are looked up in a learned table; an out-of-range index aborts the whole CUDA context on GPU.
+    if length > max_positions:
+        raise ValueError(
+            f"Florence-2 {part} sequence has {length} positions, but the model only has {max_positions} "
+            f"position embeddings. {hint}"
+        )
 
 
 def shift_tokens_right(input_ids, pad_token_id, decoder_start_token_id):
@@ -517,6 +536,12 @@ class Florence2Encoder(nn.Layer):
     ):
         if inputs_embeds is None:
             inputs_embeds = self.embed_tokens(input_ids)
+        _check_position_limit(
+            inputs_embeds.shape[1],
+            self.config.max_position_embeddings,
+            "encoder",
+            "The encoder sequence is the image tokens followed by the prompt tokens: shorten the prompt.",
+        )
         position_source = input_ids if input_ids is not None else paddle.zeros(inputs_embeds.shape[:2], dtype="int64")
         hidden_states = self.layernorm_embedding(inputs_embeds + self.embed_positions(position_source))
         hidden_states = F.dropout(hidden_states, p=self.dropout, training=self.training)
@@ -575,6 +600,13 @@ class Florence2Decoder(nn.Layer):
         if inputs_embeds is None:
             inputs_embeds = self.embed_tokens(input_ids)
         past_length = past_key_values[0][0].shape[2] if past_key_values is not None else 0
+        _check_position_limit(
+            past_length + inputs_embeds.shape[1],
+            self.config.max_position_embeddings,
+            "decoder",
+            "Shorten the response (for SFT, lower `max_seq_len` or drop over-long samples) "
+            "or generate fewer tokens.",
+        )
         position_source = input_ids if input_ids is not None else paddle.zeros(inputs_embeds.shape[:2], dtype="int64")
         hidden_states = self.layernorm_embedding(inputs_embeds + self.embed_positions(position_source, past_length))
         hidden_states = F.dropout(hidden_states, p=self.dropout, training=self.training)
@@ -959,6 +991,16 @@ class Florence2ForConditionalGeneration(Florence2PretrainedModel, GenerationMixi
         return inputs_embeds, attention_mask
 
     @staticmethod
+    def _check_pixel_values_are_used(pixel_values, inputs_embeds, encoder_output):
+        # `inputs_embeds` and `encoder_output` already are the encoder input, so the image would be dropped silently.
+        if pixel_values is not None and (inputs_embeds is not None or encoder_output is not None):
+            raise ValueError(
+                "`pixel_values` cannot be combined with `inputs_embeds` or `encoder_output`: they already hold the "
+                "encoder input, so the image would be ignored. Pass `pixel_values` with `input_ids`, or merge the "
+                "image features into `inputs_embeds` yourself."
+            )
+
+    @staticmethod
     def _is_sft_inputs(input_ids, labels):
         # PaddleFormers SFT batches carry the whole sequence with labels shifted left once
         # (labels[:, i] == input_ids[:, i + 1] wherever supervised). Seq2seq batches carry encoder ids
@@ -975,6 +1017,12 @@ class Florence2ForConditionalGeneration(Florence2PretrainedModel, GenerationMixi
         max_target = 1
         for row, label_row in zip(input_ids.tolist(), labels.tolist()):
             target_start = next((index for index, value in enumerate(label_row) if value != -100), len(row))
+            if target_start == len(row):
+                # No supervised token (e.g. the response was truncated away). Keep the row out of the loss with
+                # all -100 decoder labels; its encoder input no longer matters, so use the shortest one.
+                source_rows.append([self.config.bos_token_id])
+                label_rows.append([])
+                continue
             target_end = len(label_row) - next(
                 (index for index, value in enumerate(reversed(label_row)) if value != -100), len(label_row)
             )
@@ -987,10 +1035,10 @@ class Florence2ForConditionalGeneration(Florence2PretrainedModel, GenerationMixi
                 )
             # PaddleFormers SFT labels are shifted left once, so the first
             # supervised label predicts the token after this source position.
-            source = row[: target_start + 1] or [self.config.bos_token_id]
+            source = row[: target_start + 1]
             target = [value for value in label_row[target_start:] if value != -100]
             source_rows.append(source)
-            label_rows.append(target or [self.config.eos_token_id])
+            label_rows.append(target)
             max_source = max(max_source, len(source))
             max_target = max(max_target, len(target))
         source_ids = paddle.full([len(source_rows), max_source], self.config.pad_token_id, dtype=input_ids.dtype)
@@ -999,7 +1047,8 @@ class Florence2ForConditionalGeneration(Florence2PretrainedModel, GenerationMixi
         for index, (source, target) in enumerate(zip(source_rows, label_rows)):
             source_ids[index, : len(source)] = paddle.to_tensor(source, dtype=input_ids.dtype)
             source_mask[index, : len(source)] = 1
-            decoder_labels[index, : len(target)] = paddle.to_tensor(target, dtype=labels.dtype)
+            if target:
+                decoder_labels[index, : len(target)] = paddle.to_tensor(target, dtype=labels.dtype)
         return source_ids, decoder_labels, source_mask
 
     def forward(
@@ -1024,6 +1073,7 @@ class Florence2ForConditionalGeneration(Florence2PretrainedModel, GenerationMixi
         # `encoder_outputs` is the HF name; PaddleFormers generation passes `encoder_output`.
         if encoder_output is None:
             encoder_output = encoder_outputs
+        self._check_pixel_values_are_used(pixel_values, inputs_embeds, encoder_output)
         if self._is_sft_inputs(input_ids, labels):
             input_ids, labels, attention_mask = self._split_sft_inputs(input_ids, labels, attention_mask)
         if encoder_output is None and inputs_embeds is None:
@@ -1059,6 +1109,9 @@ class Florence2ForConditionalGeneration(Florence2PretrainedModel, GenerationMixi
         attention_mask=None,
         **kwargs,
     ):
+        self._check_pixel_values_are_used(
+            pixel_values, inputs_embeds, kwargs.get("encoder_output", kwargs.get("encoder_outputs"))
+        )
         if inputs_embeds is None:
             inputs_embeds, attention_mask = self._get_inputs_embeds(input_ids, pixel_values, attention_mask)
         return self.language_model.generate(

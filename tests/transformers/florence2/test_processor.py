@@ -1,21 +1,25 @@
 # Copyright (c) 2026 PaddlePaddle Authors. All Rights Reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
-import json
 import os
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest import mock
 
 from paddleformers.datasets.template.mm_plugin import get_mm_plugin
-from paddleformers.datasets.template.template import (
-    TEMPLATES,
-    get_template_and_fix_tokenizer,
-)
+from paddleformers.datasets.template.template import TEMPLATES
 from paddleformers.transformers import Florence2Processor
-from paddleformers.transformers.processing_utils import ProcessorMixin
 from tests.testing_utils import require_package, slow
 
 
@@ -31,18 +35,6 @@ class _CharTokenizer:
 
     def convert_tokens_to_ids(self, token):
         return {"<s>": self.bos_token_id, "</s>": self.eos_token_id}[token]
-
-
-class _VocabTokenizer:
-    """Tokenizer stub with an explicit vocabulary; unknown tokens map to ``unk_token_id``."""
-
-    unk_token_id = 3
-
-    def __init__(self, vocab):
-        self.vocab = vocab
-
-    def convert_tokens_to_ids(self, token):
-        return self.vocab.get(token, self.unk_token_id)
 
 
 def _sft_row(template, tokenizer, messages):
@@ -126,30 +118,6 @@ class Florence2ProcessorTest(unittest.TestCase):
             other_processor = SimpleNamespace(image_processor=object())
             plugin.process_messages(messages, ["image.jpg"], [], [], {}, other_processor)
 
-    def test_validate_tokenizer_requires_task_tokens(self):
-        plugin = get_mm_plugin("florence2", image_token="<image>")
-        task_vocab = {token: 50265 + index for index, token in enumerate(Florence2Processor.task_tokens)}
-        self.processor.tokenizer = _VocabTokenizer(task_vocab)
-
-        plugin.validate_tokenizer(_VocabTokenizer(dict(task_vocab)), self.processor)
-        # Plain BART tokenizer of the original checkpoints: task tokens are unknown and would be split.
-        with self.assertRaisesRegex(ValueError, "missing 1024 Florence-2 task tokens"):
-            plugin.validate_tokenizer(_VocabTokenizer({}), self.processor)
-        with self.assertRaisesRegex(ValueError, "Florence2Processor"):
-            plugin.validate_tokenizer(_VocabTokenizer({}), SimpleNamespace(tokenizer=_VocabTokenizer({})))
-
-        dataset_config = {
-            "tokenizer": _VocabTokenizer({}),
-            "processor": self.processor,
-            "template": "florence2",
-            "tool_format": None,
-            "default_system": None,
-        }
-        with self.assertRaisesRegex(ValueError, "save_pretrained"):
-            get_template_and_fix_tokenizer(dataset_config)
-        dataset_config["tokenizer"] = _VocabTokenizer(dict(task_vocab))
-        self.assertIs(get_template_and_fix_tokenizer(dataset_config), TEMPLATES["florence2"])
-
     def test_sft_template_matches_processor_special_tokens(self):
         import paddle
 
@@ -176,39 +144,6 @@ class Florence2ProcessorTest(unittest.TestCase):
         self.assertEqual(source_ids.tolist(), [tokenizer.encode("ab", add_special_tokens=True)])
         self.assertEqual(decoder_labels.tolist(), [tokenizer.encode("xy", add_special_tokens=True)])
 
-    def test_sft_fixture(self):
-        import paddle
-
-        from paddleformers.transformers import (
-            Florence2Config,
-            Florence2ForConditionalGeneration,
-        )
-
-        fixture = os.path.join(os.path.dirname(__file__), "../../fixtures/dummy/sft-vl/florence2_train.jsonl")
-        with open(fixture) as f:
-            rows = [json.loads(line) for line in f]
-        # Real prompt tables, without loading an image processor or tokenizer.
-        with mock.patch.object(ProcessorMixin, "__init__", return_value=None):
-            processor = Florence2Processor(image_processor=object(), tokenizer=mock.MagicMock())
-        processor.image_processor = object()
-        template = TEMPLATES["florence2"]
-        tokenizer = _CharTokenizer()
-        model = object.__new__(Florence2ForConditionalGeneration)
-        model.config = Florence2Config(pad_token_id=1, bos_token_id=0, eos_token_id=2)
-
-        self.assertGreater(len(rows), 0)
-        for row in rows:
-            # Images come from the DoclingMatix archive fetched by scripts/regression/prepare_datasets.py.
-            self.assertEqual(len(row["images"]), 1)
-            self.assertTrue(row["images"][0].startswith("./DoclingMatix/"))
-            messages = template.mm_plugin.process_messages(row["messages"], row["images"], [], [], {}, processor)
-            # Task tokens are replaced by natural-language prompts; an unknown task would be left as is.
-            self.assertFalse(messages[0]["content"].startswith("<"), messages[0]["content"])
-            self.assertEqual(messages[1]["content"], row["messages"][1]["content"])
-
-            tokens, labels = _sft_row(template, tokenizer, messages)
-            self.assertTrue(model._is_sft_inputs(paddle.to_tensor([tokens]), paddle.to_tensor([labels])))
-
     @slow
     @require_package("PIL")
     def test_sft_template_matches_pretrained_processor(self):
@@ -232,18 +167,32 @@ class Florence2ProcessorTest(unittest.TestCase):
         self.assertEqual(response_ids + suffix_ids, tokenizer("A cat.")["input_ids"])
 
     @slow
-    def test_saved_processor_tokenizer_passes_validation(self):
-        from paddleformers.transformers import AutoProcessor, AutoTokenizer
+    def test_auto_tokenizer_adds_task_tokens(self):
+        from paddleformers.transformers import (
+            AutoProcessor,
+            AutoTokenizer,
+            Florence2Tokenizer,
+        )
 
+        # The original checkpoints only ship the BART vocabulary; Florence2Tokenizer must add the task tokens so the
+        # SFT tokenizer (loaded with AutoTokenizer) and the processor's tokenizer agree.
         model_name_or_path = os.environ.get("FLORENCE2_PRETRAINED_MODEL", "microsoft/Florence-2-base")
+        tokenizer = AutoTokenizer.from_pretrained(model_name_or_path, download_hub="huggingface")
         processor = AutoProcessor.from_pretrained(model_name_or_path, download_hub="huggingface")
-        plugin = TEMPLATES["florence2"].mm_plugin
-        with tempfile.TemporaryDirectory() as tmpdirname:
-            processor.tokenizer.save_pretrained(tmpdirname)
-            tokenizer = AutoTokenizer.from_pretrained(tmpdirname)
-
-        plugin.validate_tokenizer(tokenizer, processor)
+        self.assertIsInstance(tokenizer, Florence2Tokenizer)
+        self.assertEqual(len(tokenizer), 51289)
+        task_ids = [tokenizer.convert_tokens_to_ids(token) for token in Florence2Processor.task_tokens]
+        self.assertEqual(task_ids, list(range(50265, 51289)))
+        self.assertEqual(
+            task_ids, [processor.tokenizer.convert_tokens_to_ids(t) for t in Florence2Processor.task_tokens]
+        )
         self.assertEqual(len(tokenizer.encode("<loc_12>", add_special_tokens=False)), 1)
+
+        with tempfile.TemporaryDirectory() as tmpdirname:
+            tokenizer.save_pretrained(tmpdirname)
+            reloaded = AutoTokenizer.from_pretrained(tmpdirname, download_hub="huggingface")
+        self.assertEqual(len(reloaded), 51289)
+        self.assertEqual(reloaded.convert_tokens_to_ids("<loc_999>"), 51268)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,16 @@
 # Copyright (c) 2026 PaddlePaddle Authors. All Rights Reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
 import re
 
@@ -8,6 +18,7 @@ from ..image_processing_utils import BatchFeature
 from ..image_utils import ImageInput
 from ..processing_utils import ProcessorMixin
 from ..tokenizer_utils_base import PreTokenizedInput, TextInput
+from .tokenizer import FLORENCE2_TASK_TOKENS
 
 __all__ = ["Florence2Processor"]
 
@@ -18,56 +29,19 @@ class Florence2Processor(ProcessorMixin):
     tokenizer_class = ("BartTokenizer", "BartTokenizerFast")
 
     # Task tokens Florence-2 adds on top of the BART vocabulary.
-    task_tokens = tuple(
-        ["<od>", "</od>", "<ocr>", "</ocr>"]
-        + [f"<loc_{index}>" for index in range(1000)]
-        + [
-            "<cap>",
-            "</cap>",
-            "<ncap>",
-            "</ncap>",
-            "<dcap>",
-            "</dcap>",
-            "<grounding>",
-            "</grounding>",
-            "<seg>",
-            "</seg>",
-            "<sep>",
-            "<region_cap>",
-            "</region_cap>",
-            "<region_to_desciption>",
-            "</region_to_desciption>",
-            "<proposal>",
-            "</proposal>",
-            "<poly>",
-            "</poly>",
-            "<and>",
-        ]
-    )
-
-    @classmethod
-    def _load_tokenizer_from_pretrained(
-        cls,
-        sub_processor_type,
-        pretrained_model_name_or_path,
-        subfolder="",
-        **kwargs,
-    ):
-        kwargs.setdefault("tokenizer_type", "bart")
-        return super()._load_tokenizer_from_pretrained(
-            sub_processor_type, pretrained_model_name_or_path, subfolder=subfolder, **kwargs
-        )
+    task_tokens = FLORENCE2_TASK_TOKENS
 
     def __init__(self, image_processor=None, tokenizer=None, chat_template=None, **kwargs):
         if image_processor is None or tokenizer is None:
             raise ValueError("Florence2Processor requires both an image processor and a tokenizer.")
 
-        tokenizer.add_special_tokens(
-            {
-                "additional_special_tokens": list(getattr(tokenizer, "additional_special_tokens", []))
-                + list(self.task_tokens)
-            }
-        )
+        # A Florence2Tokenizer already has the task tokens; a plain BART tokenizer gets them here, as in HF.
+        vocab = tokenizer.get_vocab()
+        missing = [token for token in self.task_tokens if token not in vocab]
+        if missing:
+            tokenizer.add_special_tokens(
+                {"additional_special_tokens": list(getattr(tokenizer, "additional_special_tokens", [])) + missing}
+            )
         self.image_seq_length = getattr(image_processor, "image_seq_length", 577)
         self.task_prompts_without_inputs = {
             "<OCR>": "What is the text in the image?",

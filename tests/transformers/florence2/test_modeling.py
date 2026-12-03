@@ -1,6 +1,16 @@
 # Copyright (c) 2026 PaddlePaddle Authors. All Rights Reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
 import inspect
 import os
@@ -328,8 +338,8 @@ class Florence2ModelTest(ModelTesterMixin, GenerationTesterMixin, unittest.TestC
         self.assertEqual(list(prepared["decoder_input_ids"].shape), [1, 1])
         paddle.testing.assert_close(cached_outputs.logits[:, -1], full_outputs.logits[:, -1], atol=1e-5, rtol=1e-5)
 
+    @unittest.skip("Group beam search coverage is not required for Florence2")
     def test_group_beam_search_generate(self):
-        # Group beam search coverage is not required for Florence2.
         pass
 
     def test_paddleformers_sft_labels(self):
@@ -362,6 +372,87 @@ class Florence2ModelTest(ModelTesterMixin, GenerationTesterMixin, unittest.TestC
         self.assertTrue(model._is_sft_inputs(input_ids, labels))
         with self.assertRaisesRegex(ValueError, "packing"):
             model(input_ids=input_ids, labels=labels)
+
+    def test_sft_batch_with_different_lengths(self):
+        # Rows of different prompt/response lengths exercise the padding branches of `_split_sft_inputs`.
+        model = Florence2ForConditionalGeneration(self.model_tester.get_config())
+        model.train()
+        input_ids = paddle.to_tensor([[0, 10, 2, 0, 20, 2, 1, 1], [0, 10, 11, 2, 0, 30, 31, 2]])
+        labels = paddle.to_tensor([[-100, -100, 0, 20, 2, -100, -100, -100], [-100, -100, -100, 0, 30, 31, 2, -100]])
+        self.assertTrue(model._is_sft_inputs(input_ids, labels))
+        source_ids, decoder_labels, source_mask = model._split_sft_inputs(input_ids, labels, None)
+        self.assertEqual(source_ids.tolist(), [[0, 10, 2, 1], [0, 10, 11, 2]])
+        self.assertEqual(source_mask.tolist(), [[1, 1, 1, 0], [1, 1, 1, 1]])
+        self.assertEqual(decoder_labels.tolist(), [[0, 20, 2, -100], [0, 30, 31, 2]])
+
+        pixel_values = floats_tensor([2, 3, self.model_tester.image_size, self.model_tester.image_size])
+        loss = model(input_ids=input_ids, labels=labels, pixel_values=pixel_values).loss
+        self.assertTrue(bool(paddle.isfinite(loss)))
+        loss.backward()
+        self.assertIsNotNone(model.image_projection.grad)
+        self.assertIsNotNone(model.image_pos_embed.row_embeddings.weight.grad)
+        self.assertIsNotNone(model.vision_tower.convs[0].proj.weight.grad)
+
+    def test_sft_rows_without_supervised_tokens_are_ignored(self):
+        # A row whose response was truncated away has only -100 labels and must not contribute to the loss.
+        model = Florence2ForConditionalGeneration(self.model_tester.get_config())
+        model.eval()
+        input_ids = paddle.to_tensor([[0, 10, 2, 0, 20, 2], [0, 10, 11, 12, 13, 14]])
+        labels = paddle.to_tensor([[-100, -100, 0, 20, 2, -100], [-100] * 6])
+        self.assertTrue(model._is_sft_inputs(input_ids, labels))
+        source_ids, decoder_labels, source_mask = model._split_sft_inputs(input_ids, labels, None)
+        self.assertEqual(source_ids.tolist(), [[0, 10, 2], [0, 1, 1]])
+        self.assertEqual(source_mask.tolist(), [[1, 1, 1], [1, 0, 0]])
+        self.assertEqual(decoder_labels.tolist(), [[0, 20, 2], [-100, -100, -100]])
+
+        pixel_values = floats_tensor([2, 3, self.model_tester.image_size, self.model_tester.image_size])
+        with paddle.no_grad():
+            loss = model(input_ids=input_ids, labels=labels, pixel_values=pixel_values).loss
+            supervised_loss = model(input_ids=input_ids[:1], labels=labels[:1], pixel_values=pixel_values[:1]).loss
+            unsupervised_loss = model(input_ids=input_ids[1:], labels=labels[1:], pixel_values=pixel_values[1:]).loss
+        paddle.testing.assert_close(loss, supervised_loss, atol=1e-5, rtol=1e-5)
+        self.assertEqual(float(unsupervised_loss), 0.0)
+
+    def test_over_long_sequences_are_rejected(self):
+        # Positions come from a learned table, so sequences past its size must fail with a clear error instead of
+        # an out-of-range embedding lookup.
+        config = self.model_tester.get_config()
+        max_positions = config.text_config.max_position_embeddings
+        num_image_tokens = self.model_tester.image_feature_length
+        model = Florence2ForConditionalGeneration(config)
+        model.eval()
+        pixel_values = floats_tensor([1, 3, self.model_tester.image_size, self.model_tester.image_size])
+        input_ids = ids_tensor([1, max_positions], config.vocab_size, dtype=paddle.int64)
+        decoder_input_ids = ids_tensor([1, max_positions + 1], config.vocab_size, dtype=paddle.int64)
+
+        with paddle.no_grad():
+            with self.assertRaisesRegex(
+                ValueError, f"encoder sequence has {max_positions + num_image_tokens} positions"
+            ):
+                model(input_ids=input_ids, pixel_values=pixel_values, decoder_input_ids=decoder_input_ids[:, :2])
+            with self.assertRaisesRegex(ValueError, f"decoder sequence has {max_positions + 1} positions"):
+                model(input_ids=input_ids[:, :4], pixel_values=pixel_values, decoder_input_ids=decoder_input_ids)
+            # Exactly at the limit on both sides still works.
+            logits = model(
+                input_ids=input_ids[:, : max_positions - num_image_tokens],
+                pixel_values=pixel_values,
+                decoder_input_ids=decoder_input_ids[:, :max_positions],
+            ).logits
+        self.assertEqual(list(logits.shape), [1, max_positions, config.vocab_size])
+
+    def test_pixel_values_with_precomputed_encoder_inputs_are_rejected(self):
+        config, input_ids, _, decoder_input_ids, _, pixel_values = self.model_tester.prepare_config_and_inputs()
+        model = Florence2ForConditionalGeneration(config)
+        model.eval()
+        with paddle.no_grad():
+            inputs_embeds = model.get_input_embeddings()(input_ids)
+            encoder_output = model.get_encoder()(input_ids=input_ids)
+            with self.assertRaisesRegex(ValueError, "pixel_values"):
+                model(inputs_embeds=inputs_embeds, pixel_values=pixel_values, decoder_input_ids=decoder_input_ids)
+            with self.assertRaisesRegex(ValueError, "pixel_values"):
+                model(encoder_outputs=encoder_output, pixel_values=pixel_values, decoder_input_ids=decoder_input_ids)
+            with self.assertRaisesRegex(ValueError, "pixel_values"):
+                model.generate(inputs_embeds=inputs_embeds, pixel_values=pixel_values, max_new_tokens=2)
 
     def test_hf_encoder_outputs_alias(self):
         config, input_ids, attention_mask, decoder_input_ids, _, _ = self.model_tester.prepare_config_and_inputs()

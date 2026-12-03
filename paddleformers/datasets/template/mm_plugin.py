@@ -351,10 +351,6 @@ class BasePlugin(MMPluginMixin):
         self._validate_input(processor, images, videos, audios)
         return messages
 
-    def validate_tokenizer(self, tokenizer, processor) -> None:
-        r"""Check that the training tokenizer is compatible with the processor. No-op by default."""
-        pass
-
     def process_tokens(self, tokens, processor, labels=None):
         r"""Pre-process input tokens for VLMs."""
 
@@ -554,28 +550,6 @@ class AyaVisionPlugin(BasePlugin):
 
 @dataclass
 class Florence2Plugin(BasePlugin):
-    @override
-    def validate_tokenizer(self, tokenizer, processor) -> None:
-        r"""Check that the training tokenizer knows the task tokens (``<loc_*>``, ``<od>``, ...) the processor adds.
-
-        Original ``microsoft/Florence-2-*`` checkpoints ship a plain BART tokenizer and rely on the processor to add
-        these tokens; encoding SFT targets with such a tokenizer silently splits ``<loc_12>`` into sub-words.
-        """
-        task_tokens = getattr(processor, "task_tokens", None)
-        if task_tokens is None:
-            raise ValueError("Florence-2 template requires a Florence2Processor.")
-        missing = [
-            token
-            for token in task_tokens
-            if tokenizer.convert_tokens_to_ids(token) != processor.tokenizer.convert_tokens_to_ids(token)
-        ]
-        if missing:
-            raise ValueError(
-                f"The tokenizer is missing {len(missing)} Florence-2 task tokens (e.g. {missing[:3]}), so they would be "
-                "split into sub-words during training. Save the processor's tokenizer into the model directory first: "
-                "`AutoProcessor.from_pretrained(path).tokenizer.save_pretrained(path)`."
-            )
-
     @override
     def process_messages(
         self,

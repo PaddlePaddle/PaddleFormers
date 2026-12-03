@@ -128,7 +128,6 @@ class Florence2LanguageConfig(PretrainedConfig):
 
 class Florence2Config(PretrainedConfig):
     model_type = "florence2"
-    tokenizer_class = "BartTokenizer"
     keys_to_ignore_at_inference = ["past_key_values"]
     sub_configs = {"vision_config": Florence2VisionConfig, "text_config": Florence2LanguageConfig}
 
@@ -161,7 +160,6 @@ class Florence2Config(PretrainedConfig):
         self.ignore_index = ignore_index
         self.vocab_size = vocab_size
         self.projection_dim = projection_dim
-        self.tokenizer_class = "BartTokenizer"
         self.decoder_start_token_id = self.text_config.decoder_start_token_id
         self.forced_eos_token_id = self.text_config.forced_eos_token_id
         self.use_cache = self.text_config.use_cache

@@ -377,6 +377,7 @@ import_structure = {
         "Florence2VisionModel",
     ],
     "florence2.processor": ["Florence2Processor"],
+    "florence2.tokenizer": ["Florence2Tokenizer"],
     "qwen3.configuration": ["Qwen3Config"],
     "qwen3.modeling": [
         "Qwen3Model",
