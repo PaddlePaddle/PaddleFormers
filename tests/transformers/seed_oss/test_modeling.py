@@ -344,6 +344,38 @@ class SeedOssIntegrationTest(ModelTesterPretrainedMixin, unittest.TestCase):
     base_model_class = SeedOssModel
 
 
+class SeedOssCinnPaddingTest(unittest.TestCase):
+    def test_padding_embedding_keeps_values_and_detaches_only_padding_gradient(self):
+        previous_device = paddle.get_device()
+        paddle.set_device("cpu")
+        try:
+            for padding_idx in (0, None):
+                with self.subTest(padding_idx=padding_idx):
+                    config = SeedOssModelTester(self).get_config()
+                    config.pad_token_id = padding_idx
+                    config._attn_implementation = "eager"
+                    config.use_cache = False
+                    model = SeedOssModel(config)
+                    with paddle.no_grad():
+                        model.embed_tokens.weight[0] = paddle.arange(config.hidden_size, dtype="float32") + 1
+                    outputs = model(
+                        input_ids=paddle.to_tensor([[0, 1]], dtype="int64"),
+                        output_hidden_states=True,
+                        use_cache=False,
+                        return_dict=True,
+                    )
+                    embedded = outputs.hidden_states[0]
+                    np.testing.assert_array_equal(embedded[0, 0].numpy(), model.embed_tokens.weight[0].numpy())
+                    embedded.sum().backward()
+                    expected = np.zeros(config.hidden_size) if padding_idx == 0 else np.ones(config.hidden_size)
+                    np.testing.assert_array_equal(model.embed_tokens.weight.grad[0].numpy(), expected)
+                    np.testing.assert_array_equal(
+                        model.embed_tokens.weight.grad[1].numpy(), np.ones(config.hidden_size)
+                    )
+        finally:
+            paddle.set_device(previous_device)
+
+
 class SeedOssCompatibilityTest(unittest.TestCase):
     @gpu_device_initializer(log_prefix="SeedOssCompatibilityTest")
     def setUp(self):

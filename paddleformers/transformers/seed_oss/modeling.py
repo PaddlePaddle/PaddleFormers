@@ -474,7 +474,8 @@ class SeedOssModel(SeedOssPretrainedModel):
             embedding_dim=config.hidden_size,
             padding_idx=config.pad_token_id,
         )
-        self._hf_padding_idx = config.pad_token_id if config.tensor_model_parallel_size == 1 else None
+        self.padding_idx = config.pad_token_id
+        self._detach_padding_embeds = config.tensor_model_parallel_size == 1
         self.layers = nn.LayerList(
             [SeedOssDecoderLayer(config, layer_idx) for layer_idx in range(config.num_hidden_layers)]
         )
@@ -512,11 +513,11 @@ class SeedOssModel(SeedOssPretrainedModel):
 
         if inputs_embeds is None:
             batch_size, seq_length = input_ids.shape
-            if self._hf_padding_idx is None:
+            if not self._detach_padding_embeds or self.padding_idx is None:
                 inputs_embeds = self.embed_tokens(input_ids)
             else:
                 inputs_embeds = nn.functional.embedding(input_ids, self.embed_tokens.weight)
-                padding_mask = (input_ids == self._hf_padding_idx).unsqueeze(-1)
+                padding_mask = (input_ids == self.padding_idx).unsqueeze(-1)
                 inputs_embeds = paddle.where(padding_mask, inputs_embeds.detach(), inputs_embeds)
         else:
             batch_size, seq_length = inputs_embeds.shape[:2]

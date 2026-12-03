@@ -38,11 +38,6 @@ def load_model(checkpoint, training):
     config = SeedOssConfig.from_pretrained(str(checkpoint))
     config._attn_implementation = "eager"
     config.use_cache = False
-    for name in ("attention_dropout", "residual_dropout"):
-        if hasattr(config, name):
-            setattr(config, name, 0.0)
-    config.use_fused_head_and_loss_fn = False
-    config.use_filtered_label_loss = False
     config.attention_dropout = 0.0
     config.residual_dropout = 0.0
     config.use_fused_head_and_loss_fn = False
@@ -168,6 +163,7 @@ def main():
             records.append(
                 {
                     "step": step,
+                    "warmup": step < args.warmup,
                     "batch": step % len(inputs),
                     "seconds": elapsed,
                     "loss": value if training else None,
@@ -181,6 +177,8 @@ def main():
         ).strip()
     except (OSError, subprocess.SubprocessError):
         source_commit = None
+    steady_seconds = [row["seconds"] for row in records[args.warmup :]]
+    mean_step_seconds = sum(steady_seconds) / len(steady_seconds)
     write_json(
         args.output,
         {
@@ -195,6 +193,9 @@ def main():
             "batch_manifest_sha256": sha256(args.batches / "manifest.json"),
             "source_commit": source_commit,
             "paddle_commit": paddle.version.commit,
+            "steady_elapsed_s": sum(steady_seconds),
+            "steady_mean_step_s": mean_step_seconds,
+            "steady_samples_per_second": 1.0 / mean_step_seconds,
             "environment": {"python": platform.python_version(), "paddle": paddle.__version__},
             "elapsed_s": time.perf_counter() - started,
             "records": records,

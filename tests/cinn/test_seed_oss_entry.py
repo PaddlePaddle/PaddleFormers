@@ -13,12 +13,75 @@
 # limitations under the License.
 
 import ast
+import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).parent / "seed_oss"
+
+
+@pytest.mark.parametrize(
+    "asset_case", ("sha_only", "corrupted", "missing_sha", "invalid_type", "optional_missing", "optional_corrupted")
+)
+def test_asset_verification_counts_optional_sources(tmp_path, asset_case):
+    runner = tmp_path / "runner"
+    checkpoint = tmp_path / "checkpoint"
+    runner.mkdir()
+    checkpoint.mkdir()
+    for name in ("verify_assets.py", "common.py"):
+        shutil.copy2(ROOT / name, runner / name)
+    payload = checkpoint / "weights.bin"
+    payload.write_bytes(b"checkpoint weights")
+    entry = {"sha256": hashlib.sha256(payload.read_bytes()).hexdigest()}
+    if asset_case == "missing_sha":
+        entry = {"bytes": payload.stat().st_size}
+    elif asset_case == "invalid_type":
+        entry = "invalid manifest entry"
+    elif asset_case == "corrupted":
+        payload.write_bytes(b"different weights")
+    data = {"files": {payload.name: entry}}
+    if asset_case.startswith("optional_"):
+        source = tmp_path / "source.jsonl"
+        data["source"] = {"file": source.name, "sha256": hashlib.sha256(b"original source").hexdigest()}
+        if asset_case == "optional_corrupted":
+            source.write_bytes(b"changed source")
+    manifest = checkpoint / "checkpoint_manifest.json"
+    manifest.write_text(json.dumps(data))
+    (runner / "asset_manifest.json").write_text(
+        json.dumps(
+            {
+                "model": ROOT.name,
+                "files": [
+                    {
+                        "root": "checkpoint",
+                        "path": manifest.name,
+                        "sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
+                        "manifest": True,
+                    }
+                ],
+            }
+        )
+    )
+    result = subprocess.run(
+        [sys.executable, str(runner / "verify_assets.py"), ROOT.name, str(checkpoint), str(tmp_path)],
+        capture_output=True,
+        text=True,
+    )
+    if asset_case in ("sha_only", "optional_missing"):
+        assert result.returncode == 0, result.stderr
+        assert f"verified=2 skipped={int(asset_case == 'optional_missing')}" in result.stdout
+        if asset_case == "optional_missing":
+            assert "SKIP optional source provenance" in result.stdout
+    else:
+        assert result.returncode != 0
+        assert (
+            "missing SHA256" if asset_case in ("missing_sha", "invalid_type") else "asset mismatch"
+        ) in result.stderr
 
 
 def test_shell_entries_parse():
