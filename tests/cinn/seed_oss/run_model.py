@@ -175,6 +175,12 @@ def main():
                 }
             )
             print(json.dumps(records[-1]), flush=True)
+    try:
+        source_commit = subprocess.check_output(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL, timeout=15
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        source_commit = None
     write_json(
         args.output,
         {
@@ -187,7 +193,7 @@ def main():
             "warmup": args.warmup,
             "checkpoint_sha256": sha256(checkpoint / "checkpoint_manifest.json"),
             "batch_manifest_sha256": sha256(args.batches / "manifest.json"),
-            "source_commit": subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip(),
+            "source_commit": source_commit,
             "paddle_commit": paddle.version.commit,
             "environment": {"python": platform.python_version(), "paddle": paddle.__version__},
             "elapsed_s": time.perf_counter() - started,
