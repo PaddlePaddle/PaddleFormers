@@ -188,17 +188,26 @@ class DeepseekOcr2TextExperts(nn.Layer):
         return build_sharded_state_dict(state, None, structured_name_prefix)
 
     def forward(self, hidden, weights, indices):
+        # Group token/top-k assignments once instead of synchronizing a nonzero
+        # result for each expert. Stable sorting preserves the row-major order
+        # within each expert, including repeated tokens across top-k slots.
+        flat_indices = indices.reshape([-1])
+        order = paddle.argsort(flat_indices, stable=True)
+        counts = paddle.bincount(flat_indices, minlength=self.num_experts).tolist()
+        sorted_tokens = order // indices.shape[1]
+        sorted_weights = paddle.gather(weights.reshape([-1]), order)
         result = paddle.zeros_like(hidden)
-        for expert in range(self.num_experts):
-            locations = paddle.nonzero(indices == expert)
-            if locations.shape[0] == 0:
+        offset = 0
+        for expert, count in enumerate(counts):
+            if count == 0:
                 continue
-            tokens = locations[:, 0]
+            tokens = sorted_tokens[offset : offset + count]
             selected = paddle.gather(hidden, tokens)
             gate, up = paddle.matmul(selected, self.gate_up_proj[expert], transpose_y=True).chunk(2, axis=-1)
             values = paddle.matmul(self.act(gate) * up, self.down_proj[expert], transpose_y=True)
-            values = values * paddle.gather_nd(weights, locations).unsqueeze(-1).astype(hidden.dtype)
+            values = values * sorted_weights[offset : offset + count].unsqueeze(-1).astype(hidden.dtype)
             result = paddle.scatter_nd_add(result, tokens.unsqueeze(-1), values)
+            offset += count
         return result
 
 
