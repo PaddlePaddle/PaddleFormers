@@ -93,3 +93,65 @@ else:
 """
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_tokenizer_is_local_only_and_disables_remote_code(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from paddleformers.transformers import FalconPerceptionForSegmentation
+    from paddleformers.transformers.falcon_perception.modeling import AutoTokenizer
+    from tests.transformers.falcon_perception.test_auto import tiny_config
+
+    calls = []
+    tokenizer = SimpleNamespace(special_tokens_map={})
+
+    def load(path, **kwargs):
+        calls.append((path, kwargs))
+        return tokenizer
+
+    monkeypatch.setattr(AutoTokenizer, "from_pretrained", load)
+    model = FalconPerceptionForSegmentation(tiny_config())
+    model.config._name_or_path = str(tmp_path)
+    assert model._get_tokenizer() is tokenizer
+    assert model._get_tokenizer() is tokenizer
+    assert calls == [(str(tmp_path), {"local_files_only": True, "trust_remote_code": False})]
+    del model._tokenizer
+    model.config._name_or_path = str(tmp_path / "missing")
+    with pytest.raises(ValueError, match="local model directory"):
+        model._get_tokenizer()
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("case", ["pad", "tokens", "pixels", "count"])
+def test_spatial_positions_reject_invalid_inputs(case):
+    from paddleformers.transformers import FalconPerceptionConfig
+    from paddleformers.transformers.falcon_perception.processing import get_pos_thw
+
+    config = FalconPerceptionConfig()
+    tokens = paddle.full([1, 1], config.img_id, dtype="int64")
+    pixels = paddle.ones([1, 1, 16, 16], dtype="int64")
+    pad = 0
+    if case == "pad":
+        pad = None
+    elif case == "tokens":
+        tokens = tokens.flatten()
+    elif case == "pixels":
+        pixels = pixels.squeeze(0)
+    else:
+        tokens = paddle.full([1, 2], config.img_id, dtype="int64")
+    with pytest.raises(ValueError):
+        get_pos_thw(tokens, pixels, config, 16, pad_token_id=pad)
+
+
+def test_image_processor_round_trip_uses_paddle_base(tmp_path):
+    from paddleformers.transformers.falcon_perception import (
+        FalconPerceptionImageProcessor,
+    )
+    from paddleformers.transformers.image_processing_utils import BaseImageProcessor
+
+    processor = FalconPerceptionImageProcessor(16, 1, do_resize=False)
+    assert isinstance(processor, BaseImageProcessor)
+    processor.save_pretrained(str(tmp_path))
+    restored = FalconPerceptionImageProcessor.from_pretrained(str(tmp_path))
+    image = np.zeros([8, 12, 3], dtype="uint8")
+    np.testing.assert_array_equal(processor.preprocess([image])[0], restored.preprocess([image])[0])

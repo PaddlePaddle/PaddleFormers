@@ -14,5 +14,6 @@
 
 from .configuration import FalconPerceptionConfig
 from .modeling import FalconPerceptionForSegmentation
+from .processing import FalconPerceptionImageProcessor
 
-__all__ = ["FalconPerceptionConfig", "FalconPerceptionForSegmentation"]
+__all__ = ["FalconPerceptionConfig", "FalconPerceptionForSegmentation", "FalconPerceptionImageProcessor"]

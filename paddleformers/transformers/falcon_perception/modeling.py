@@ -118,16 +118,13 @@ class Attention(nn.Layer):
         freqs_cis_2d: T | None = None,
         pos_hw: T | None = None,
         kv_cache=None,
-        input_pos=None,
-        batch_idx=None,
-        flex_attn_kernel_options=None,
     ):
         xq, xk, xv = self._pre_attention_qkv(x)
         xq, xk = apply_3d_rotary_emb(xq, xk, freqs_cis, freqs_cis_2d, pos_hw)
         xq = E.rearrange(xq, "b s h d -> b h s d")
         xk = E.rearrange(xk, "b s h d -> b h s d")
         xv = E.rearrange(xv, "b s h d -> b h s d")
-        xk, xv = kv_cache.insert_kv(self.layer_id, xk, xv, input_pos=input_pos, batch_idx=batch_idx)
+        xk, xv = kv_cache.insert_kv(self.layer_id, xk, xv)
         output, lse = attention_with_lse(xq, xk, xv, attention_masks)
         return self._post_attention(output, lse)
 
@@ -166,9 +163,6 @@ class TransformerBlock(nn.Layer):
         pos_hw: T | None = None,
         attention_masks=None,
         kv_cache=None,
-        input_pos=None,
-        batch_idx=None,
-        flex_attn_kernel_options=None,
     ):
         B, S, D = x.shape
         x = x + self.attention(
@@ -178,9 +172,6 @@ class TransformerBlock(nn.Layer):
             pos_hw=pos_hw,
             attention_masks=attention_masks,
             kv_cache=kv_cache,
-            input_pos=input_pos,
-            batch_idx=batch_idx,
-            flex_attn_kernel_options=flex_attn_kernel_options,
         )
         out = x + self.feed_forward(x)
         return out.reshape(B, S, D)
@@ -208,8 +199,7 @@ class KVCache:
         self.pos_t += 1
         return self.pos_t
 
-    def insert_kv(self, layer_id: int, k: T, v: T, **kwargs):
-        del kwargs
+    def insert_kv(self, layer_id: int, k: T, v: T):
         assert self.pos_t is not None
         if self.kv_cache is None:
             self.kv_cache = paddle.empty(self.kv_shape, dtype=k.dtype, device=k.place)
@@ -331,11 +321,10 @@ class FalconPerceptionForSegmentation(nn.Layer):
 
     def _get_tokenizer(self):
         if not hasattr(self, "_tokenizer"):
-            import os
-
-            path = self.config._name_or_path
-            is_local = os.path.exists(path)
-            self._tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=is_local, trust_remote_code=True)
+            path = Path(self.config._name_or_path).expanduser()
+            if not path.is_dir():
+                raise ValueError(f"Tokenizer requires a local model directory, got: {path}")
+            self._tokenizer = AutoTokenizer.from_pretrained(str(path), local_files_only=True, trust_remote_code=False)
             for token_name, token in self._tokenizer.special_tokens_map.items():
                 if isinstance(token, str):
                     setattr(self._tokenizer, token_name, token)

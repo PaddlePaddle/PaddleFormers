@@ -28,7 +28,7 @@ from transformers import PreTrainedTokenizerFast
 
 from paddleformers.transformers import FalconPerceptionConfig
 from paddleformers.transformers.falcon_perception.processing import (
-    ImageProcessor,
+    FalconPerceptionImageProcessor,
     get_pos_thw,
     load_image,
     process_batch,
@@ -63,7 +63,7 @@ class FalconPerceptionProcessingTest(unittest.TestCase):
         paddle.set_device("cpu")
         self.config = FalconPerceptionConfig()
         self.tokenizer = make_tokenizer()
-        self.processor = ImageProcessor(patch_size=16, merge_size=1, do_resize=False)
+        self.processor = FalconPerceptionImageProcessor(patch_size=16, merge_size=1, do_resize=False)
 
     def test_load_local_images(self):
         array = np.arange(8 * 12 * 3, dtype="uint8").reshape([8, 12, 3])
@@ -117,7 +117,7 @@ class FalconPerceptionProcessingTest(unittest.TestCase):
     def test_preprocessing_flags_override_defaults(self):
         image = np.full([8, 12, 3], 128, dtype="uint8")
         for default in (False, True):
-            processor = ImageProcessor(
+            processor = FalconPerceptionImageProcessor(
                 patch_size=16, merge_size=1, do_resize=False, do_rescale=default, do_normalize=default
             )
             for rescale in (None, False, True):
@@ -192,7 +192,7 @@ class FalconPerceptionProcessingTest(unittest.TestCase):
         expected = [[-1, -1], [-1, 1], [1, -1], [1, 1]]
         np.testing.assert_allclose(pos_hw.numpy()[0, 7:11], expected, atol=1e-6)
         self.assertTrue(np.isnan(pos_hw.numpy()[tokens.numpy() != 227]).all())
-        with self.assertRaisesRegex(AssertionError, "Mismatch"):
+        with self.assertRaisesRegex(ValueError, "Mismatch"):
             get_pos_thw(tokens, paddle.ones([1, 1, 32, 48], dtype="bool"), self.config, 16, pad_token_id=0)
 
     def test_process_batch_left_padding_and_image_alignment(self):

@@ -25,3 +25,4 @@ importlib_metadata
 librosa
 binpacking
 orjson
+pycocotools>=2.0.7

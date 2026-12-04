@@ -116,7 +116,7 @@ class AttentionWrapper(nn.Layer):
 
 
 class FlexCrossAttention(nn.Layer):
-    def __init__(self, qk_dim: int, num_heads: int, **kwargs):
+    def __init__(self, qk_dim: int, num_heads: int):
         super().__init__()
         self.dim = qk_dim
         self.num_head = num_heads
@@ -124,7 +124,7 @@ class FlexCrossAttention(nn.Layer):
         self.norm_k = RMSNorm(qk_dim)
         self.attention = AttentionWrapper(qk_dim)
 
-    def forward(self, query, key, value, mask=None, **kwargs):
+    def forward(self, query, key, value, mask=None):
         x_q = self.norm_q(query)
         x_k = self.norm_k(key)
         x_q, x_k, x_v = self.attention(x_q, x_k, value)
@@ -137,13 +137,13 @@ class FlexCrossAttention(nn.Layer):
 
 
 class CrossAttentionBlock(nn.Layer):
-    def __init__(self, qk_dim, num_heads, window_ratio: float = 0.1, **kwargs):
+    def __init__(self, qk_dim, num_heads, window_ratio: float = 0.1):
         super().__init__()
         self.cross_attn = FlexCrossAttention(qk_dim, num_heads)
         self.window_ratio = window_ratio
         self.conv2d = nn.Conv2D(qk_dim, qk_dim, kernel_size=3, stride=1, padding=1, bias=False)
 
-    def forward(self, q, k, v, block_mask, **kwargs):
+    def forward(self, q, k, v, block_mask):
         b, _, h, w = q.shape
         q = self.conv2d(q)
         q = E.rearrange(q, "b c h w -> b (h w) c")
@@ -203,17 +203,17 @@ class AnyUp(nn.Layer):
         blocks = [ResBlock(self.qk_dim, self.qk_dim, **self._rb_args) for _ in range(layers)]
         return nn.Sequential(pre, *blocks)
 
-    def upsample(self, enc_img, feats, attn_mask, out_size, vis_attn=False, q_chunk_size=None):
+    def upsample(self, enc_img, feats, attn_mask, out_size):
         b, c, h, w = feats.shape
         q = F.adaptive_avg_pool2d(self.query_encoder(enc_img), output_size=out_size)
         k = F.adaptive_avg_pool2d(self.key_encoder(enc_img), output_size=(h, w))
         k = paddle.cat([k, self.key_features_encoder(F.normalize(feats, axis=1))], axis=1)
         k = self.aggregation(k)
         v = feats
-        result = self.cross_decode(q, k, v, attn_mask, vis_attn=vis_attn, q_chunk_size=q_chunk_size)
+        result = self.cross_decode(q, k, v, attn_mask)
         return result
 
-    def forward(self, images, features, attn_mask, output_size=None, vis_attn=False, q_chunk_size=None):
+    def forward(self, images, features, attn_mask, output_size=None):
         output_size = output_size if output_size is not None else images.shape[-2:]
         images = images * 0.5 + 0.5
         images = (images - IMAGENET_MEAN.to(images)) / IMAGENET_STD.to(images)
@@ -224,5 +224,5 @@ class AnyUp(nn.Layer):
         enc = enc.permute(0, 2, 3, 1).view(enc.shape[0], -1, enc.shape[1])
         enc = self.rope(enc, coords)
         enc = enc.view(enc.shape[0], h, -1, enc.shape[-1]).permute(0, 3, 1, 2)
-        result = self.upsample(enc, features, attn_mask, output_size, vis_attn=vis_attn, q_chunk_size=q_chunk_size)
+        result = self.upsample(enc, features, attn_mask, output_size)
         return result

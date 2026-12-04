@@ -21,7 +21,6 @@ import numpy as np
 import paddle
 import requests
 from PIL import Image
-from transformers.image_processing_utils import BaseImageProcessor
 from transformers.image_transforms import convert_to_rgb, resize
 from transformers.image_utils import (
     ImageInput,
@@ -31,6 +30,8 @@ from transformers.image_utils import (
     valid_images,
     validate_preprocess_arguments,
 )
+
+from ..image_processing_utils import BaseImageProcessor
 
 IMAGE_MEAN = [0.5, 0.5, 0.5]
 IMAGE_STD = [0.5, 0.5, 0.5]
@@ -123,7 +124,7 @@ def smart_resize(
     return image
 
 
-class ImageProcessor(BaseImageProcessor):
+class FalconPerceptionImageProcessor(BaseImageProcessor):
     def __init__(
         self,
         patch_size,
@@ -269,9 +270,12 @@ def get_pos_thw(
     temporal_patch_size: int = 1,
     pad_token_id: int = None,
 ):
-    assert pad_token_id is not None
-    assert tokens.ndim == 2
-    assert pixel_masks_NTHW.ndim == 4
+    if pad_token_id is None:
+        raise ValueError("pad_token_id must be provided.")
+    if tokens.ndim != 2:
+        raise ValueError("tokens must be a 2D tensor.")
+    if pixel_masks_NTHW.ndim != 4:
+        raise ValueError("pixel_masks_NTHW must be a 4D tensor.")
     spatial_img_token_mask_BS, no_increase_idx_img_token_mask_BS = _get_image_token_masks(tokens, config)
     hpos_parts, wpos_parts = ([], [])
     for i in range(pixel_masks_NTHW.shape[0]):
@@ -282,9 +286,10 @@ def get_pos_thw(
     wpos_N = paddle.cat(wpos_parts) if wpos_parts else paddle.empty(0)
     expected_tokens = spatial_img_token_mask_BS.sum().item()
     actual_tokens = hpos_N.numel()
-    assert (
-        actual_tokens == expected_tokens
-    ), f"Mismatch between spatial image tokens ({expected_tokens}) and generated positions ({actual_tokens})."
+    if actual_tokens != expected_tokens:
+        raise ValueError(
+            f"Mismatch between spatial image tokens ({expected_tokens}) and generated positions ({actual_tokens})."
+        )
     hpos_BS = paddle.full_like(tokens, fill_value=paddle.nan, dtype=paddle.float32, device=tokens.place)
     wpos_BS = paddle.full_like(tokens, fill_value=paddle.nan, dtype=paddle.float32, device=tokens.place)
     hpos_BS = hpos_BS.masked_scatter_(spatial_img_token_mask_BS, hpos_N)
@@ -361,7 +366,7 @@ def process_batch(
     """
     all_input_ids = []
     all_selected_images = []
-    processor_local = ImageProcessor(patch_size, merge_size)
+    processor_local = FalconPerceptionImageProcessor(patch_size, merge_size)
     for img_input, prompt in image_prompt_pairs:
         img = load_image(img_input)
         if img is not None:
@@ -378,7 +383,8 @@ def process_batch(
         [paddle.concat([paddle.full([max_len - len(ids)], pad_token_id, dtype="int64"), ids]) for ids in all_input_ids]
     )
     processed = processor_local.batch_images_with_mask(all_selected_images, max_dimension, max_dimension)
-    assert processed is not None
+    if processed is None:
+        raise ValueError("At least one image with spatial tokens is required.")
     pos_t, pos_hw = get_pos_thw(
         padded_input_ids, processed["padding_mask"], config, patch_size, pad_token_id=pad_token_id
     )

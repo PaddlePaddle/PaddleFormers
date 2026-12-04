@@ -17,7 +17,7 @@
 | 原始模型基线 | PyTorch 2.11.0+cu128，Transformers 5.4.0 |
 | GPU | RTX 3090，物理卡 6 / 7 |
 
-在已安装目标仓库依赖的 Paddle 环境中，额外依赖见 `requirements.txt`。本阶段依赖当前 Paddle 的 Tensor 兼容接口，未验证旧版 Paddle。显式模型类的推理不依赖 PyTorch 或 Triton；框架导入路径可能需要其 PaddleFleet 运行环境。`einops` 是基础依赖；`pycocotools` 仅在导出 COCO RLE 或运行分割对齐时需要，缺失时给出安装提示。
+在已安装目标仓库依赖的 Paddle 环境中，额外依赖见 `requirements.txt`。本阶段依赖当前 Paddle 的 Tensor 兼容接口，未验证旧版 Paddle。显式模型类的推理不依赖 PyTorch 或 Triton；框架导入路径可能需要其 PaddleFleet 运行环境。`einops` 是基础依赖；`pycocotools` 是分割推理的必需依赖：`generate()` 为每个实例返回 COCO RLE，根依赖文件已声明该包；仅导入模型不触发该包的加载。对齐脚本另需 `scipy`，测试依赖文件已声明这两个包。
 
 ## 推理
 
@@ -66,7 +66,7 @@ print(results[0])
 
 保留本地原实现的 interleaved FFN、时空 RoPE、图像双向 / 文本因果 / document mask、attention sink、坐标去重、mask NMS 和 RLE 行为。AnyUp 分块收集窗口内 K/V，不创建完整的百万像素 Q×K 注意力矩阵。
 
-当前模型继承 `paddle.nn.Layer`，保留专用的图像分割 `generate(images, queries, ...)` 和严格本地 safetensors 加载接口。`AutoConfig` 支持读取配置；模型未注册到 `AutoModel`、`AutoModelForCausalLM` 或 `AutoModelForConditionalGeneration`。请使用上面的显式模型类。当前不提供 Hub 模型下载或 `save_pretrained` 接口。
+当前模型继承 `paddle.nn.Layer`，保留专用的图像分割 `generate(images, queries, ...)` 和严格本地 safetensors 加载接口。`AutoConfig` 支持读取配置；模型未注册到 `AutoModel`、`AutoModelForCausalLM` 或 `AutoModelForConditionalGeneration`。请使用上面的显式模型类。当前不提供 Hub 模型下载或 `save_pretrained` 接口。tokenizer 仅从本地模型目录加载，固定设置 `local_files_only=True` 和 `trust_remote_code=False`。图像处理器使用仓库的 `BaseImageProcessor`，可显式导入 `FalconPerceptionImageProcessor`。
 
 当前迁移范围为单卡推理，未提供训练 loss、标签处理、recompute、训练 checkpoint 保存恢复或分布式训练接口。前向沿用原始推理约定：传入 `tokens`、原生 attention mask、KV cache 及所需图像/位置输入，返回 `(logits, final_hidden_state)`。
 
