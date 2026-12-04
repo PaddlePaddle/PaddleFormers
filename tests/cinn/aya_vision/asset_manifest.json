@@ -1,0 +1,45 @@
+{
+  "model": "aya_vision",
+  "files": [
+    {
+      "root": "checkpoint",
+      "path": "checkpoint_manifest.json",
+      "bytes": 34003,
+      "sha256": "4d440c4d9469d33d6884b50620d81d52b441bbad0004de106e17ab4803fc17d6",
+      "manifest": true
+    },
+    {
+      "root": "resource",
+      "path": "data/fixed_1024_20261124T0727Z/manifest.json",
+      "bytes": 12453,
+      "sha256": "736336c82f16be32fbd80c80fee0603b6c0792bcac4fbe93233694af618ca56c",
+      "manifest": true
+    },
+    {
+      "root": "resource",
+      "path": "metadata/config.json",
+      "bytes": 1171,
+      "sha256": "124b90dcbb6de8ec1878cae6485f531bd06373cfec5ba35f24802b6d519891f8"
+    },
+    {
+      "root": "resource",
+      "path": "metadata/model.safetensors.index.json",
+      "bytes": 71788,
+      "sha256": "9d4870681090af7f955004589dfd638a12fe4e2d4d438d07b834104c617c511d"
+    }
+  ],
+  "checkpoint": {
+    "repo_id": "sainalu/aya_vision_originalwidth_fp16_4text_2vis",
+    "revision": "master",
+    "storage_dtype": "fp16",
+    "text_layers": 4,
+    "vision_layers": 2,
+    "weight_files": [
+      {
+        "file": "model.safetensors",
+        "bytes": 4287676320,
+        "sha256": "e1ea41b4dc38d3f4023d0ca1222db5e0dafd09de32c6a4842cf8b30475047b10"
+      }
+    ]
+  }
+}
