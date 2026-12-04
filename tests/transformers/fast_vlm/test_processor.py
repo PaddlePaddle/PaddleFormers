@@ -32,6 +32,18 @@ from paddleformers.transformers.fast_vlm import FastVlmConfig
 from paddleformers.transformers.llava import LlavaProcessor as PaddleLlavaProcessor
 
 
+def test_template_lazy_exports_match_registered_implementations():
+    import paddleformers.datasets.template as templates
+    from paddleformers.datasets.template.mm_plugin import FastVlmPlugin, Lfm2VlPlugin
+
+    assert templates.FastVlmPlugin is FastVlmPlugin
+    assert templates.Lfm2VlPlugin is Lfm2VlPlugin
+    assert "FastVLMPlugin" not in templates._import_structure["mm_plugin"]
+    assert "FastVLMTemplate" not in templates._import_structure["template"]
+    assert isinstance(get_mm_plugin("fast_vlm"), FastVlmPlugin)
+    assert isinstance(get_mm_plugin("lfm2_vl"), Lfm2VlPlugin)
+
+
 def components():
     from transformers import PreTrainedTokenizerFast
 
