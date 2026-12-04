@@ -62,3 +62,20 @@ def test_glm5_template_tools_before_system_prompt():
         _render(system="SYS", tools=TOOLS)
         == "[gMASK]<sop>" + TOOLS_PROMPT + "<|system|>SYS<|user|>Q<|assistant|></think>A"
     )
+
+
+def test_glm5_template_empty_tool_list_adds_no_tools_turn():
+    # "tools": [] reaches the template as the string "[]"; the official template's
+    # {% if tools %} skips the tools turn for an empty list.
+    assert _render(system="SYS", tools="[]") == "[gMASK]<sop><|system|>SYS<|user|>Q<|assistant|></think>A"
+    assert _render(tools="[]") == "[gMASK]<sop><|user|>Q<|assistant|></think>A"
+
+
+def test_default_hook_keeps_system_and_tools_in_one_system_turn():
+    # Templates that do not override _format_system_and_tools (here qwen3) render the
+    # system prompt followed by the tool prompt inside a single system turn.
+    pairs = TEMPLATES["qwen3"].encode_multiturn(_TextTokenizer(), MESSAGES, "SYS", TOOLS)
+    rendered = "".join(piece for prompt, response in pairs for piece in prompt + response)
+    tool_text = TEMPLATES["qwen3"].format_tools.apply(content=TOOLS)[0]
+    assert rendered.startswith("<|im_start|>system\nSYS" + tool_text + "<|im_end|>\n<|im_start|>user\nQ")
+    assert rendered.count("<|im_start|>system") == 1

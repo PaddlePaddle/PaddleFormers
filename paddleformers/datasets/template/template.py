@@ -181,7 +181,11 @@ class Template:
         return encoded_messages
 
     def _format_system_and_tools(self, system: str, tools: Optional[str]) -> "SLOTS":
-        r"""Format the system prompt and the tool definitions of the first turn."""
+        r"""Format the system prompt and the tool definitions of the first turn.
+
+        Only called by ``Template._encode``. Subclasses that override ``_encode`` itself
+        (for example ``Llama2Template``) must handle system and tools there.
+        """
         tool_text = self.format_tools.apply(content=tools)[0] if tools else ""
         return self.format_system.apply(content=(system + tool_text))
 
@@ -305,8 +309,11 @@ class GLM5ReasoningTemplate(ReasoningTemplate):
         ``<|system|>`` + system content, both after the single ``[gMASK]<sop>`` prefix.
         """
         elements = []
-        if tools:
-            elements += self.format_system.apply(content=self.format_tools.apply(content=tools)[0])
+        # An empty tool list ("[]") renders to an empty string; like the official
+        # template's ``{% if tools %}``, it adds no tools turn.
+        tool_text = self.format_tools.apply(content=tools)[0] if tools else ""
+        if tool_text:
+            elements += self.format_system.apply(content=tool_text)
         if system:
             elements += self.format_system.apply(content=system)
         return elements
