@@ -38,6 +38,23 @@ from .test_modeling import Mistral3ModelTester
 
 
 class Mistral3ReviewTest(unittest.TestCase):
+    def test_host_image_sizes_preserve_logits_loss_and_parameter_gradients(self):
+        paddle.seed(20261204)
+        tester = Mistral3ModelTester(self)
+        model = Mistral3ForConditionalGeneration(tester.get_config()).eval()
+        inputs = tester.prepare_inputs()
+        labels = inputs["input_ids"].clone()
+        labels[:, : tester.image_seq_length] = -100
+        expected = model(**inputs, labels=labels, use_cache=False)
+        expected_gradients = paddle.grad(expected.loss, list(model.parameters()))
+        inputs["image_sizes"] = tuple(tuple(int(n) for n in row) for row in inputs["image_sizes"].numpy())
+        actual = model(**inputs, labels=labels, use_cache=False)
+        actual_gradients = paddle.grad(actual.loss, list(model.parameters()))
+        for reference, candidate in [(expected.logits, actual.logits), (expected.loss, actual.loss)]:
+            np.testing.assert_allclose(reference.numpy(), candidate.numpy(), atol=1e-6, rtol=1e-6)
+        for reference, candidate in zip(expected_gradients, actual_gradients):
+            np.testing.assert_allclose(reference.numpy(), candidate.numpy(), atol=1e-6, rtol=1e-6)
+
     def test_empty_cache_keeps_multimodal_prefill(self):
         from paddleformers.transformers.cache_utils import DynamicCache
 
