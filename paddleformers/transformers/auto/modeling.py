@@ -67,6 +67,8 @@ MAPPING_NAMES = OrderedDict(
         ("Lfm2Vl", "lfm2_vl"),
         ("Lfm2", "lfm2"),
         ("HunYuanDenseV1", "hunyuan"),
+        ("Moondream2", "moondream2"),
+        ("Moondream1", "moondream2"),
         ("Llama", "llama"),
         ("Llama4", "llama4"),
         ("KimiK2", "kimi_k2"),

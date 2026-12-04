@@ -47,6 +47,8 @@ CONFIG_MAPPING_NAMES = OrderedDict(
         ("lfm2", "Lfm2Config"),
         ("lfm2_vl", "Lfm2VlConfig"),
         ("hunyuan_v1_dense", "HunYuanDenseV1Config"),
+        ("moondream2", "Moondream2Config"),
+        ("moondream1", "Moondream2Config"),
         ("llama", "LlamaConfig"),
         ("llama4", "Llama4Config"),
         ("llama4_text", "Llama4TextConfig"),
@@ -122,6 +124,7 @@ MODEL_NAMES_MAPPING = OrderedDict(
         ("lfm2", "Lfm2ForCausalLM"),
         ("lfm2_vl", "Lfm2VlForConditionalGeneration"),
         ("hunyuan_v1_dense", "HunYuanDenseV1"),
+        ("moondream2", "Moondream2ForConditionalGeneration"),
         ("llama", "Llama"),
         ("llama4", "Llama4ForConditionalGeneration"),
         ("llama4_text", "Llama4TextModel"),
@@ -191,6 +194,8 @@ SPECIAL_MODEL_TYPE_TO_MODULE_NAME = OrderedDict(
         ("gemma4_text", "gemma4_moe"),
         ("gemma4", "gemma4_moe"),
         ("phi4flash", "phi4"),
+        # The released checkpoint declares model_type "moondream1".
+        ("moondream1", "moondream2"),
     ]
 )
 
