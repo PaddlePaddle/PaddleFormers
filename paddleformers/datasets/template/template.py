@@ -153,8 +153,7 @@ class Template:
             if i == 0:
                 elements += self.format_prefix.apply()
                 if system or tools:
-                    tool_text = self.format_tools.apply(content=tools)[0] if tools else ""
-                    elements += self.format_system.apply(content=(system + tool_text))
+                    elements += self._format_system_and_tools(system, tools)
 
             if message["role"] == Role.USER:
                 elements += self.format_user.apply(content=message["content"], idx=str(i // 2))
@@ -180,6 +179,11 @@ class Template:
             encoded_messages.append(self._convert_elements_to_ids(tokenizer, elements))
 
         return encoded_messages
+
+    def _format_system_and_tools(self, system: str, tools: Optional[str]) -> "SLOTS":
+        r"""Format the system prompt and the tool definitions of the first turn."""
+        tool_text = self.format_tools.apply(content=tools)[0] if tools else ""
+        return self.format_system.apply(content=(system + tool_text))
 
     @staticmethod
     def _add_or_replace_eos_token(tokenizer: "PreTrainedTokenizer", eos_token: str) -> None:
@@ -292,6 +296,20 @@ class GLM5ReasoningTemplate(ReasoningTemplate):
     def get_thought_word_ids(self, tokenizer: "PreTrainedTokenizer") -> list[int]:
         r"""Get the token ids of the closing thought tag only."""
         return tokenizer.encode(self.thought_words[1], add_special_tokens=False)
+
+    @override
+    def _format_system_and_tools(self, system: str, tools: Optional[str]) -> "SLOTS":
+        r"""GLM-5 renders the tool definitions and the system prompt as two separate ``<|system|>`` turns.
+
+        The official chat_template.jinja emits ``<|system|>`` + tools prompt first and then
+        ``<|system|>`` + system content, both after the single ``[gMASK]<sop>`` prefix.
+        """
+        elements = []
+        if tools:
+            elements += self.format_system.apply(content=self.format_tools.apply(content=tools)[0])
+        if system:
+            elements += self.format_system.apply(content=system)
+        return elements
 
 
 @dataclass
@@ -1032,7 +1050,7 @@ register_template(
     name="glm_moe_dsa",
     format_user=StringFormatter(slots=["<|user|>{{content}}<|assistant|>"]),
     format_assistant=StringFormatter(slots=["{{content}}"]),
-    format_system=StringFormatter(slots=["[gMASK]<sop><|system|>{{content}}"]),
+    format_system=StringFormatter(slots=["<|system|>{{content}}"]),
     format_function=FunctionFormatter(slots=["{{content}}"], tool_format="glm_moe_dsa"),
     format_observation=StringFormatter(slots=["<|observation|>{{content}}<|assistant|>"]),
     format_tools=ToolFormatter(tool_format="glm_moe_dsa"),
