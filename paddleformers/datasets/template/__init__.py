@@ -37,6 +37,7 @@ import_structure = {
         "MMPluginMixin",
         "BasePlugin",
         "Lfm2VlPlugin",
+        "InternVLPlugin",
         "ErnieVLPlugin",
         "PaddleOCRVLPlugin",
         "Qwen2VLPlugin",
