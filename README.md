@@ -172,7 +172,12 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     </tr>
     <!-- VLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="8" style="vertical-align: top;">VLM</td>
+      <td rowspan="9" style="vertical-align: top;">VLM</td>
+      <td>DeepSeek-OCR-2</td>
+      <td>deepseek-community/DeepSeek-OCR-2</td>
+      <td>deepseek_ocr2_native</td>
+    </tr>
+    <tr>
       <td>LFM2-VL</td>
       <td>LiquidAI/LFM2.5-VL-450M</td>
       <td>lfm2_vl</td>

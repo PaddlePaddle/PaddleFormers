@@ -21,6 +21,7 @@
 |Qwen2|✓|✓|✓|✓|✓|
 |Qwen3|✓|✓|✓|✓|✓|
 |Qwen3-Next|✓|✓|✓|✓|✓|
+|DeepSeek-OCR-2|x|✓|✓|x|x|
 |LFM2-VL|x|✓|✓|x|x|
 |Llama Guard 4|x|✓|✓|x|x|
 |🏛️ERNIE-4.5-VL|x|✓|✓|x|x|
@@ -30,6 +31,7 @@
 |Molmo|x|✓|✓|x|x|
 |Qwen2.5-VL|x|✓|✓|x|x|
 |Qwen3-VL|x|✓|✓|x|x|
+
 
 # 分布式能力支持
 |模型|TP + SP|PP|EP|CP|DP|FSDP|
@@ -54,6 +56,7 @@
 |Qwen2|✓|✓|x|x|✓|✓|
 |Qwen3|✓|✓|✓|✓|✓|✓|
 |Qwen3-Next|✓|✓|✓|x|✓|✓|
+|DeepSeek-OCR-2|x|x|-|x|x|x|
 |LFM2-VL|x|x|-|x|x|x|
 |Llama Guard 4|x|x|-|x|x|x|
 |🏛️ERNIE-4.5-VL|✓|✓|✓|x|✓|✓|
