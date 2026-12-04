@@ -1,6 +1,16 @@
 # Copyright (c) 2026 PaddlePaddle Authors. All Rights Reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
 import os
 import subprocess
@@ -290,6 +300,53 @@ class InternVLModelTest(unittest.TestCase):
         actual_gate = reloaded.state_dict()[gate_key]
         self.assertEqual(list(actual_gate.shape), list(expected_gate.shape))
         paddle.testing.assert_close(actual_gate, expected_gate, atol=0.0, rtol=0.0)
+
+    def test_language_model_aoa_statements_prefix_only_key_names(self):
+        prefix = InternVLChatModel._prefix_language_model_aoa_statement
+        self.assertEqual(
+            prefix("model.layers.$LAYER_ID.mlp.gate.weight^T -> model.layers.$LAYER_ID.mlp.gate.weight"),
+            "language_model.model.layers.$LAYER_ID.mlp.gate.weight^T -> language_model.model.layers.$LAYER_ID.mlp.gate.weight",
+        )
+        self.assertEqual(
+            prefix("lm_head.weight -> lm_head.weight"),
+            "language_model.lm_head.weight -> language_model.lm_head.weight",
+        )
+        # Already prefixed keys and `model.` inside a key name are left alone.
+        for statement in (
+            "language_model.model.norm.weight -> language_model.model.norm.weight",
+            "vision_model.embeddings.class_embedding -> vision_model.embeddings.class_embedding",
+            "mlp1.1.weight^T -> mlp1.1.weight",
+        ):
+            self.assertEqual(prefix(statement), statement)
+
+        # Every language model key in the generated rules is prefixed exactly once.
+        dense_config = self.get_config()
+        tied_llm_config = dense_config.llm_config.to_dict()
+        tied_llm_config["tie_word_embeddings"] = True
+        for config in (
+            dense_config,
+            self.get_config_with_llm_config(dense_config, tied_llm_config),
+            self.get_moe_config(),
+        ):
+            for aoa_config in (
+                InternVLChatModel._gen_aoa_config(config),
+                InternVLChatModel._gen_inv_aoa_config(config),
+            ):
+                for statement in aoa_config["aoa_statements"]:
+                    keys = [
+                        term.strip().split(" ")[0]
+                        for side in statement.split("->")
+                        for term in side.split(",")
+                        if "." in term and "=" not in term
+                    ]
+                    for key in keys:
+                        self.assertTrue(
+                            key.startswith(
+                                ("language_model.model.", "language_model.lm_head.", "vision_model.", "mlp1.")
+                            )
+                            and "language_model.language_model" not in key,
+                            statement,
+                        )
 
     def test_save_load(self):
         paddle.seed(42)

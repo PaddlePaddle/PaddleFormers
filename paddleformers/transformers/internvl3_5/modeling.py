@@ -1,9 +1,23 @@
 # Copyright (c) 2026 PaddlePaddle Authors. All Rights Reserved.
-# Copyright 2024 OpenGVLab. All rights reserved.
+# Copyright (c) 2024 OpenGVLab.
+#
+# This code is based on InternVL (https://github.com/OpenGVLab/InternVL), which is licensed under
+# the MIT License. It has been modified for PaddleFormers.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
 import math
+import re
 from functools import partial
 from typing import Optional
 
@@ -329,7 +343,8 @@ class InternVLChatPretrainedModel(PretrainedModel):
 
     @classmethod
     def _prefix_language_model_aoa_statement(cls, statement):
-        return statement.replace("model.", "language_model.model.").replace("lm_head.", "language_model.lm_head.")
+        # Prefix only the key names (`model.*`, `lm_head.*`) that start a term of the statement.
+        return re.sub(r"(?<![\w.])(model|lm_head)\.", r"language_model.\1.", statement)
 
     @classmethod
     def _get_language_model_aoa_statements(cls, llm_config, inverse=False):

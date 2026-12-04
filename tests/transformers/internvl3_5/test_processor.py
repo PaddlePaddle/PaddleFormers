@@ -1,6 +1,16 @@
 # Copyright (c) 2026 PaddlePaddle Authors. All Rights Reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
 import json
 import os
@@ -73,6 +83,14 @@ class InternVLProcessorTest(unittest.TestCase):
             images=gray_image, return_tensors="pd"
         )
         self.assertEqual(list(outputs["pixel_values"].shape), [1, 3, 28, 28])
+        # Without conversion a non-RGB image cannot be normalized with the 3-channel mean/std.
+        image_processor = InternVLImageProcessor(size={"height": 28, "width": 28}, max_patches=1)
+        for image in (gray_image, Image.new("RGBA", (20, 20))):
+            with self.subTest(mode=image.mode):
+                with self.assertRaisesRegex(ValueError, "do_convert_rgb"):
+                    image_processor(images=image, do_convert_rgb=False)
+        rgb_outputs = image_processor(images=Image.new("RGB", (20, 20)), do_convert_rgb=False)
+        self.assertEqual(list(rgb_outputs["pixel_values"].shape), [1, 3, 28, 28])
 
     def test_multi_image_call_kwargs_apply_to_every_image(self):
         image_processor = InternVLImageProcessor(size={"height": 28, "width": 28}, max_patches=12, use_thumbnail=True)
@@ -205,7 +223,10 @@ class InternVLProcessorTest(unittest.TestCase):
             {"role": "user", "content": "<image>\nAnd this one?"},
             {"role": "assistant", "content": "One block."},
         ]
+        from paddleformers.datasets.template import InternVLPlugin
+
         plugin = TEMPLATES["internvl3_5"].mm_plugin
+        self.assertIsInstance(plugin, InternVLPlugin)
         with tempfile.TemporaryDirectory() as tmpdir:
             self._save_tiny_tokenizer(tmpdir)
             with open(os.path.join(tmpdir, "processor_config.json"), "w", encoding="utf-8") as config_file:
