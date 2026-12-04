@@ -16,6 +16,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers, processors
 
@@ -25,6 +26,7 @@ from paddleformers.transformers import (
     Florence2Processor,
     Florence2Tokenizer,
 )
+from paddleformers.transformers.auto import tokenizer as auto_tokenizer
 from paddleformers.transformers.florence2 import FLORENCE2_TASK_TOKENS
 
 _SPECIAL_TOKENS = ["<s>", "<pad>", "</s>", "<unk>", "<mask>"]
@@ -95,6 +97,18 @@ class Florence2TokenizerTest(unittest.TestCase):
             _save_original_style_checkpoint(tmpdirname, extra_tokens=["<loc_5>"])
             with self.assertRaisesRegex(ValueError, "has only 1 of the 1024 Florence-2 task tokens"):
                 AutoTokenizer.from_pretrained(tmpdirname)
+
+    def test_unknown_mapped_tokenizer_class_raises_clear_error(self):
+        # A mapping entry naming a class PaddleFormers does not export must fail loudly instead of falling back
+        # to a tokenizer without the task tokens.
+        mapping = auto_tokenizer.PADDLEFORMERS_TOKENIZER_MAPPING_NAMES
+        with tempfile.TemporaryDirectory() as tmpdirname:
+            _save_original_style_checkpoint(tmpdirname)
+            with mock.patch.dict(mapping, {"florence2": "MissingTokenizer"}):
+                with self.assertRaisesRegex(ValueError, "MissingTokenizer registered for model type `florence2`"):
+                    AutoTokenizer.from_pretrained(tmpdirname)
+            # The mapping is restored afterwards and the checkpoint loads normally again.
+            self.assertIsInstance(AutoTokenizer.from_pretrained(tmpdirname), Florence2Tokenizer)
 
 
 if __name__ == "__main__":

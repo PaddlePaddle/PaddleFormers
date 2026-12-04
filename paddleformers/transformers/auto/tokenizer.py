@@ -320,7 +320,14 @@ class AutoTokenizer(hf.AutoTokenizer):
                 tokenizer_auto_map is None
                 and getattr(config, "model_type", None) in PADDLEFORMERS_TOKENIZER_MAPPING_NAMES
             ):
-                tokenizer_class = tokenizer_class_from_name(PADDLEFORMERS_TOKENIZER_MAPPING_NAMES[config.model_type])
+                tokenizer_class_name = PADDLEFORMERS_TOKENIZER_MAPPING_NAMES[config.model_type]
+                tokenizer_class = tokenizer_class_from_name(tokenizer_class_name)
+                if tokenizer_class is None:
+                    # Falling through would load a tokenizer without what this mapping is there to provide.
+                    raise ValueError(
+                        f"Tokenizer class {tokenizer_class_name} registered for model type `{config.model_type}` "
+                        "is not currently imported."
+                    )
                 return tokenizer_class.from_pretrained(pretrained_model_name_or_path, *inputs, **kwargs)
 
         if config:
