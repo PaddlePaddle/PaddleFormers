@@ -1,0 +1,11 @@
+{
+  "scope": "Local numerical alignment checks and descriptive loss statistics; not an automatic convergence verdict",
+  "initial_logits_atol": 0.0001,
+  "first20_loss_atol": 0.001,
+  "gradient_sample_atol": 0.001,
+  "convergence": {
+    "minimum_steps": 1000,
+    "tail_mae_absolute_floor": 0.001,
+    "tail_mae_relative": 0.05
+  }
+}

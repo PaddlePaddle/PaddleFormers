@@ -65,6 +65,7 @@ IMAGE_PROCESSOR_MAPPING_NAMES.update(
         "glm_ocr": ("Glm46VImageProcessor"),
         "molmo": ("MolmoImageProcessor"),
         "paligemma": ("PaliGemmaImageProcessor"),
+        "lfm2_vl": ("Lfm2VlImageProcessor"),
         "internvl_chat": ("InternVLImageProcessor"),
         "intern_vit_6b": ("InternVLImageProcessor"),
     }

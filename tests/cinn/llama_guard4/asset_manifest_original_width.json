@@ -1,0 +1,62 @@
+{
+  "model": "Llama-Guard-4",
+  "variant": "original-width two-text-layer and two-vision-layer FP32 reduced-depth checkpoint",
+  "source_revision": "c0318f0d719e2ff7e989eb7fec0c5484f90d1871",
+  "text_layers": 2,
+  "vision_layers": 2,
+  "text_hidden_size": 5120,
+  "vision_hidden_size": 1408,
+  "vocab_size": 202048,
+  "checkpoint_dtype": "float32",
+  "compute_dtype": "float32",
+  "files": [
+    {
+      "kind": "weight",
+      "file": "initial.pdparams",
+      "bytes": 10226267175,
+      "sha256": "fa96352ecf4a695e3025f81253fe70550fe7164a9cba751d3df6c183360aa10b"
+    },
+    {
+      "kind": "weight",
+      "file": "inference.pdparams",
+      "bytes": 10226267175,
+      "sha256": "fa96352ecf4a695e3025f81253fe70550fe7164a9cba751d3df6c183360aa10b"
+    },
+    {
+      "kind": "asset",
+      "file": "assets/chat_template.jinja",
+      "bytes": 3532,
+      "sha256": "40782d45db7ce0d96b0b2595c698e47603e2d459b0390f5025d974c861c53e3b"
+    },
+    {
+      "kind": "asset",
+      "file": "assets/config.json",
+      "bytes": 3141,
+      "sha256": "da749bd2504825aff17129059ec331a29f31275fafb3c76def0d85ac95ab3a61"
+    },
+    {
+      "kind": "asset",
+      "file": "assets/tokenizer.json",
+      "bytes": 27948580,
+      "sha256": "22e009b4fcb58eddbabf347e71b9881ea1e6eb72d44e5ea9477c7587df68fd8d"
+    },
+    {
+      "kind": "asset",
+      "file": "assets/tokenizer_config.json",
+      "bytes": 231951,
+      "sha256": "0ae4529298fd6d9c1c316571ade3179343d208d47072cc3fac3cb37bcff21aa6"
+    },
+    {
+      "kind": "asset",
+      "file": "data/images24.npz",
+      "bytes": 57150,
+      "sha256": "6f46a7a5555ebe4c1c53090a13b9dcb1e8c3cdb8e9ae9973ec4b079ee1348317"
+    },
+    {
+      "kind": "asset",
+      "file": "data/images_manifest.json",
+      "bytes": 252,
+      "sha256": "4f236a373e1216db45e3e1fc095326ab24b46fb27d82662de386fad3f9f3c81d"
+    }
+  ]
+}
