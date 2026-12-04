@@ -259,6 +259,14 @@ import_structure = {
     "kimi_k2.configuration": ["KimiK2Config"],
     "kimi_k2.modeling": ["KimiK2ForCausalLM", "KimiK2ForCausalLMPipe"],
     "kimi_k2.tokenizer": ["KimiK2TikTokenTokenizer"],
+    "minicpm4.configuration": ["MiniCPM4Config"],
+    "minicpm4.modeling": [
+        "MiniCPM4DecoderLayer",
+        "MiniCPM4Model",
+        "MiniCPM4ForCausalLM",
+        "MiniCPM4ForCausalLMPipe",
+        "MiniCPM4ForSequenceClassification",
+    ],
     "kimi_k3.configuration": [
         "KimiK3Config",
         "KimiK3TextConfig",
@@ -428,6 +436,13 @@ import_structure = {
     "ernie4_5": ["Ernie4_5DecoderLayer", "Ernie4_5Model", "Ernie4_5_ForCausalLM"],
     "ernie4_5_moe": ["Ernie4_5_MoeDecoderLayer", "Ernie4_5_MoeModel", "Ernie4_5_MoeForCausalLM"],
     "ernie4_5_moe_vl": [],
+    "minicpm4": [
+        "MiniCPM4DecoderLayer",
+        "MiniCPM4Model",
+        "MiniCPM4ForCausalLM",
+        "MiniCPM4ForCausalLMPipe",
+        "MiniCPM4ForSequenceClassification",
+    ],
     "paddleocr_vl": [],
     "qwen2_5_vl": [],
     "qwen3_vl": [],
@@ -635,6 +650,7 @@ if TYPE_CHECKING:
     from .ernie4_5_moe_vl import *
     from .kimi_k25 import *
     from .kimi_k2 import *
+    from .minicpm4 import *
     from .kimi_k3 import *
     from .paddleocr_vl import *
     from .llama import *
