@@ -67,6 +67,7 @@ PROCESSOR_MAPPING_NAMES = OrderedDict(
         ("pixtral", "PixtralProcessor"),
         ("molmo", "MolmoProcessor"),
         ("paligemma2", "PaliGemmaProcessor"),
+        ("lfm2_vl", "Lfm2VlProcessor"),
     ]
 )
 

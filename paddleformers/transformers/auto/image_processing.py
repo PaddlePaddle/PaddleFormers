@@ -67,6 +67,7 @@ IMAGE_PROCESSOR_MAPPING_NAMES.update(
         "pixtral": ("PixtralImageProcessor",),
         "molmo": ("MolmoImageProcessor"),
         "paligemma": ("PaliGemmaImageProcessor"),
+        "lfm2_vl": ("Lfm2VlImageProcessor"),
     }
 )
 
