@@ -30,6 +30,18 @@ from tests.cinn.mistral3_pixtral.compare_results import (
 
 
 class CompareResultsTest(unittest.TestCase):
+    def test_compiler_policy_and_metadata_representation_must_match(self):
+        for key in ("compiler_policy", "image_sizes_representation"):
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.fixture(root)
+                path = root / "cinn-infer/result.json"
+                meta = json.loads(path.read_text())
+                meta[key] = "different"
+                path.write_text(json.dumps(meta))
+                with self.assertRaisesRegex(ValueError, key):
+                    compare(root)
+
     def fixture(self, root, steps=20):
         for mode in ("dynamic", "cinn"):
             for task in ("train", "infer"):

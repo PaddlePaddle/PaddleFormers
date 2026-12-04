@@ -50,8 +50,26 @@ class DeliveryTest(unittest.TestCase):
         ]
         args = runner["parse_args"](argv)
         self.assertGreater(args.steps, args.warmup)
+        self.assertEqual(args.fuse_parallel_matmul, "off")
+        self.assertEqual(runner["parse_args"](argv + ["--fuse-parallel-matmul", "on"]).fuse_parallel_matmul, "on")
         with self.assertRaises(SystemExit):
             runner["parse_args"](argv + ["--steps", "20", "--warmup", "50"])
+
+    def test_image_sizes_remain_host_metadata(self):
+        sample = [np.array([index], dtype="int64") for index in range(5)]
+        sample[3] = np.array([[224, 224], [112, 224]], dtype="int64")
+        copied = []
+
+        def to_tensor(value):
+            copied.append(value)
+            return value.copy()
+
+        prepared = runner["prepare_device_sample"](sample, to_tensor)
+        self.assertEqual(prepared[3], ((224, 224), (112, 224)))
+        self.assertEqual(len(copied), 4)
+        self.assertTrue(all(value is not sample[3] for value in copied))
+        for original, value in zip(sample, prepared):
+            np.testing.assert_array_equal(original, value)
 
     def test_data_reconstruction_assets_are_shipped(self):
         self.assertTrue((ROOT / "prepare_data.py").is_file())

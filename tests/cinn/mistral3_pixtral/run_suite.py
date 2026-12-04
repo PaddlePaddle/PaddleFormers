@@ -97,6 +97,8 @@ def main():
                                 "precision",
                                 "acceptance_sha256",
                                 "shell_sha256",
+                                "compiler_policy",
+                                "image_sizes_representation",
                             )
                         }
                     )

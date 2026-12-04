@@ -24,6 +24,14 @@
 配置对象的纯 Python `get` 访问使用实例级 `not_to_static`，不改变模型张量运算。
 SOT 自动分图不等于所有算子进入一个静态大图。日志必须出现真实 CINN 编译标记。
 
+当前入口默认关闭 `FLAGS_enable_fuse_parallel_matmul_pass`，其他 CINN 编译仍启用。
+原因是该 pass 在每步合并文本 MLP 的 gate/up 权重时产生约 1.25 GiB 的 concat 输出，
+额外的数据搬运可能抵消融合收益；保留公共 MLP 实现、参数布局和计算语义。
+可设置 `CINN_FUSE_PARALLEL_MATMUL=on`（Python 参数 `--fuse-parallel-matmul on`）
+复测框架默认策略。实际开关写入 `run.json`，比较时要求两端策略相同。
+两端均保留处理器产出的 `image_sizes` 为 CPU 尺寸元数据，避免 GPU→CPU 往返；
+图像、token、标签和输入哈希不变。不据此保证在所有硬件上加速。
+
 权重是复现框架测试的随机初始权重，不是预训练权重，也不是训练后的最终权重。
 训练、推理、动态图和 CINN 四种运行均加载同一份 `initial.pdparams`。
 本入口不保存最终权重或优化器断点；不支持 RESUME，不覆盖已有结果。
@@ -120,7 +128,10 @@ batch=1 时训练 FPS = `1000 / step 耗时(ms)`，并非 tokens/s。
 原始 loss 对比图 `loss_raw.png`，以及性能汇总 `status.json`。
 短测通过不代表长程收敛；历史分层编译数据不作为本入口的新验收结果。
 
-## 单轮参考结果（2026-12-02）
+## 历史单轮参考结果（2026-12-02）
+
+以下历史数据使用 parallel-matmul fusion 开启、GPU image_sizes 的旧入口；
+不代表当前默认策略的性能，修改编译策略后须在同一环境重新配对测量。
 
 上述 V100S 环境，动态图与 CINN 各完成 1000 步训练和 150 次独立推理。
 下表均取各自 step 50–149 的耗时中位数，非多轮平均；不据此宣称统计显著性。

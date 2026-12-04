@@ -41,6 +41,8 @@ IDENTITY_KEYS = [
     "steps",
     "warmup",
     "boundary",
+    "compiler_policy",
+    "image_sizes_representation",
 ]
 
 

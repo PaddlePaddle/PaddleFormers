@@ -36,7 +36,7 @@ run_task() {
     [[ ! -e "$output" ]] || { echo "Refusing to overwrite $output" >&2; exit 3; }
     local args=(--mode "$MODE" --task "$task" --output "$output"
         --checkpoint-dir "$CHECKPOINT_DIR" --resource-dir "$CINN_RESOURCE_DIR"
-        --warmup "${WARMUP:-50}")
+        --warmup "${WARMUP:-50}" --fuse-parallel-matmul "${CINN_FUSE_PARALLEL_MATMUL:-off}")
     if [[ "$task" = infer ]]; then
         args+=(--steps "${INFER_STEPS:-150}")
     else

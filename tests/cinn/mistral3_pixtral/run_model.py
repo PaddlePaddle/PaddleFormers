@@ -35,12 +35,28 @@ def parse_args(argv=None):
     parser.add_argument("--warmup", type=int, default=50)
     parser.add_argument("--checkpoint-dir", type=Path, required=True)
     parser.add_argument("--resource-dir", type=Path, required=True)
+    parser.add_argument(
+        "--fuse-parallel-matmul",
+        choices=("on", "off"),
+        default="off",
+        help="CINN parallel-matmul fusion; off avoids concatenating large trainable MLP weights each step",
+    )
     args = parser.parse_args(argv)
     if args.steps <= 0 or args.warmup < 0:
         parser.error("steps must be positive; warmup must be nonnegative")
     if args.steps <= max(args.warmup, 1 if args.task == "train" else 0):
         parser.error("steps must include timing after warmup and first-step gradient diagnostics")
     return args
+
+
+def prepare_device_sample(sample, to_tensor):
+    # Sizes are CPU metadata already produced by the image processor. Moving
+    # them to the GPU only to call numpy().tolist() in the model synchronizes
+    # the device. Keep identical values on the host in BOTH comparison modes.
+    return tuple(
+        tuple((int(height), int(width)) for height, width in value) if index == 3 else to_tensor(value)
+        for index, value in enumerate(sample)
+    )
 
 
 def main():
@@ -52,6 +68,7 @@ def main():
     os.environ["NVIDIA_TF32_OVERRIDE"] = "0"
     os.environ["FLAGS_use_cinn"] = "true" if args.mode == "cinn" else "false"
     os.environ["ENABLE_CINN_IN_DY2ST"] = "1" if args.mode == "cinn" else "0"
+    os.environ["FLAGS_enable_fuse_parallel_matmul_pass"] = "true" if args.fuse_parallel_matmul == "on" else "false"
     repo = Path(__file__).resolve().parents[3]
     sys.path.insert(0, str(repo))
     import numpy as np
@@ -80,6 +97,9 @@ def main():
     from paddleformers.transformers.pixtral.processor import PixtralProcessor
     from tests.cinn.checkpoint_utils import strict_set_state_dict
 
+    compiler_policy = paddle.get_flags(["FLAGS_enable_fuse_parallel_matmul_pass"])
+    if compiler_policy["FLAGS_enable_fuse_parallel_matmul_pass"] != (args.fuse_parallel_matmul == "on"):
+        raise RuntimeError("Paddle did not apply the requested parallel-matmul fusion policy")
     verify_assets(args.checkpoint_dir, args.resource_dir)
     raw = json.loads((args.checkpoint_dir / "config.json").read_text())
     validate_config(raw)
@@ -162,7 +182,7 @@ def main():
         if args.task == "train"
         else None
     )
-    samples = [tuple(paddle.to_tensor(value) for value in sample) for sample in samples]
+    samples = [prepare_device_sample(sample, paddle.to_tensor) for sample in samples]
     entry = Path(__file__).parent
     metadata = dict(
         mode=args.mode,
@@ -204,6 +224,8 @@ def main():
         training_samples=20,
         initialization="shared random depth-only checkpoint; NOT pretrained",
         boundary="whole model SOT; automatic graph breaks; no manually selected layers or operator blacklist",
+        compiler_policy=compiler_policy,
+        image_sizes_representation="CPU tuple of (height, width); identical values in both modes",
         gradient_clear_policy="clear_grad(set_to_zero=False), both modes",
         inference_scope="fixed image/text forward; initial weights; no cache or generation",
         label_policy="explicit next-token; prompt/image/padding ignored",
