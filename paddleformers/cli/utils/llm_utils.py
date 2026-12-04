@@ -483,6 +483,22 @@ def get_lora_target_modules(model):
             "model.multi_modal_projector.*linear_1.*",
             "model.multi_modal_projector.*linear_2.*",
         ]
+    elif model.config.model_type == "florence2":
+        # The projector (image_projection) is a plain parameter, not a Linear layer.
+        target_modules = [
+            # Language Model (BART encoder-decoder)
+            "language_model.*q_proj.*",
+            "language_model.*k_proj.*",
+            "language_model.*v_proj.*",
+            "language_model.*out_proj.*",
+            "language_model.*fc1.*",
+            "language_model.*fc2.*",
+            # Vision Encoder (DaViT)
+            "vision_tower.*qkv.*",
+            "vision_tower.*fn.proj.*",
+            "vision_tower.*fc1.*",
+            "vision_tower.*fc2.*",
+        ]
     elif model.config.model_type == "paddleocr_vl":
         target_modules = [
             # Language Model

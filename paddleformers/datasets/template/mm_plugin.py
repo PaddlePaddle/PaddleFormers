@@ -632,6 +632,38 @@ class AyaVisionPlugin(BasePlugin):
 
 
 @dataclass
+class Florence2Plugin(BasePlugin):
+    @override
+    def process_messages(
+        self,
+        messages,
+        images,
+        videos,
+        audios,
+        mm_inputs,
+        processor,
+    ):
+        self._validate_input(processor, images, videos, audios)
+        self._validate_messages(messages, images, videos, audios)
+        if videos or audios:
+            raise ValueError("Florence-2 only supports image inputs.")
+        if len(images) != 1:
+            raise ValueError("Florence-2 supports exactly one image per prompt.")
+        if [message["role"] for message in messages] != ["user", "assistant"]:
+            raise ValueError("Florence-2 only supports single-turn samples (one user and one assistant message).")
+        if not hasattr(processor, "construct_prompts"):
+            raise ValueError("Florence-2 template requires a Florence2Processor to build task prompts.")
+
+        messages = deepcopy(messages)
+        for message in messages:
+            content = message["content"].replace(IMAGE_PLACEHOLDER, "").strip()
+            if message["role"] == "user":
+                content = processor.construct_prompts([content])[0]
+            message["content"] = content
+        return messages
+
+
+@dataclass
 class PaddleOCRVLPlugin(BasePlugin):
     image_bos_token: str = "<|IMAGE_START|>"
     image_eos_token: str = "<|IMAGE_END|>"
@@ -1959,6 +1991,7 @@ class KimiK3Plugin(BasePlugin):
 
 PLUGINS = {
     "base": BasePlugin,
+    "florence2": Florence2Plugin,
     "lfm2_vl": Lfm2VlPlugin,
     "phi4_multimodal": Phi4MultimodalPlugin,
     "ernie_vl": ErnieVLPlugin,

@@ -815,6 +815,18 @@ register_template(
     mm_plugin=get_mm_plugin(name="paddleocr_vl", image_token="<|IMAGE_PLACEHOLDER|>"),
 )
 
+# Florence-2 (BART): encoder source is "<s>prompt</s>" and decoder target is "<s>response</s>",
+# matching Florence2Processor and the HF/ms-swift training format.
+register_template(
+    name="florence2",
+    format_user=StringFormatter(slots=["{{content}}", {"eos_token"}]),
+    format_assistant=StringFormatter(slots=[{"bos_token"}, "{{content}}"]),
+    format_system=StringFormatter(slots=["{{content}}"]),
+    format_prefix=EmptyFormatter(slots=[{"bos_token"}]),
+    suffix=["</s>"],
+    mm_plugin=get_mm_plugin(name="florence2", image_token="<image>"),
+)
+
 register_template(
     name="aya_vision",
     format_user=StringFormatter(

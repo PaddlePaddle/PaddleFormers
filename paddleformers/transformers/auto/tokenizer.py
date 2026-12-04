@@ -49,6 +49,12 @@ from ...utils.download import DownloadSource, resolve_file_path
 from ...utils.log import logger
 from ..tokenizer_utils import PaddleTokenizerMixin
 
+# PaddleFormers tokenizers used when a checkpoint's tokenizer_config.json names no tokenizer class.
+# Florence-2 checkpoints ship an incomplete BART tokenizer; Florence2Tokenizer adds the missing task tokens.
+PADDLEFORMERS_TOKENIZER_MAPPING_NAMES = {
+    "florence2": "Florence2Tokenizer",
+}
+
 
 def get_paddleformers_tokenizer_config(
     pretrained_model_name_or_path: Union[str, os.PathLike],
@@ -306,9 +312,23 @@ class AutoTokenizer(hf.AutoTokenizer):
                 except Exception:
                     config = PretrainedConfig.from_pretrained(pretrained_model_name_or_path, **kwargs)
 
-            tokenizer_config_class = config.tokenizer_class
+            tokenizer_config_class = getattr(config, "tokenizer_class", None)
             if hasattr(config, "auto_map") and "AutoTokenizer" in config.auto_map:
                 tokenizer_auto_map = config.auto_map["AutoTokenizer"]
+
+            if (
+                tokenizer_auto_map is None
+                and getattr(config, "model_type", None) in PADDLEFORMERS_TOKENIZER_MAPPING_NAMES
+            ):
+                tokenizer_class_name = PADDLEFORMERS_TOKENIZER_MAPPING_NAMES[config.model_type]
+                tokenizer_class = tokenizer_class_from_name(tokenizer_class_name)
+                if tokenizer_class is None:
+                    # Falling through would load a tokenizer without what this mapping is there to provide.
+                    raise ValueError(
+                        f"Tokenizer class {tokenizer_class_name} registered for model type `{config.model_type}` "
+                        "is not currently imported."
+                    )
+                return tokenizer_class.from_pretrained(pretrained_model_name_or_path, *inputs, **kwargs)
 
         if config:
             config_model_type = config.get("model_type", None)

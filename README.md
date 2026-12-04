@@ -172,7 +172,7 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     </tr>
     <!-- VLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="8" style="vertical-align: top;">VLM</td>
+      <td rowspan="10" style="vertical-align: top;">VLM</td>
       <td>LFM2-VL</td>
       <td>LiquidAI/LFM2.5-VL-450M</td>
       <td>lfm2_vl</td>
@@ -206,6 +206,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>Molmo</td>
       <td>allenai/Molmo-7B-D-0924、allenai/Molmo-7B-O-0924、allenai/Molmo-72B-0924</td>
       <td>molmo</td>
+    </tr>
+    <tr>
+      <td>Florence-2</td>
+      <td>microsoft/Florence-2-base</td>
+      <td>florence2</td>
     </tr>
     <tr>
       <td>Qwen2.5-VL</td>
