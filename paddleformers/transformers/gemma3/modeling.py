@@ -76,6 +76,8 @@ def _convert_hf_vision_tensor(target_key: str, tensor: paddle.Tensor) -> paddle.
 
 def _use_high_precision_cublas_for_fp32(tensor: paddle.Tensor) -> None:
     """Match Torch's default FP32 GEMM policy before multimodal computation."""
+    if not paddle.in_dynamic_mode():
+        return
     if tensor.dtype != paddle.float32 or not tensor.place.is_gpu_place():
         return
 
@@ -487,6 +489,7 @@ class Gemma3PreTrainedModel(PretrainedModel):
                 model_prefix=f"{model_prefix}language_model.",
                 include_lm_head=cls.__name__ != "Gemma3Model",
                 source_prefix="language_model.",
+                max_layer_id=config.text_config.num_hidden_layers,
             )
             target_state_dict = model.state_dict()
             for hf_key, tensor in _iter_hf_tensors(pretrained_model_name_or_path):
@@ -623,12 +626,13 @@ class Gemma3Model(Gemma3PreTrainedModel):
         else:
             special_image_mask = input_ids == self.config.image_token_index
 
-        n_image_tokens = int(special_image_mask.astype("int64").sum().item())
-        n_image_features = int(image_features.shape[0] * image_features.shape[1])
-        if n_image_tokens != n_image_features:
-            raise ValueError(
-                f"Image features and image tokens do not match, tokens: {n_image_tokens}, features: {n_image_features}"
-            )
+        if paddle.in_dynamic_mode():
+            n_image_tokens = int(special_image_mask.astype("int64").sum().item())
+            n_image_features = int(image_features.shape[0] * image_features.shape[1])
+            if n_image_tokens != n_image_features:
+                raise ValueError(
+                    f"Image features and image tokens do not match, tokens: {n_image_tokens}, features: {n_image_features}"
+                )
         return special_image_mask.unsqueeze(-1).expand_as(inputs_embeds)
 
     def forward(

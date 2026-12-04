@@ -72,18 +72,9 @@ def _make_sliding_window_mask(input_shape, past_key_values_length=0, window_size
     # Total sequence length = historical sequence length + current sequence length (for generating complete mask)
     total_length = past_key_values_length + seq_length
 
-    # Initialize mask with all False values
-    mask = paddle.zeros((seq_length, total_length), dtype=paddle.bool)
-
-    for i in range(seq_length):
-        # Absolute position of current location in the total sequence (including historical sequence)
-        current_pos = past_key_values_length + i
-        # Window start position: max(0, current position - window size + 1)
-        start = max(0, current_pos - window_size + 1)
-        # Window end position: current position (causal mask restriction, cannot exceed self)
-        end = current_pos + 1  # Slice is left closed and right open, so+1
-        # Mark window range as True (allow attention)
-        mask[i, start:end] = True
+    query_positions = paddle.arange(past_key_values_length, total_length, dtype="int64").unsqueeze(-1)
+    key_positions = paddle.arange(total_length, dtype="int64").unsqueeze(0)
+    mask = (key_positions <= query_positions) & (key_positions > query_positions - window_size)
 
     # Expand dimensions to [bsz, 1, tgt_seq_len, src_seq_len]
     mask = mask.unsqueeze(0).unsqueeze(0)
@@ -386,6 +377,14 @@ class GenerationMixin(object):
     def _prepare_decoder_attention_mask(
         attention_mask, input_shape, past_key_values_length, dtype, sliding_window_size=None, **kwargs
     ):
+        if dtype == paddle.float16:
+            dtype_min = -65504.0
+        elif dtype == paddle.bfloat16:
+            dtype_min = -3.3895313892515355e38
+        elif dtype == paddle.float32:
+            dtype_min = -3.4028234663852886e38
+        else:
+            dtype_min = -1.7976931348623157e308
         # Step 1: Process input mask to generate basic expanded mask
         if attention_mask is not None:
             # [bsz, seq_len] -> [bsz, 1, tgt_seq_len, src_seq_len]
@@ -447,19 +446,19 @@ class GenerationMixin(object):
         # Step 2: Convert boolean mask to numerical mask (adapt to different devices)
         if get_env_device() in ["npu", "mlu", "intel_hpu"]:
             x = paddle.to_tensor(0.0, dtype="float32")
-            y = paddle.to_tensor(paddle.finfo(dtype).min, dtype="float32")
+            y = paddle.to_tensor(dtype_min, dtype="float32")
             expanded_attn_mask = paddle.where(expanded_attn_mask.cast("bool"), x, y).astype(dtype)
         elif get_env_device() == "xpu":
             x = paddle.to_tensor(0.0, dtype="float32")
             y = paddle.to_tensor(-1.7005809656952787e38, dtype="float32")
             expanded_attn_mask = paddle.where(expanded_attn_mask.cast("bool"), x, y)
         elif get_env_device() == "gcu":
-            min_val = paddle.finfo(dtype).min
+            min_val = dtype_min
             x = paddle.to_tensor(0.0, dtype=dtype)
             y = paddle.to_tensor(min_val, dtype=dtype)
             expanded_attn_mask = paddle.where(expanded_attn_mask.cast("bool"), x, y).astype(dtype)
         else:
-            expanded_attn_mask = paddle.where(expanded_attn_mask.cast("bool"), 0.0, paddle.finfo(dtype).min)
+            expanded_attn_mask = paddle.where(expanded_attn_mask.cast("bool"), 0.0, dtype_min)
             expanded_attn_mask = expanded_attn_mask.astype(dtype)
         return expanded_attn_mask
 
