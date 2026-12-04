@@ -1112,6 +1112,8 @@ register_template(
     name="hunyuan",
     format_user=StringFormatter(slots=["<｜hy_User｜>{{content}}<｜hy_Assistant｜>"]),
     format_assistant=StringFormatter(slots=["{{content}}", {"eos_token"}]),
+    # The official chat template closes the system prompt with <｜hy_place▁holder▁no▁3｜>.
+    format_system=StringFormatter(slots=["{{content}}<｜hy_place▁holder▁no▁3｜>"]),
     format_prefix=EmptyFormatter(slots=[{"bos_token"}]),
     # ``format_assistant`` already emits the EOS inline, so the dataset must
     # not append a dynamic EOS on top of it.
