@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import tempfile
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -76,6 +77,21 @@ def test_native_config_and_auto_registration():
     assert loaded.text_config.hidden_size == 32
     assert isinstance(AutoModel.from_config(loaded), FastVlmModel)
     assert isinstance(AutoModelForConditionalGeneration.from_config(loaded), FastVlmForConditionalGeneration)
+
+
+def test_sft_parallel_metadata_applies_to_text_config():
+    from paddleformers.transformers.configuration_utils import LlmMetaConfig
+
+    c = config()
+    args = SimpleNamespace(tensor_model_parallel_size=2, sequence_parallel=True)
+    # SFT applies the same metadata to the composite config and its text config.
+    # This checks configuration propagation, not multi-rank training correctness.
+    LlmMetaConfig.set_llm_config(c, args)
+    LlmMetaConfig.set_llm_config(c.text_config, args)
+    for target in (c, c.text_config):
+        assert target.tensor_model_parallel_size == 2
+        assert target.sequence_parallel is True
+    assert c.vision_config.tensor_model_parallel_size == 1
 
 
 def test_native_vision_features_bypass_classification_head():
@@ -181,7 +197,20 @@ def test_native_hf_format_roundtrip(tied, bias):
     model = FastVlmForConditionalGeneration(config(tied, bias)).eval()
     with tempfile.TemporaryDirectory() as directory:
         model.save_pretrained(directory, save_checkpoint_format="flex_checkpoint")
-        loaded = FastVlmForConditionalGeneration.from_pretrained(directory, load_checkpoint_format="flex_checkpoint")
+        # Default flex loading uses AOA/sharded state, not legacy TP mappings.
+        # Keep the real checkpoint I/O; this remains a single-device regression.
+        with (
+            patch.object(
+                FastVlmForConditionalGeneration,
+                "_get_tensor_parallel_mappings",
+                side_effect=AssertionError("flex_checkpoint must not use legacy TP mappings"),
+            ),
+            patch.object(paddle.distributed, "load_state_dict", wraps=paddle.distributed.load_state_dict) as load,
+        ):
+            loaded = FastVlmForConditionalGeneration.from_pretrained(directory)
+        load.assert_called_once()
+        assert load.call_args.kwargs["safetensors"] is True
+        assert load.call_args.kwargs["aoa_config"]["aoa_statements"]
     assert set(loaded.state_dict()) == set(model.state_dict())
     for key, value in model.state_dict().items():
         np.testing.assert_array_equal(loaded.state_dict()[key].numpy(), value.numpy())
