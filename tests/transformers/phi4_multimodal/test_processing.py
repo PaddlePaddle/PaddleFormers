@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import importlib
 import json
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+from PIL import Image
 
 from paddleformers.transformers.feature_extraction_utils import FEATURE_EXTRACTOR_NAME
 from paddleformers.transformers.phi4_multimodal.feature_extraction import (
@@ -32,6 +34,41 @@ from paddleformers.transformers.phi4_multimodal.processor import Phi4MultimodalP
 
 
 class Phi4MultimodalProcessorTest(unittest.TestCase):
+    def test_plugin_accepts_pil_and_paths_with_the_same_pixel_budget(self):
+        from paddleformers.datasets.template.mm_plugin import Phi4MultimodalPlugin
+
+        image_processor = Phi4MultimodalImageProcessor(size={"height": 28, "width": 28}, patch_size=14, dynamic_hd=4)
+        processor = SimpleNamespace(image_processor=image_processor, image_max_pixels=256, image_min_pixels=64)
+        plugin = Phi4MultimodalPlugin(image_token="IMG", video_token=None, audio_token=None)
+        for mode in ("RGB", "L", "RGBA"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                image = Image.new(mode, (16, 32), 64)
+                original_pixels = image.tobytes()
+                path = str(Path(directory) / "image.png")
+                image.save(path)
+                with (
+                    patch.object(plugin, "_img_download", wraps=plugin._img_download) as download,
+                    patch.object(plugin, "_regularize_images", wraps=plugin._regularize_images) as regularize,
+                ):
+                    from_pil = plugin.get_mm_inputs([image], [], [], processor)
+                    download.assert_not_called()
+                    from_path = plugin.get_mm_inputs([path], [], [], processor)
+                    download.assert_called_once_with(path)
+                    self.assertEqual(regularize.call_count, 2)
+                    for call in regularize.call_args_list:
+                        self.assertEqual(call.kwargs, dict(image_max_pixels=256, image_min_pixels=64))
+                self.assertEqual(set(from_pil), set(from_path))
+                for key in from_pil:
+                    np.testing.assert_array_equal(from_pil[key].numpy(), from_path[key].numpy(), err_msg=key)
+                resized = plugin._preprocess_image(image, image_max_pixels=256, image_min_pixels=64)
+                expected = image_processor([resized], return_tensors="pd")
+                np.testing.assert_array_equal(
+                    from_pil["image_pixel_values"].numpy(), expected["image_pixel_values"].numpy()
+                )
+                self.assertEqual(resized.size, (11, 22))
+                self.assertEqual(image.mode, mode)
+                self.assertEqual(image.tobytes(), original_pixels)
+
     def test_shifted_labels_preserve_text_after_image(self):
         from paddleformers.datasets.template.mm_plugin import BasePlugin
 
@@ -91,8 +128,10 @@ class Phi4MultimodalProcessorTest(unittest.TestCase):
             processor.feature_extractor = feature_extractor
             processor.tokenizer = tokenizer
 
-        with patch(
-            "paddleformers.transformers.phi4_multimodal.processor.ProcessorMixin.__init__",
+        processor_module = importlib.import_module(Phi4MultimodalProcessor.__module__)
+        with patch.object(
+            processor_module.ProcessorMixin,
+            "__init__",
             new=fake_processor_init,
         ):
             processor = Phi4MultimodalProcessor(
@@ -107,6 +146,9 @@ class Phi4MultimodalProcessorTest(unittest.TestCase):
         self.assertEqual(processor.audio_token_id, 200011)
 
     def test_get_arguments_resolves_remote_subfolder_config(self):
+        from paddleformers.transformers import AutoTokenizer
+
+        processor_module = importlib.import_module(Phi4MultimodalProcessor.__module__)
         with tempfile.TemporaryDirectory() as tmpdirname:
             config_path = Path(tmpdirname) / FEATURE_EXTRACTOR_NAME
             config_path.write_text(
@@ -123,12 +165,14 @@ class Phi4MultimodalProcessorTest(unittest.TestCase):
             tokenizer = MagicMock()
 
             with (
-                patch(
-                    "paddleformers.transformers.phi4_multimodal.processor.resolve_file_path",
+                patch.object(
+                    processor_module,
+                    "resolve_file_path",
                     return_value=str(config_path),
                 ) as resolve_mock,
-                patch(
-                    "paddleformers.transformers.auto.tokenizer.AutoTokenizer.from_pretrained",
+                patch.object(
+                    AutoTokenizer,
+                    "from_pretrained",
                     return_value=tokenizer,
                 ) as tokenizer_mock,
             ):
