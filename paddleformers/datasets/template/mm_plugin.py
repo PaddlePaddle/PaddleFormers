@@ -232,7 +232,7 @@ class MMPluginMixin:
         r"""Regularize images to avoid error. Including reading and pre-processing."""
         results = []
         for image in images:
-            image = self._img_download(image)
+            image = self._img_download(image) if isinstance(image, str) else image
             results.append(self._preprocess_image(image, **kwargs))
 
         return {"images": results}
@@ -421,14 +421,11 @@ class Phi4MultimodalPlugin(BasePlugin):
     def _get_mm_inputs(self, images, videos, audios, processor, **kwargs):
         mm_inputs = {}
         if len(images) != 0:
-            images = [
-                self._preprocess_image(
-                    self._img_download(image) if isinstance(image, str) else image,
-                    image_max_pixels=getattr(processor, "image_max_pixels", 768 * 768),
-                    image_min_pixels=getattr(processor, "image_min_pixels", 32 * 32),
-                )
-                for image in images
-            ]
+            images = self._regularize_images(
+                images,
+                image_max_pixels=getattr(processor, "image_max_pixels", 768 * 768),
+                image_min_pixels=getattr(processor, "image_min_pixels", 32 * 32),
+            )["images"]
             mm_inputs.update(processor.image_processor(images, return_tensors="pd"))
 
         if len(audios) != 0:
