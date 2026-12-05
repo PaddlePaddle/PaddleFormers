@@ -1,0 +1,70 @@
+[
+  {
+    "kind": "weight",
+    "file": "config.json",
+    "bytes": 1015,
+    "sha256": "57675fe69e81532e0e29a40166156663f8d512c37c92e61e88dd0f77324a2b2b",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/PaddleClas/FastVLM/media/cinn%2Ffastvlm%2Fnative_depth_fp32_20261202%2Fconfig.json?ref=d324177a4ff71c46afa606a1f70e8af90545751e"
+  },
+  {
+    "kind": "weight",
+    "file": "initial.pdparams",
+    "bytes": 1329978563,
+    "sha256": "6acf6ebaf07b6529cb20ef3773854fcfa80befb662abe38ba104f88421f280f4",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/PaddleClas/FastVLM/media/cinn%2Ffastvlm%2Fnative_depth_fp32_20261202%2Finitial.pdparams?ref=920bdc8b1fd2f1ceeb41544215c4960922f3d010"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/added_tokens.json",
+    "bytes": 80,
+    "sha256": "6a475432c61f8d6154d10d28c37671a36e5717daf3d15002a988968fee54a500",
+    "url": "https://huggingface.co/apple/FastVLM-0.5B/resolve/16375720c2d673fa583e57e9876afde27549c7d0/added_tokens.json"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/config.json",
+    "bytes": 1404,
+    "sha256": "67120725d74dc0aae329b4c8fae2d1310f5353f4a5ffbf2bbb87324cdc2be832",
+    "url": "https://huggingface.co/apple/FastVLM-0.5B/resolve/16375720c2d673fa583e57e9876afde27549c7d0/config.json"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/merges.txt",
+    "bytes": 1670344,
+    "sha256": "455e0caaa06abffc663e9282dfe71dde07fd1991eaf24146bf08793c4dba4497",
+    "url": "https://huggingface.co/apple/FastVLM-0.5B/resolve/16375720c2d673fa583e57e9876afde27549c7d0/merges.txt"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/special_tokens_map.json",
+    "bytes": 367,
+    "sha256": "f4f79e08d97f4d1c87f8d89264f525c8789da3b73b3bb55d1e12f692f41a7b1b",
+    "url": "https://huggingface.co/apple/FastVLM-0.5B/resolve/16375720c2d673fa583e57e9876afde27549c7d0/special_tokens_map.json"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/tokenizer_config.json",
+    "bytes": 1325,
+    "sha256": "b22566a5a31c085f6c4d4462edc352a65e394a052f434c0b64b34527eaeeed7c",
+    "url": "https://huggingface.co/apple/FastVLM-0.5B/resolve/16375720c2d673fa583e57e9876afde27549c7d0/tokenizer_config.json"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/vocab.json",
+    "bytes": 3383407,
+    "sha256": "87a257b04b17642a0688c98cd1df89c398bda4fee532d6f88b38a659ecb4ac8d",
+    "url": "https://huggingface.co/apple/FastVLM-0.5B/resolve/16375720c2d673fa583e57e9876afde27549c7d0/vocab.json"
+  },
+  {
+    "kind": "asset",
+    "file": "data/images24.npz",
+    "bytes": 3613374,
+    "sha256": "37ada9317bb4676633e6e4da9df5cdfd9c66e882fbcb2192cf95c405ffb2e3d5"
+  },
+  {
+    "kind": "asset",
+    "file": "data/images_manifest.json",
+    "bytes": 1655,
+    "sha256": "784f3ae0ed49f00e284557d2a21a6b92829e6963ccc0d32df47cbc2b0a467267"
+  }
+]
