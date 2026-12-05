@@ -8,7 +8,7 @@
 - 对照原 FastVLM-0.5B 宽度，文本 24→1 层；FastViT 五个 stage 深度 [2,12,24,4,2]→[1,1,1,1,1]。
 - 文本 hidden=896、FFN=4864、vocab=151936、Q/KV heads=14/2；视觉宽度 [96,192,384,768,1536]、输出 3072，均未缩减。
 - 196,356,416 个独立参数；共享随机初始 checkpoint 约 1.24 GiB（保存格式包含 tied embedding 的两个键），不是预训练或训练后权重。
-- 单张 V100S 32 GiB，FP32/eager、关闭 TF32，无 AMP/分布式；batch=1、seq=320、图片 1024×1024。
+- 单卡，历史记录为 V100S 32 GiB，A100 复核为 A100-PCIE-40GB；FP32/eager、关闭 TF32，无 AMP/分布式；batch=1、seq=320、图片 1024×1024。
 - 原生 LLaVA-style processor：CLIP resize/center crop，mean=0、std=1，图像 token=151646，共 256 个占位符。与旧 remote-code pad 处理器不同。
 - ImageNet 固定 20 图类别 ID＋EOS next-token 子集拟合；AdamW lr=2e-5、weight_decay=0.01、全参数训练。
 - 动态图不调用 to_static；CINN 对顶层显式 Tensor 参数入口调用 `to_static(full_graph=False, backend="CINN")`，由 SOT 自动分图，不手选层、不设算子黑名单。
@@ -80,7 +80,21 @@ Paddle 将 BatchNorm 的 running mean/variance 注册为 stop_gradient 参数；
 
 旧 tiny / legacy / 分层编译结果只作历史记录，不视作当前原生入口验收。
 
-## 2026-12-02 单轮记录
+## A100 单轮记录（2026-12-02）
+
+代码 `97d119e`，单张 A100-PCIE-40GB，沿用上述原宽度缩层配置、初始 checkpoint 和训练超参。
+两端各完成 1000 步训练和 150 次独立推理，以下从原始逐步日志取 step 50–149 中位数。
+
+| 推理动态图 ms | 推理 CINN ms | 推理吞吐提升 | 训练动态图 FPS | 训练 CINN FPS | 训练吞吐提升 |
+|---:|---:|---:|---:|---:|---:|
+| 19.5945 | 18.4831 | +6.01% | 14.7676 | 14.3087 | -3.11% |
+
+训练耗时 67.7157 → 69.8874 ms/step。本轮推理略快、训练略慢；单轮结果不说明统计显著性。
+保留原生 BatchNorm 和默认编译策略，不使用框架补丁、模型侧 BN 改写或额外 guard 调优。
+原始运行因当时额外的绝对 loss 门槛返回失败；此处仅记录性能，不改写原始状态，
+也不将后续短测或实验候选替换为本轮数据。
+
+## V100S 历史单轮记录（2026-12-02）
 
 以下为上述原生实现、原宽度缩层配置在 V100S 上的单轮实测，不使用旧 tiny / legacy 数据。
 训练和推理均取 step50–149 的耗时中位数；训练 FPS 按 batch=1 换算。
