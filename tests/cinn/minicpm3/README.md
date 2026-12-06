@@ -38,3 +38,11 @@ CUDA_VISIBLE_DEVICES=0 bash tests/cinn/minicpm3/infer.sh \
 若 MODEL_DIR 指向自有库中的原生 Paddle 权重，两条训练命令和推理命令均须追加 `--native-paddle`，使用 `convert_from_hf=False, load_checkpoint_format="legacy"`。默认命令仍按原始 HF 权重加载，以保留历史复现路径。
 
 统一的动态图 / CINN shell 入口、运行步骤及交付位置见 [run_model.md](run_model.md)。
+
+## AIStudio log filenames
+
+AIStudio rejects the `.log` suffix. As confirmed by the model publisher on 2026-12-06,
+upload each log with an extra `.txt`: `scripts/train_log/dy.log.txt`,
+`scripts/train_log/cinn.log.txt`, and `run.log.txt` for raw inference logs.
+Locally generated logs retain their original names and contents.
+The published `aistudio_file_mapping.json` records every renamed path.

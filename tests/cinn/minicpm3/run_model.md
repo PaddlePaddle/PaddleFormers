@@ -45,3 +45,11 @@ bash tests/cinn/minicpm3/run_model_cinn.sh
 - GitHub：本目录的脚本、说明及所需运行时代码；原始测试大文件不提交到 Git。
 - AIStudio：`script/readme.md`；`scripts/train_log/dy.log`、`cinn.log`；完整推理目录归档到 `scripts/infer_log/`。
 - 如运行缩层模型，另上传与该次运行匹配的配置及初始 checkpoint，并标注模型尺寸。
+
+## AIStudio log filenames
+
+AIStudio rejects the `.log` suffix. As confirmed by the model publisher on 2026-12-06,
+upload each log with an extra `.txt`: `scripts/train_log/dy.log.txt`,
+`scripts/train_log/cinn.log.txt`, and `run.log.txt` for raw inference logs.
+Locally generated logs retain their original names and contents.
+The published `aistudio_file_mapping.json` records every renamed path.
