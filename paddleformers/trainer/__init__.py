@@ -78,9 +78,11 @@ import_structure = {
         "StepFlexToken",
         "FP8QuantWeightCallback",
         "MoECorrectionBiasAdjustCallback",
+        "MoEQuantileBalancingCallback",
         "MoeExpertsGradScaleCallback",
         "MoEGateSpGradSyncCallBack",
         "GlobalRNGCallback",
+        "InternalMedicineCallback",
     ],
     "trainer_utils": [
         "get_last_checkpoint",
