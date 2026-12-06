@@ -43,7 +43,7 @@ bash tests/cinn/minicpm3/run_model_cinn.sh
 ## 交付位置
 
 - GitHub：本目录的脚本、说明及所需运行时代码；原始测试大文件不提交到 Git。
-- AIStudio：`script/readme.md`；`scripts/train_log/dy.log`、`cinn.log`；完整推理目录归档到 `scripts/infer_log/`。
+- AIStudio：`scripts/readme.md`；`scripts/train_log/dy.log`、`cinn.log`；完整推理目录归档到 `scripts/infer_log/`。
 - 如运行缩层模型，另上传与该次运行匹配的配置及初始 checkpoint，并标注模型尺寸。
 
 ## AIStudio log filenames

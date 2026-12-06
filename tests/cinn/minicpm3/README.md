@@ -31,7 +31,7 @@ CUDA_VISIBLE_DEVICES=0 bash tests/cinn/minicpm3/infer.sh \
   --seq-len 128 --runs 5 --warmup 2 --output output/minicpm3-infer
 ```
 
-推理目录保存 `input_ids.npy`、`dynamic/` 和 `cinn/` 的完整 logits、`run.log`、`result.json` 以及 `comparison.json`。对照阈值 rtol=atol=1e-4，并检查原始日志出现 CINN 编译标记。复制整个目录到 AIStudio `scripts/infer_log/`。本说明同时放到 AIStudio 的 `script/readme.md`。
+推理目录保存 `input_ids.npy`、`dynamic/` 和 `cinn/` 的完整 logits、`run.log`、`result.json` 以及 `comparison.json`。对照阈值 rtol=atol=1e-4，并检查原始日志出现 CINN 编译标记。复制整个目录到 AIStudio `scripts/infer_log/`。本说明同时放到 AIStudio 的 `scripts/readme.md`。
 
 用户确认原始模型空间51005属于他人；自有库应另建，包含转换后的完整 Paddle 权重、tokenizer、配置和上述交付文件。自有库创建及上传状态以交付清单为准，原始 HF `.bin` 不能直接称为原生 Paddle checkpoint。
 
