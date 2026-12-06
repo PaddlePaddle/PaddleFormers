@@ -77,6 +77,7 @@ MAPPING_NAMES = OrderedDict(
         ("Qwen3", "qwen3"),
         ("Qwen3Moe", "qwen3_moe"),
         ("Qwen3Next", "qwen3_next"),
+        ("FalconH1", "falcon_h1"),
         ("Qwen3VL", "qwen3_vl"),
         ("Qwen3VLMoe", "qwen3_vl_moe"),
         ("Qwen3_5Moe", "qwen3_5"),

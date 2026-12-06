@@ -1,0 +1,49 @@
+# Data: replace the repository's sample JSONL files with your text corpus.
+stage: PT
+dataset_type: map
+train_dataset_type: erniekit
+train_dataset_path: ./tests/fixtures/dummy/pt/train.jsonl
+train_dataset_prob: "1.0"
+eval_dataset_type: erniekit
+eval_dataset_path: ./tests/fixtures/dummy/pt/eval.jsonl
+eval_dataset_prob: "1.0"
+use_template: false
+packing: false
+padding_free: false
+max_seq_len: 128
+mix_strategy: concat
+
+model_name_or_path: ./weights/Falcon-H1-0.5B-Base
+_attn_implementation: eager
+use_attn_mask_startend_row_indices: false
+lora: true
+lora_rank: 8
+fine_tuning: lora
+use_cache: false
+
+do_train: true
+do_eval: false
+max_steps: 3
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 1
+learning_rate: 0.0001
+logging_steps: 1
+save_strategy: "no"
+report_to: []
+disable_tqdm: true
+output_dir: ./checkpoints/falcon-h1-pt-lora
+seed: 29
+
+tensor_model_parallel_size: 1
+pipeline_model_parallel_size: 1
+sequence_parallel: false
+recompute_granularity: full
+recompute_method: uniform
+recompute_num_layers: 1
+bf16: false
+fp16: false
+fp16_opt_level: O1
+amp_master_grad: false
+use_fused_head_and_loss_fn: false
+save_checkpoint_format: flex_checkpoint
+load_checkpoint_format: flex_checkpoint

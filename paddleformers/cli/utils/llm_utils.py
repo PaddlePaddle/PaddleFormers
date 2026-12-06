@@ -89,6 +89,12 @@ def get_lora_target_modules(model):
             ".*up_proj.*",
             ".*gate_up_fused_proj.*",
         ]
+    elif model.config.model_type == "falcon_h1":
+        target_modules = [
+            r"model.layers.*.self_attn.(q_proj|k_proj|v_proj|o_proj)",
+            r"model.layers.*.mamba.(in_proj|out_proj)",
+            r"model.layers.*.feed_forward.(gate_proj|up_proj|down_proj)",
+        ]
     elif model.config.model_type == "molmo":
         target_modules = [
             ".*q_proj.*",
