@@ -734,7 +734,18 @@ class GraniteMoeHybridEmbeddingPipe(EmbeddingPipe):
 class GraniteMoeHybridLMHeadPipe(LMHeadPipe):
     def forward(self, args):
         logits = super().forward(args)
-        return logits / self.config.logits_scaling
+        scaling = self.config.logits_scaling
+
+        if isinstance(logits, tuple):
+            hidden_states, weight, bias, transpose_y = logits
+            return (
+                hidden_states / scaling,
+                weight,
+                None if bias is None else bias / scaling,
+                transpose_y,
+            )
+
+        return logits / scaling
 
 
 class GraniteMoeHybridForCausalLMPipe(GeneralModelForCausalLMPipe):
@@ -751,6 +762,13 @@ class GraniteMoeHybridForCausalLMPipe(GeneralModelForCausalLMPipe):
     transpose_weight_keys = GraniteMoeHybridModel.transpose_weight_keys
     _gen_aoa_config = GraniteMoeHybridForCausalLM._gen_aoa_config
     _gen_inv_aoa_config = GraniteMoeHybridForCausalLM._gen_inv_aoa_config
+
+    def __init__(self, config: GraniteMoeHybridConfig, **kwargs):
+        if getattr(config, "position_embedding_type", "rope") != "rope":
+            # EmbeddingPipe has no per-model rotary switch; reuse this flag so it
+            # skips precomputing position embeddings when rope is disabled.
+            config.apply_rope_fusion = True
+        super().__init__(config, **kwargs)
 
 
 __all__ = [

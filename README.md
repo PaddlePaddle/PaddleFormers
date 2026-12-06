@@ -112,7 +112,7 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     </tr>
     <tr>
       <td>Granite 4</td>
-      <td>ibm-granite/granite-4.0-350m（granitemoehybrid 架构，当前仅支持 attention-only 配置）</td>
+      <td>ibm-granite/granite-4.0-350m-base（granitemoehybrid，attention-only 代码适配）</td>
       <td>granitemoehybrid</td>
     </tr>
     <tr>

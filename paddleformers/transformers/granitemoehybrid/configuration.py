@@ -72,6 +72,12 @@ class GraniteMoeHybridConfig(PretrainedConfig):
         rope_scaling=None,
         **kwargs,
     ):
+        legacy_layer_types = kwargs.pop("layers_block_type", None)
+        if legacy_layer_types is not None:
+            if layer_types is not None and layer_types != legacy_layer_types:
+                raise ValueError("layer_types and layers_block_type must be the same when both are provided.")
+            layer_types = legacy_layer_types
+
         self.vocab_size = vocab_size
         self.max_position_embeddings = max_position_embeddings
         self.max_sequence_length = max_sequence_length if max_sequence_length is not None else max_position_embeddings
@@ -120,6 +126,8 @@ class GraniteMoeHybridConfig(PretrainedConfig):
         # Layer types
         if layer_types is None:
             layer_types = ["attention"] * num_hidden_layers
+        if len(layer_types) != num_hidden_layers:
+            raise ValueError(f"layer_types must have length {num_hidden_layers}, but got {len(layer_types)}.")
         if any(layer_type != "attention" for layer_type in layer_types):
             raise ValueError("GraniteMoeHybridForCausalLM supports attention-only Granite configurations.")
         if num_local_experts or num_experts_per_tok:
@@ -143,5 +151,6 @@ class GraniteMoeHybridConfig(PretrainedConfig):
             bos_token_id=bos_token_id,
             eos_token_id=eos_token_id,
             tie_word_embeddings=tie_word_embeddings,
+            position_embedding_type=position_embedding_type,
             **kwargs,
         )

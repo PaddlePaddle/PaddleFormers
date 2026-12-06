@@ -13,6 +13,7 @@
 # limitations under the License.
 from __future__ import annotations
 
+import tempfile
 import unittest
 
 import paddle
@@ -21,6 +22,9 @@ from paddleformers.transformers import (
     GraniteMoeHybridConfig,
     GraniteMoeHybridForCausalLM,
     GraniteMoeHybridModel,
+)
+from paddleformers.transformers.granitemoehybrid.modeling import (
+    GraniteMoeHybridLMHeadPipe,
 )
 from tests.testing_utils import gpu_device_initializer
 from tests.transformers.test_configuration_common import ConfigTester
@@ -314,6 +318,136 @@ class GraniteMoeHybridModelTest(ModelTesterMixin, GenerationTesterMixin, unittes
     def test_generate(self):
         config_and_inputs = self.model_tester.prepare_config_and_inputs()
         self.model_tester.create_and_check_generate(*config_and_inputs[:3])
+
+
+class GraniteMoeHybridConfigTest(unittest.TestCase):
+    def _config(self, **kwargs):
+        return GraniteMoeHybridConfig(
+            vocab_size=99,
+            hidden_size=32,
+            intermediate_size=64,
+            shared_intermediate_size=64,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            num_key_value_heads=2,
+            max_position_embeddings=32,
+            **kwargs,
+        )
+
+    def test_layer_types(self):
+        config = self._config(layer_types=["attention", "attention"])
+        self.assertEqual(config.layer_types, ["attention", "attention"])
+
+    def test_layers_block_type_alias(self):
+        config = self._config(layers_block_type=["attention", "attention"])
+        self.assertEqual(config.layer_types, ["attention", "attention"])
+        self.assertEqual(config.layers_block_type, ["attention", "attention"])
+
+    def test_layer_types_and_alias_equal(self):
+        config = self._config(
+            layer_types=["attention", "attention"],
+            layers_block_type=["attention", "attention"],
+        )
+        self.assertEqual(config.layer_types, ["attention", "attention"])
+
+    def test_layer_types_and_alias_conflict(self):
+        with self.assertRaises(ValueError):
+            self._config(
+                layer_types=["attention", "attention"],
+                layers_block_type=["attention", "mamba"],
+            )
+
+    def test_layer_types_invalid(self):
+        with self.assertRaises(ValueError):
+            self._config(layer_types=["attention", "mamba"])
+
+    def test_layers_block_type_alias_invalid(self):
+        with self.assertRaises(ValueError):
+            self._config(layers_block_type=["attention", "mamba"])
+
+    def test_layer_types_length(self):
+        with self.assertRaises(ValueError):
+            self._config(layer_types=["attention"])
+
+    def test_config_roundtrip(self):
+        config = self._config(layers_block_type=["attention", "attention"])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config.save_pretrained(tmpdir)
+            loaded = GraniteMoeHybridConfig.from_pretrained(tmpdir)
+        self.assertEqual(loaded.layer_types, ["attention", "attention"])
+
+
+class GraniteMoeHybridPipeAndLossTest(unittest.TestCase):
+    def _config(self, **kwargs):
+        kwargs.setdefault("fuse_rms_norm", False)
+        return GraniteMoeHybridConfig(
+            vocab_size=99,
+            hidden_size=32,
+            intermediate_size=64,
+            shared_intermediate_size=64,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            num_key_value_heads=2,
+            max_position_embeddings=32,
+            **kwargs,
+        )
+
+    def test_lm_head_pipe_scaling(self):
+        config = self._config(logits_scaling=4.0)
+        lm_head = GraniteMoeHybridLMHeadPipe(config)
+        hidden_states = paddle.randn([1, 3, config.hidden_size])
+        logits = lm_head((hidden_states,))
+        expected = paddle.matmul(hidden_states, lm_head.weight, transpose_y=True) / 4.0
+        self.assertTrue(paddle.allclose(logits, expected, rtol=1e-5, atol=1e-5))
+
+    def test_lm_head_pipe_scaling_fused(self):
+        config = self._config(logits_scaling=4.0, use_fused_head_and_loss_fn=True)
+        lm_head = GraniteMoeHybridLMHeadPipe(config)
+        hidden_states = paddle.randn([1, 3, config.hidden_size])
+        outputs = lm_head((hidden_states,))
+        self.assertIsInstance(outputs, tuple)
+        self.assertTrue(paddle.allclose(outputs[0], hidden_states / 4.0, rtol=1e-5, atol=1e-5))
+        self.assertIsNone(outputs[2])
+        self.assertTrue(outputs[3])
+
+    def test_position_embedding_type(self):
+        rope_config = self._config(position_embedding_type="rope")
+        self.assertIsNotNone(GraniteMoeHybridModel(rope_config).rotary_emb)
+
+        no_rope_config = self._config(position_embedding_type="absolute")
+        model = GraniteMoeHybridModel(no_rope_config)
+        self.assertIsNone(model.rotary_emb)
+
+        input_ids = ids_tensor([2, 4], no_rope_config.vocab_size, dtype=paddle.int64)
+        outputs = model(input_ids, return_dict=True)
+        self.assertEqual(outputs.last_hidden_state.shape, [2, 4, no_rope_config.hidden_size])
+
+    def test_loss_with_fused_head(self):
+        config = self._config(use_fused_head_and_loss_fn=True, logits_scaling=2.0)
+        model = GraniteMoeHybridForCausalLM(config)
+        model.eval()
+        input_ids = ids_tensor([2, 5], config.vocab_size, dtype=paddle.int64)
+        outputs = model(input_ids, labels=input_ids.clone(), return_dict=True)
+        self.assertIsInstance(outputs.logits, tuple)
+        self.assertTrue(paddle.isfinite(outputs.loss))
+
+    def test_loss_with_filtered_labels(self):
+        config = self._config(use_filtered_label_loss=True)
+        model = GraniteMoeHybridForCausalLM(config)
+        model.eval()
+        input_ids = ids_tensor([1, 5], config.vocab_size, dtype=paddle.int64)
+        labels = input_ids.clone()
+        labels[:, :2] = -100
+        outputs = model(input_ids, labels=labels, return_dict=True)
+        self.assertTrue(paddle.isfinite(outputs.loss))
+
+    def test_loss_with_subbatch(self):
+        config = self._config(loss_subbatch_sequence_length=2)
+        model = GraniteMoeHybridForCausalLM(config)
+        model.eval()
+        input_ids = ids_tensor([2, 5], config.vocab_size, dtype=paddle.int64)
+        outputs = model(input_ids, labels=input_ids.clone(), return_dict=True)
+        self.assertTrue(paddle.isfinite(outputs.loss))
 
 
 class GraniteMoeHybridGenerationD2STest(GenerationD2STestMixin, unittest.TestCase):
