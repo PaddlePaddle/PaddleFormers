@@ -246,10 +246,9 @@ class _BaseAutoModelClass:
             # Try to get model class from config class
             if not isinstance(config, PretrainedConfig) and pretrained_model_name_or_path is not None:
                 config = AutoConfig.from_pretrained(pretrained_model_name_or_path)
-            if type(config) in MODEL_MAPPING.keys():
-                model_class = MODEL_MAPPING[type(config)]
-                if not isinstance(model_class, (list, tuple)):
-                    return model_class
+            model_class = MODEL_MAPPING.get(type(config), None)
+            if model_class is not None and not isinstance(model_class, (list, tuple)):
+                return model_class
             raise AttributeError(
                 f"Unable to parse 'architectures' or 'init_class' from {config_file_path}. Also unable to infer model class from 'pretrained_model_name_or_path'"
             )
