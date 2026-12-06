@@ -27,7 +27,7 @@ bash tests/cinn/mistral/run_model_cinn.sh
 
 ## 上传到对应 AIStudio 模型空间
 
-1. 本说明上传至 `script/readme.md`。
+1. 本说明上传至 `scripts/readme.md`。
 2. `dynamic/loss.jsonl`、`cinn/loss.jsonl`分别上传为 `scripts/train_log/dy.log`、`scripts/train_log/cinn.log`，保留每 step loss。
 3. 推理输入、两个后端`logits.npz`、原始`run.log`及`result.json`上传至 `scripts/infer_log/`。
 4. 将 `checkpoint/config.json` 与 `checkpoint/initial.pdparams`上传到 `checkpoints/initial/`；这是本次随机缩层测试匹配的权重，不能标为完整预训练7B 权重。
