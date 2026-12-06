@@ -98,20 +98,34 @@ def main():
     parser.add_argument("--warmup", type=int, default=2)
     parser.add_argument("--seed", type=int, default=23)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--backend", choices=("dynamic", "cinn"))
+    parser.add_argument("--mode", choices=("both", "dynamic", "cinn"), default="both")
+    parser.add_argument("--compare-only", action="store_true", help="Compare existing paired inference outputs")
+    parser.add_argument("--backend", choices=("dynamic", "cinn"), help=argparse.SUPPRESS)
     args = parser.parse_args()
     args.output = args.output.resolve()
     if min(args.seq_len, args.runs, args.warmup) < 1:
         parser.error("Sequence length, runs and warmup must be positive")
+    if args.compare_only:
+        if not compare(args.output)["passed"]:
+            raise SystemExit("Inference comparison failed")
+        return
     if args.backend:
         worker(args)
         return
-    if args.output.exists():
+    backends = ("dynamic", "cinn") if args.mode == "both" else (args.mode,)
+    if args.mode == "both" and args.output.exists():
         parser.error("Choose a new output directory to preserve original evidence")
-    args.output.mkdir(parents=True)
+    if any((args.output / backend).exists() for backend in backends):
+        parser.error("Refusing to overwrite existing backend evidence")
     values = np.asarray([[1] + [592, 1234, 456, 789] * ((args.seq_len + 3) // 4)], dtype="int64")[:, : args.seq_len]
-    np.save(args.output / "input_ids.npy", values)
-    for backend in ("dynamic", "cinn"):
+    if args.output.exists():
+        path = args.output / "input_ids.npy"
+        if not path.is_file() or not np.array_equal(np.load(path, allow_pickle=False), values):
+            parser.error("Existing input differs from the requested paired input")
+    else:
+        args.output.mkdir(parents=True)
+        np.save(args.output / "input_ids.npy", values)
+    for backend in backends:
         destination = args.output / backend
         destination.mkdir()
         environment = dict(os.environ)
@@ -124,12 +138,49 @@ def main():
             process = subprocess.run(command, env=environment, stdout=handle, stderr=subprocess.STDOUT)
         if process.returncode:
             raise SystemExit(f"{backend} failed; inspect {destination / 'run.log'}")
-    with np.load(args.output / "dynamic/logits.npz") as left, np.load(args.output / "cinn/logits.npz") as right:
+    if args.mode == "both":
+        if not compare(args.output)["passed"]:
+            raise SystemExit("Inference comparison failed")
+    else:
+        text = (args.output / args.mode / "run.log").read_text(errors="replace")
+        compiled = "Compiling subgraph with CINN backend" in text
+        if compiled != (args.mode == "cinn"):
+            raise SystemExit("Unexpected or missing CINN compilation marker")
+
+
+def compare(output):
+    reports = {name: json.loads((output / name / "result.json").read_text()) for name in ("dynamic", "cinn")}
+    fields = (
+        "model_dir",
+        "model_layers",
+        "dtype",
+        "checkpoint_format",
+        "attention",
+        "batch_size",
+        "seq_len",
+        "input_sha256",
+        "seed",
+        "warmup",
+        "runs",
+        "paddle_version",
+        "gpu",
+    )
+    for field in fields:
+        if reports["dynamic"][field] != reports["cinn"][field]:
+            raise ValueError(f"Mismatched inference metadata: {field}")
+    input_hash = hashlib.sha256(np.load(output / "input_ids.npy", allow_pickle=False).tobytes()).hexdigest()
+    if input_hash != reports["dynamic"]["input_sha256"]:
+        raise ValueError("Saved input does not match inference metadata")
+    if "Compiling subgraph with CINN backend" in (output / "dynamic/run.log").read_text(errors="replace"):
+        raise ValueError("Unexpected CINN compilation in the dynamic baseline")
+    with np.load(output / "dynamic/logits.npz") as left, np.load(output / "cinn/logits.npz") as right:
         dynamic, cinn = left["logits"], right["logits"]
+        if dynamic.shape != cinn.shape or not np.isfinite(dynamic).all() or not np.isfinite(cinn).all():
+            raise ValueError("Incompatible or non-finite logits")
         difference = np.abs(dynamic.astype("float64") - cinn.astype("float64"))
         matched = bool(np.allclose(dynamic, cinn, rtol=1e-4, atol=1e-4))
-    reports = {name: json.loads((args.output / name / "result.json").read_text()) for name in ("dynamic", "cinn")}
-    compiled = "Compiling subgraph with CINN backend" in (args.output / "cinn/run.log").read_text(errors="replace")
+    reports = {name: json.loads((output / name / "result.json").read_text()) for name in ("dynamic", "cinn")}
+    compiled = "Compiling subgraph with CINN backend" in (output / "cinn/run.log").read_text(errors="replace")
     comparison = {
         "passed": matched and compiled,
         "logits_allclose": matched,
@@ -141,10 +192,9 @@ def main():
         "median_ms": {name: value["median_ms"] for name, value in reports.items()},
         "scope": reports["dynamic"]["scope"],
     }
-    (args.output / "comparison.json").write_text(json.dumps(comparison, indent=2) + "\n")
+    (output / "comparison.json").write_text(json.dumps(comparison, indent=2) + "\n")
     print(json.dumps(comparison, indent=2), flush=True)
-    if not comparison["passed"]:
-        raise SystemExit("Inference comparison failed")
+    return comparison
 
 
 if __name__ == "__main__":

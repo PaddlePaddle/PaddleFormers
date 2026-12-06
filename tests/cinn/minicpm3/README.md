@@ -36,3 +36,5 @@ CUDA_VISIBLE_DEVICES=0 bash tests/cinn/minicpm3/infer.sh \
 用户确认原始模型空间51005属于他人；自有库应另建，包含转换后的完整 Paddle 权重、tokenizer、配置和上述交付文件。自有库创建及上传状态以交付清单为准，原始 HF `.bin` 不能直接称为原生 Paddle checkpoint。
 
 若 MODEL_DIR 指向自有库中的原生 Paddle 权重，两条训练命令和推理命令均须追加 `--native-paddle`，使用 `convert_from_hf=False, load_checkpoint_format="legacy"`。默认命令仍按原始 HF 权重加载，以保留历史复现路径。
+
+统一的动态图 / CINN shell 入口、运行步骤及交付位置见 [run_model.md](run_model.md)。
