@@ -25,6 +25,7 @@ import_structure = {
         "GraniteMoeHybridDecoderLayer",
         "GraniteMoeHybridModel",
         "GraniteMoeHybridForCausalLM",
+        "GraniteMoeHybridForCausalLMPipe",
     ],
 }
 

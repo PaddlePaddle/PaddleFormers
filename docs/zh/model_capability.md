@@ -10,6 +10,7 @@
 |GPT-OSS|✓|✓|✓|x|x|
 |Seed-OSS|✓|✓|✓|x|x|
 |Granite|✓|✓|✓|✓|✓|
+|Granite 4 (granitemoehybrid)|✓|✓|✓|x|x|
 |Hunyuan Dense V1|✓|✓|✓|x|x|
 |LLaMA3|✓|✓|✓|✓|✓|
 |LLaMA4-Text|✓|✓|✓|x|x|
@@ -43,6 +44,7 @@
 |GPT-OSS|✓|✓|x|x|✓|✓|
 |Seed-OSS|✓|✓|-|x|✓|✓|
 |Granite|✓|✓|-|x|✓|✓|
+|Granite 4 (granitemoehybrid)|✓|✓|-|x|✓|✓|
 |Hunyuan Dense V1|✓|✓|-|x|✓|✓|
 |LLaMA3|✓|✓|-|x|✓|✓|
 |LLaMA4-Text|x|x|x|x|✓|✓|
@@ -63,6 +65,8 @@
 |Molmo|x|x|x|x|✓|✓|
 |Qwen2.5-VL|✓|x|-|x|✓|✓|
 |Qwen3-VL|x|x|✓|x|✓|✓|
+
+> 说明：Granite 4（`granitemoehybrid`）当前仅支持 attention-only 配置，暂不支持 MoE 与 Mamba 层（`num_local_experts`、`num_experts_per_tok` 需为 0），配置不满足时会在初始化阶段直接报错。
 
 # 多硬件训练支持
 |模型|昆仑芯 P800|天数智芯天垓150|沐曦 C550|摩尔线程 S5000|

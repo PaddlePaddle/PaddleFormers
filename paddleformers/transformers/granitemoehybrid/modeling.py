@@ -12,33 +12,30 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from functools import partial
 from typing import Callable, Optional, cast
 
 import paddle
-import paddle.nn.functional as F
 from paddle import nn
+from paddle.distributed.fleet.recompute.recompute import recompute
+from paddle.distributed.fleet.utils.sequence_parallel_utils import ScatterOp
+from paddle.nn.functional.flash_attention import flashmask_attention
 
 from ...nn.attention.interface import ALL_ATTENTION_FUNCTIONS
 from ...nn.criterion.interface import CriterionLayer
 from ...nn.embedding import Embedding as GeneralEmbedding
 from ...nn.linear import Linear as GeneralLinear
 from ...nn.lm_head import LMHead as GeneralLMHead
+from ...nn.mlp import MLP
 from ...nn.norm import Norm as GeneralNorm
+from ...nn.pp_model import EmbeddingPipe, GeneralModelForCausalLMPipe, LMHeadPipe
 from ...utils.log import logger
-from ..activations import ACT2FN
 from ..cache_utils import Cache, DynamicCache
 from ..masking_utils import create_causal_mask_and_row_indices
 from ..model_outputs import BaseModelOutputWithPast, CausalLMOutputWithPast
 from ..model_utils import PretrainedModel, register_base_model
 from ..modeling_rope_utils import ROPE_INIT_FUNCTIONS, dynamic_rope_update
 from .configuration import GraniteMoeHybridConfig
-
-try:
-    from paddle.distributed.flex_checkpoint.dcp.sharded_weight import (
-        build_sharded_state_dict,
-    )
-except ImportError:
-    build_sharded_state_dict = None
 
 
 def rotate_half(x: paddle.Tensor) -> paddle.Tensor:
@@ -48,17 +45,21 @@ def rotate_half(x: paddle.Tensor) -> paddle.Tensor:
     return paddle.cat((-x2, x1), axis=-1)
 
 
+def repeat_kv(hidden_states: paddle.Tensor, n_rep: int) -> paddle.Tensor:
+    """Repeats the key/value heads n_rep times for grouped-query attention."""
+    batch, num_key_value_heads, slen, head_dim = hidden_states.shape
+    if n_rep == 1:
+        return hidden_states
+    hidden_states = hidden_states[:, :, None, :, :].expand([batch, num_key_value_heads, n_rep, slen, head_dim])
+    return hidden_states.reshape([batch, num_key_value_heads * n_rep, slen, head_dim])
+
+
 def apply_rotary_pos_emb(q, k, cos, sin, position_ids=None, unsqueeze_dim=1):
     cos = cos.unsqueeze(unsqueeze_dim)
     sin = sin.unsqueeze(unsqueeze_dim)
-    original_dtype = q.dtype
-    q_embed = paddle.add(
-        paddle.multiply(q.astype("float32"), cos), paddle.multiply(rotate_half(q).astype("float32"), sin)
-    )
-    k_embed = paddle.add(
-        paddle.multiply(k.astype("float32"), cos), paddle.multiply(rotate_half(k).astype("float32"), sin)
-    )
-    return q_embed.astype(original_dtype), k_embed.astype(original_dtype)
+    q_embed = (q * cos) + (rotate_half(q) * sin)
+    k_embed = (k * cos) + (rotate_half(k) * sin)
+    return q_embed.astype(q.dtype), k_embed.astype(k.dtype)
 
 
 class GraniteMoeHybridAttention(nn.Layer):
@@ -66,12 +67,20 @@ class GraniteMoeHybridAttention(nn.Layer):
         super().__init__()
         self.config = config
         self.layer_idx = layer_idx
+        self.head_dim = getattr(config, "head_dim", None) or config.hidden_size // config.num_attention_heads
         self.num_heads = config.num_attention_heads
         self.num_key_value_heads = config.num_key_value_heads
-        if hasattr(config, "head_dim"):
-            self.head_dim = config.head_dim
-        else:
-            self.head_dim = config.hidden_size // config.num_attention_heads
+        self.tensor_parallel = config.tensor_model_parallel_size > 1
+        self.sequence_parallel = config.sequence_parallel
+        if self.tensor_parallel:
+            assert (
+                self.num_heads % config.tensor_model_parallel_size == 0
+            ), f"num_attention_heads ({self.num_heads}) must be divisible by tensor_model_parallel_size"
+            assert (
+                self.num_key_value_heads % config.tensor_model_parallel_size == 0
+            ), f"num_key_value_heads ({self.num_key_value_heads}) must be divisible by tensor_model_parallel_size"
+            self.num_heads //= config.tensor_model_parallel_size
+            self.num_key_value_heads //= config.tensor_model_parallel_size
 
         assert (
             config.num_attention_heads % config.num_key_value_heads == 0
@@ -122,7 +131,12 @@ class GraniteMoeHybridAttention(nn.Layer):
         position_embeddings: tuple[paddle.Tensor, paddle.Tensor] | None = None,
         use_cache: bool = False,
     ) -> tuple[paddle.Tensor, list[paddle.Tensor] | None]:
-        batch_size, seq_len = hidden_states.shape[:2]
+        if self.sequence_parallel:
+            max_sequence_length = self.config.max_sequence_length
+            batch_size = hidden_states.shape[0] * self.config.tensor_model_parallel_size // max_sequence_length
+            seq_len = max_sequence_length
+        else:
+            batch_size, seq_len = hidden_states.shape[:2]
 
         query_states = paddle.reshape(
             self.q_proj(hidden_states), [batch_size, seq_len, self.num_heads, self.head_dim]
@@ -134,60 +148,87 @@ class GraniteMoeHybridAttention(nn.Layer):
             self.v_proj(hidden_states), [batch_size, seq_len, self.num_key_value_heads, self.head_dim]
         ).transpose([0, 2, 1, 3])
 
-        cos, sin = position_embeddings
-        query_states, key_states = apply_rotary_pos_emb(query_states, key_states, cos, sin)
-
+        if position_embeddings is not None:
+            cos, sin = position_embeddings
+            query_states, key_states = apply_rotary_pos_emb(query_states, key_states, cos, sin)
         if past_key_values is not None:
             key_states, value_states = past_key_values.update(key_states, value_states, self.layer_idx)
 
-        attention_interface: Callable = ALL_ATTENTION_FUNCTIONS["sdpa"]
-        if self.config._attn_implementation != "sdpa":
-            attention_interface = ALL_ATTENTION_FUNCTIONS[self.config._attn_implementation]
-
-        attn_output, attn_weights = attention_interface(
-            self,
-            query=query_states,
-            key=key_states,
-            value=value_states,
-            attention_mask=attention_mask,
-            attn_mask_startend_row_indices=attn_mask_startend_row_indices,
-            dropout=0.0 if not self.training else self.attention_dropout,
-            scaling=self.scaling,
-        )
-        attn_output = attn_output.reshape([batch_size, seq_len, -1])
+        dropout = 0.0 if not self.training else self.attention_dropout
+        if self.config._attn_implementation == "flashmask":
+            attn_output, attn_weights = self._flashmask_attention_forward(
+                query=query_states,
+                key=key_states,
+                value=value_states,
+                attn_mask_startend_row_indices=attn_mask_startend_row_indices,
+                dropout=dropout,
+                scaling=self.scaling,
+            )
+        else:
+            attention_interface: Callable = ALL_ATTENTION_FUNCTIONS[self.config._attn_implementation]
+            attn_output, attn_weights = attention_interface(
+                self,
+                query=query_states,
+                key=key_states,
+                value=value_states,
+                attention_mask=attention_mask,
+                attn_mask_startend_row_indices=attn_mask_startend_row_indices,
+                dropout=dropout,
+                scaling=self.scaling,
+            )
+        if self.sequence_parallel:
+            attn_output = attn_output.reshape([-1, attn_output.shape[-1]])
+        else:
+            attn_output = attn_output.reshape([batch_size, seq_len, -1])
         attn_output = self.o_proj(attn_output)
         return attn_output, attn_weights
 
+    def _flashmask_attention_forward(
+        self,
+        query: paddle.Tensor,
+        key: paddle.Tensor,
+        value: paddle.Tensor,
+        attn_mask_startend_row_indices: paddle.Tensor | None,
+        dropout: float = 0.0,
+        scaling: float | None = None,
+    ) -> tuple[paddle.Tensor, None]:
+        # flashmask_attention always applies head_dim**-0.5 internally and exposes no
+        # softmax_scale argument; pre-multiply query so the effective scale is
+        # attention_multiplier.
+        if scaling is not None:
+            head_dim = query.shape[-1]
+            default_fa_scale = head_dim**-0.5
+            query = query * (scaling / default_fa_scale)
+        if self.num_key_value_groups > 1:
+            key = repeat_kv(key, self.num_key_value_groups)
+            value = repeat_kv(value, self.num_key_value_groups)
+        query = query.transpose(1, 2)
+        key = key.transpose(1, 2)
+        value = value.transpose(1, 2)
 
-class GraniteMoeHybridMLP(nn.Layer):
-    """Granite shared MLP: uses input_linear (fused gate+up) and output_linear (down)."""
+        if attn_mask_startend_row_indices is not None and attn_mask_startend_row_indices.ndim == 3:
+            attn_mask_startend_row_indices = attn_mask_startend_row_indices.unsqueeze(-1)
 
-    def __init__(self, config: GraniteMoeHybridConfig):
-        super().__init__()
-        self.hidden_size = config.hidden_size
-        self.intermediate_size = config.shared_intermediate_size
-        self.act_fn = ACT2FN[config.hidden_act]
-        self.input_linear = GeneralLinear.create(
-            self.hidden_size,
-            self.intermediate_size * 2,
-            has_bias=False,
-            config=config,
-            tp_plan="colwise",
+        is_causal = query.shape[1] > 1
+        if attn_mask_startend_row_indices is not None and attn_mask_startend_row_indices.shape[-1] == 1:
+            is_causal = True
+        if attn_mask_startend_row_indices is not None and attn_mask_startend_row_indices.shape[-1] == 4:
+            is_causal = False
+
+        attn_output = flashmask_attention(
+            query,
+            key,
+            value,
+            startend_row_indices=attn_mask_startend_row_indices,
+            dropout=dropout,
+            training=self.training,
+            causal=is_causal,
         )
-        self.output_linear = GeneralLinear.create(
-            self.intermediate_size,
-            self.hidden_size,
-            has_bias=False,
-            config=config,
-            tp_plan="rowwise",
+        attn_output = paddle.reshape(
+            x=attn_output,
+            shape=[0, 0, attn_output.shape[2] * attn_output.shape[3]],
         )
-
-    def forward(self, x):
-        x = self.input_linear(x)
-        chunked = x.chunk(2, axis=-1)
-        x = self.act_fn(chunked[0]) * chunked[1]
-        x = self.output_linear(x)
-        return x
+        return attn_output, None
 
 
 class GraniteMoeHybridDecoderLayer(nn.Layer):
@@ -196,7 +237,15 @@ class GraniteMoeHybridDecoderLayer(nn.Layer):
         self.config = config
         self.hidden_size = config.hidden_size
         self.self_attn = GraniteMoeHybridAttention(config=config, layer_idx=layer_idx)
-        self.shared_mlp = GraniteMoeHybridMLP(config)
+        self.shared_mlp = MLP(
+            config,
+            hidden_size=config.hidden_size,
+            intermediate_size=config.shared_intermediate_size,
+            has_bias=False,
+            fuse_up_gate=True,
+            gate_up_proj_name="input_linear",
+            down_proj_name="output_linear",
+        )
         self.input_layernorm = GeneralNorm.create(
             config=config,
             norm_type="rms_norm",
@@ -215,6 +264,10 @@ class GraniteMoeHybridDecoderLayer(nn.Layer):
         )
         # Granite difference: residual_multiplier
         self.residual_multiplier = config.residual_multiplier
+
+        if config.sequence_parallel:
+            if not hasattr(config, "disable_ffn_model_parallel"):
+                self.input_layernorm.enable_sequence_parallel()
 
     def forward(
         self,
@@ -302,18 +355,46 @@ class GraniteMoeHybridPretrainedModel(PretrainedModel):
         "input_linear",
         "output_linear",
     ]
+    _no_split_modules = ["GraniteMoeHybridDecoderLayer"]
+    _skip_keys_device_placement = ["past_key_values"]
+    _supports_flash_attn = True
+    _supports_sdpa = True
 
-    def sharded_state_dict(
-        self,
-        structured_name_prefix: str = "",
-    ):
-        if build_sharded_state_dict is None:
-            raise ImportError(
-                "The current version of paddlepaddle does not support 'build_sharded_state_dict'. "
-                "Please install paddlepaddle>=3.2."
+    @classmethod
+    def _get_tensor_parallel_mappings(cls, config: GraniteMoeHybridConfig, is_split=True):
+        from ..conversion_utils import split_or_merge_func
+
+        fn = split_or_merge_func(
+            is_split=is_split,
+            tensor_model_parallel_size=config.tensor_model_parallel_size,
+            tensor_parallel_rank=config.tensor_parallel_rank,
+            num_attention_heads=config.num_attention_heads,
+        )
+
+        actions = {
+            "embed_tokens.weight": partial(fn, is_column=False),
+            "lm_head.weight": partial(fn, is_column=False),
+        }
+        for layer_idx in range(config.num_hidden_layers):
+            layer_prefix = f"layers.{layer_idx}"
+            actions[f"{layer_prefix}.self_attn.q_proj.weight"] = partial(fn, is_column=True)
+            actions[f"{layer_prefix}.self_attn.k_proj.weight"] = partial(fn, is_column=True)
+            actions[f"{layer_prefix}.self_attn.v_proj.weight"] = partial(fn, is_column=True)
+            actions[f"{layer_prefix}.self_attn.o_proj.weight"] = partial(fn, is_column=False)
+            # input_linear stores the fused [gate, up] projection; split both parts
+            # so each TP rank gets its own gate shard followed by its up shard.
+            actions[f"{layer_prefix}.shared_mlp.input_linear.weight"] = partial(
+                fn, is_column=True, is_naive_2fuse=True
             )
-        state_dict = self.state_dict(structured_name_prefix="")
-        return build_sharded_state_dict(state_dict, None, structured_name_prefix)
+            actions[f"{layer_prefix}.shared_mlp.output_linear.weight"] = partial(fn, is_column=False)
+
+            if config.attention_bias:
+                actions[f"{layer_prefix}.self_attn.q_proj.bias"] = partial(fn, is_column=True)
+                actions[f"{layer_prefix}.self_attn.k_proj.bias"] = partial(fn, is_column=True)
+                actions[f"{layer_prefix}.self_attn.v_proj.bias"] = partial(fn, is_column=True)
+                actions[f"{layer_prefix}.self_attn.o_proj.bias"] = partial(fn, is_column=False)
+
+        return actions
 
     @classmethod
     def _gen_aoa_config(cls, config: GraniteMoeHybridConfig):
@@ -391,7 +472,9 @@ class GraniteMoeHybridModel(GraniteMoeHybridPretrainedModel):
             config=config,
             num_embeddings=self.vocab_size,
             embedding_dim=self.hidden_size,
-            padding_idx=self.padding_idx,
+            # Paddle masks padding_idx to zeros during forward, which differs from
+            # torch and would drop real token embeddings; keep it unset.
+            padding_idx=None,
         )
         self.layers = nn.LayerList(
             [GraniteMoeHybridDecoderLayer(config, layer_idx) for layer_idx in range(config.num_hidden_layers)]
@@ -404,9 +487,41 @@ class GraniteMoeHybridModel(GraniteMoeHybridPretrainedModel):
             norm_eps=config.rms_norm_eps,
             input_is_parallel=config.sequence_parallel,
         )
-        self.rotary_emb = GraniteMoeHybridRotaryEmbedding(config=config)
+        self.rotary_emb = (
+            GraniteMoeHybridRotaryEmbedding(config=config) if config.position_embedding_type == "rope" else None
+        )
         # Granite difference: embedding_multiplier
         self.embedding_multiplier = config.embedding_multiplier
+
+    @paddle.jit.not_to_static
+    def recompute_training_full(
+        self,
+        layer_module: nn.Layer,
+        hidden_states: paddle.Tensor,
+        attention_mask: paddle.Tensor | None,
+        attn_mask_startend_row_indices: paddle.Tensor | None,
+        position_ids: paddle.Tensor | None,
+        position_embeddings: tuple[paddle.Tensor, paddle.Tensor] | None,
+        past_key_values: Cache | None,
+        use_cache: bool,
+    ):
+        def create_custom_forward(module):
+            def custom_forward(*inputs):
+                return module(*inputs)
+
+            return custom_forward
+
+        hidden_states = recompute(
+            create_custom_forward(layer_module),
+            hidden_states,
+            attention_mask,
+            attn_mask_startend_row_indices,
+            position_ids,
+            position_embeddings,
+            past_key_values,
+            use_cache,
+        )
+        return hidden_states
 
     def forward(
         self,
@@ -444,6 +559,11 @@ class GraniteMoeHybridModel(GraniteMoeHybridPretrainedModel):
                 paddle.arange(kv_seq_len, seq_length + kv_seq_len, dtype=paddle.int64).unsqueeze(0).tile((bsz, 1))
             )
 
+        if self.config.sequence_parallel:
+            # [bs, seq_len, hidden] -> [bs * seq_len, hidden] -> [seq_len * bs / n, hidden]
+            inputs_embeds = paddle.reshape_(inputs_embeds, [bsz * seq_length, self.hidden_size])
+            inputs_embeds = ScatterOp.apply(inputs_embeds)
+
         mask_kwargs = {
             "config": self.config,
             "inputs_embeds": inputs_embeds,
@@ -455,23 +575,41 @@ class GraniteMoeHybridModel(GraniteMoeHybridPretrainedModel):
             "prepare_decoder_attention_mask": self._prepare_decoder_attention_mask,
         }
         causal_mask, attn_mask_startend_row_indices = create_causal_mask_and_row_indices(**mask_kwargs)
-        position_embeddings = self.rotary_emb(inputs_embeds, position_ids)
+        position_embeddings = self.rotary_emb(inputs_embeds, position_ids) if self.rotary_emb is not None else None
         all_hidden_states = [] if output_hidden_states else None
 
         hidden_states = inputs_embeds
         for idx, decoder_layer in enumerate(self.layers):
             if output_hidden_states:
                 all_hidden_states.append(hidden_states)
-            layer_outputs = decoder_layer(
-                hidden_states,
-                attention_mask=causal_mask,
-                attn_mask_startend_row_indices=attn_mask_startend_row_indices,
-                position_ids=position_ids,
-                position_embeddings=position_embeddings,
-                past_key_values=past_key_values,
-                use_cache=use_cache,
-            )
-            hidden_states = layer_outputs[0] if isinstance(layer_outputs, tuple | list) else layer_outputs
+            has_gradient = not hidden_states.stop_gradient
+            if (
+                self.config.recompute_granularity == "full"
+                and self.config.recompute_method == "uniform"
+                and self.config.recompute_num_layers == 1
+                and has_gradient
+            ):
+                hidden_states = self.recompute_training_full(
+                    decoder_layer,
+                    hidden_states,
+                    causal_mask,
+                    attn_mask_startend_row_indices,
+                    position_ids,
+                    position_embeddings,
+                    past_key_values,
+                    use_cache,
+                )
+            else:
+                layer_outputs = decoder_layer(
+                    hidden_states,
+                    attention_mask=causal_mask,
+                    attn_mask_startend_row_indices=attn_mask_startend_row_indices,
+                    position_ids=position_ids,
+                    position_embeddings=position_embeddings,
+                    past_key_values=past_key_values,
+                    use_cache=use_cache,
+                )
+                hidden_states = layer_outputs[0] if isinstance(layer_outputs, tuple | list) else layer_outputs
 
         hidden_states = self.norm(hidden_states)
         if output_hidden_states:
@@ -551,22 +689,20 @@ class GraniteMoeHybridForCausalLM(GraniteMoeHybridPretrainedModel):
         hidden_states = outputs[0]
         logits = self.lm_head(hidden_states)
         # Granite difference: divide by logits_scaling
-        logits = logits / self.logits_scaling
+        if isinstance(logits, tuple):
+            hidden_states, lm_head_weight, lm_head_bias, transpose_y = logits
+            logits = (
+                hidden_states / self.logits_scaling,
+                lm_head_weight,
+                None if lm_head_bias is None else lm_head_bias / self.logits_scaling,
+                transpose_y,
+            )
+        else:
+            logits = logits / self.logits_scaling
 
         loss = None
         if labels is not None:
-            shift_logits = logits[:, :-1].reshape([-1, logits.shape[-1]])
-            shift_labels = labels[:, 1:].reshape([-1])
-            valid = shift_labels != -100
-            if loss_mask is not None:
-                valid = valid & paddle.cast(loss_mask[:, 1:].reshape([-1]), paddle.bool)
-            safe_labels = paddle.where(valid, shift_labels, paddle.zeros_like(shift_labels))
-            selected_log_probs = paddle.take_along_axis(
-                F.log_softmax(shift_logits, axis=-1), safe_labels.unsqueeze(-1), axis=-1
-            ).squeeze(-1)
-            valid_float = paddle.cast(valid, selected_log_probs.dtype)
-            valid_count = valid_float.sum()
-            loss = -(selected_log_probs * valid_float).sum() / paddle.clip(valid_count, min=1.0)
+            loss, _ = self.criterion(logits, labels, loss_mask=loss_mask)
 
         if not return_dict:
             output = (logits,) + outputs[1:]
@@ -579,3 +715,63 @@ class GraniteMoeHybridForCausalLM(GraniteMoeHybridPretrainedModel):
             hidden_states=outputs.hidden_states,
             attentions=outputs.attentions,
         )
+
+
+def _scaled_embedding(config: GraniteMoeHybridConfig):
+    embed_tokens = GeneralEmbedding.create(
+        config=config,
+        num_embeddings=config.vocab_size,
+        embedding_dim=config.hidden_size,
+        padding_idx=None,
+    )
+    forward = embed_tokens.forward
+
+    def scaled_forward(input_ids: paddle.Tensor):
+        return forward(input_ids) * config.embedding_multiplier
+
+    embed_tokens.forward = scaled_forward
+    embed_tokens._granite_scales_embeddings = True
+    return embed_tokens
+
+
+class GraniteMoeHybridEmbeddingPipe(EmbeddingPipe):
+    def forward(self, args):
+        outputs = super().forward(args)
+        if getattr(self.embed_tokens, "_granite_scales_embeddings", False):
+            return outputs
+        if isinstance(outputs, tuple):
+            return (outputs[0] * self.config.embedding_multiplier,) + outputs[1:]
+        return outputs * self.config.embedding_multiplier
+
+
+class GraniteMoeHybridLMHeadPipe(LMHeadPipe):
+    def forward(self, args):
+        logits = super().forward(args)
+        return logits / self.config.logits_scaling
+
+
+class GraniteMoeHybridForCausalLMPipe(GeneralModelForCausalLMPipe):
+    config_class = GraniteMoeHybridConfig
+    _decoder_layer_cls = GraniteMoeHybridDecoderLayer
+    _rotary_emb_cls = GraniteMoeHybridRotaryEmbedding
+    _embed_cls = _scaled_embedding
+    _embedding_pipe_cls = GraniteMoeHybridEmbeddingPipe
+    _lmhead_pipe_cls = GraniteMoeHybridLMHeadPipe
+    _get_tensor_parallel_mappings = GraniteMoeHybridModel._get_tensor_parallel_mappings
+    _init_weights = GraniteMoeHybridModel._init_weights
+    _keep_in_fp32_modules = GraniteMoeHybridModel._keep_in_fp32_modules
+    _tied_weights_keys = ["lm_head.weight"]
+    transpose_weight_keys = GraniteMoeHybridModel.transpose_weight_keys
+    _gen_aoa_config = GraniteMoeHybridForCausalLM._gen_aoa_config
+    _gen_inv_aoa_config = GraniteMoeHybridForCausalLM._gen_inv_aoa_config
+
+
+__all__ = [
+    "GraniteMoeHybridModel",
+    "GraniteMoeHybridPretrainedModel",
+    "GraniteMoeHybridForCausalLM",
+    "GraniteMoeHybridForCausalLMPipe",
+    "GraniteMoeHybridDecoderLayer",
+    "GraniteMoeHybridAttention",
+    "GraniteMoeHybridRotaryEmbedding",
+]

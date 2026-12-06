@@ -19,6 +19,9 @@ from ..modeling_rope_utils import rope_config_validation, standardize_rope_param
 class GraniteMoeHybridConfig(PretrainedConfig):
     model_type = "granitemoehybrid"
     tokenizer_class = "GPT2Tokenizer"
+    attribute_map = {
+        "layers_block_type": "layer_types",
+    }
 
     def __init__(
         self,
@@ -27,6 +30,7 @@ class GraniteMoeHybridConfig(PretrainedConfig):
         intermediate_size=2048,
         shared_intermediate_size=2048,
         max_position_embeddings=32768,
+        max_sequence_length=None,
         num_hidden_layers=28,
         num_attention_heads=16,
         num_key_value_heads=4,
@@ -70,6 +74,7 @@ class GraniteMoeHybridConfig(PretrainedConfig):
     ):
         self.vocab_size = vocab_size
         self.max_position_embeddings = max_position_embeddings
+        self.max_sequence_length = max_sequence_length if max_sequence_length is not None else max_position_embeddings
         self.hidden_size = hidden_size
         self.intermediate_size = intermediate_size
         self.shared_intermediate_size = shared_intermediate_size

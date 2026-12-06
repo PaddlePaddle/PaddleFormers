@@ -200,7 +200,11 @@ import_structure = {
         "MiniCPM3PreTrainedModel",
     ],
     "granitemoehybrid.configuration": ["GraniteMoeHybridConfig"],
-    "granitemoehybrid.modeling": ["GraniteMoeHybridModel", "GraniteMoeHybridForCausalLM"],
+    "granitemoehybrid.modeling": [
+        "GraniteMoeHybridModel",
+        "GraniteMoeHybridForCausalLM",
+        "GraniteMoeHybridForCausalLMPipe",
+    ],
     "granitemoehybrid.tokenizer": ["GraniteMoeHybridTokenizer"],
     "granite.configuration": ["GraniteConfig"],
     "granite.modeling": [

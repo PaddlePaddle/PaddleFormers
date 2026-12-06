@@ -111,6 +111,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>granite</td>
     </tr>
     <tr>
+      <td>Granite 4</td>
+      <td>ibm-granite/granite-4.0-350m（granitemoehybrid 架构，当前仅支持 attention-only 配置）</td>
+      <td>granitemoehybrid</td>
+    </tr>
+    <tr>
       <td>Hunyuan Dense V1</td>
       <td>tencent/Hunyuan-0.5B-Pretrain、tencent/Hunyuan-0.5B-Instruct</td>
       <td>hunyuan</td>

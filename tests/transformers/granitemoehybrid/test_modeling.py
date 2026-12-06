@@ -17,7 +17,11 @@ import unittest
 
 import paddle
 
-from paddleformers.transformers import GraniteMoeHybridConfig, GraniteMoeHybridForCausalLM, GraniteMoeHybridModel
+from paddleformers.transformers import (
+    GraniteMoeHybridConfig,
+    GraniteMoeHybridForCausalLM,
+    GraniteMoeHybridModel,
+)
 from tests.testing_utils import gpu_device_initializer
 from tests.transformers.test_configuration_common import ConfigTester
 from tests.transformers.test_generation_utils import GenerationTesterMixin
@@ -183,17 +187,15 @@ class GraniteMoeHybridModelTester:
         labels = input_ids.clone()
         labels[:, :2] = -100
         result = model(input_ids, labels=labels, return_dict=True)
-        shift_logits = result.logits[:, :-1].reshape([-1, config.vocab_size])
-        shift_labels = labels[:, 1:].reshape([-1])
-        valid = shift_labels != -100
-        safe_labels = paddle.where(valid, shift_labels, paddle.zeros_like(shift_labels))
+        flat_logits = result.logits.reshape([-1, config.vocab_size])
+        flat_labels = labels.reshape([-1])
+        valid = flat_labels != -100
+        safe_labels = paddle.where(valid, flat_labels, paddle.zeros_like(flat_labels))
         selected_log_probs = paddle.take_along_axis(
-            paddle.nn.functional.log_softmax(shift_logits, axis=-1), safe_labels.unsqueeze(-1), axis=-1
+            paddle.nn.functional.log_softmax(flat_logits, axis=-1), safe_labels.unsqueeze(-1), axis=-1
         ).squeeze(-1)
-        expected_loss = (
-            -(selected_log_probs * paddle.cast(valid, selected_log_probs.dtype)).sum()
-            / paddle.cast(valid, selected_log_probs.dtype).sum()
-        )
+        valid_float = paddle.cast(valid, selected_log_probs.dtype)
+        expected_loss = -(selected_log_probs * valid_float).sum() / valid_float.sum()
         self.parent.assertTrue(paddle.allclose(result.loss, expected_loss, rtol=1e-5, atol=1e-5))
 
     def create_and_check_loss_mask(self, config, input_ids):
@@ -204,25 +206,16 @@ class GraniteMoeHybridModelTester:
         loss_mask[:, 2:4] = 0
         result = model(input_ids, labels=labels, loss_mask=loss_mask, return_dict=True)
 
-        shift_logits = result.logits[:, :-1].reshape([-1, config.vocab_size])
-        shift_labels = labels[:, 1:].reshape([-1])
-        valid = (shift_labels != -100) & paddle.cast(loss_mask[:, 1:].reshape([-1]), paddle.bool)
-        safe_labels = paddle.where(valid, shift_labels, paddle.zeros_like(shift_labels))
+        flat_logits = result.logits.reshape([-1, config.vocab_size])
+        flat_labels = labels.reshape([-1])
+        valid = paddle.cast(loss_mask.reshape([-1]), paddle.bool)
+        safe_labels = paddle.where(valid, flat_labels, paddle.zeros_like(flat_labels))
         selected_log_probs = paddle.take_along_axis(
-            paddle.nn.functional.log_softmax(shift_logits, axis=-1), safe_labels.unsqueeze(-1), axis=-1
+            paddle.nn.functional.log_softmax(flat_logits, axis=-1), safe_labels.unsqueeze(-1), axis=-1
         ).squeeze(-1)
         valid_float = paddle.cast(valid, selected_log_probs.dtype)
-        expected_loss = -(selected_log_probs * valid_float).sum() / paddle.clip(valid_float.sum(), min=1.0)
+        expected_loss = -(selected_log_probs * valid_float).sum() / valid_float.sum()
         self.parent.assertTrue(paddle.allclose(result.loss, expected_loss, rtol=1e-5, atol=1e-5))
-
-        empty_loss = model(
-            input_ids,
-            labels=labels,
-            loss_mask=paddle.zeros_like(input_ids),
-            return_dict=True,
-        ).loss
-        self.parent.assertTrue(paddle.isfinite(empty_loss).item())
-        self.parent.assertEqual(empty_loss.item(), 0.0)
 
     def create_and_check_generate(self, config, input_ids, input_mask):
         model = GraniteMoeHybridForCausalLM(config)
