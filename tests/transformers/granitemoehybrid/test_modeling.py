@@ -17,7 +17,7 @@ import unittest
 
 import paddle
 
-from paddleformers.transformers import GraniteConfig, GraniteForCausalLM, GraniteModel
+from paddleformers.transformers import GraniteMoeHybridConfig, GraniteMoeHybridForCausalLM, GraniteMoeHybridModel
 from tests.testing_utils import gpu_device_initializer
 from tests.transformers.test_configuration_common import ConfigTester
 from tests.transformers.test_generation_utils import GenerationTesterMixin
@@ -29,7 +29,7 @@ from tests.transformers.test_modeling_common import (
 )
 
 
-class GraniteModelTester:
+class GraniteMoeHybridModelTester:
     def __init__(
         self,
         parent,
@@ -121,7 +121,7 @@ class GraniteModelTester:
         return config, input_ids, input_mask, sequence_labels, token_labels, choice_labels
 
     def get_config(self):
-        return GraniteConfig(
+        return GraniteMoeHybridConfig(
             vocab_size=self.vocab_size,
             hidden_size=self.hidden_size,
             num_hidden_layers=self.num_hidden_layers,
@@ -148,7 +148,7 @@ class GraniteModelTester:
         )
 
     def create_and_check_model(self, config, input_ids, input_mask, sequence_labels, token_labels, choice_labels):
-        model = GraniteModel(config)
+        model = GraniteMoeHybridModel(config)
         model.eval()
         result = model(input_ids)
         self.parent.assertEqual(result[0].shape, [self.batch_size, self.seq_length, self.hidden_size])
@@ -156,7 +156,7 @@ class GraniteModelTester:
     def create_and_check_model_attention_mask(
         self, config, input_ids, input_mask, sequence_labels, token_labels, choice_labels
     ):
-        model = GraniteModel(config)
+        model = GraniteMoeHybridModel(config)
         model.eval()
         attn_mask_2d = random_attention_mask([self.batch_size, self.seq_length])
         result_2d = model(input_ids, attention_mask=attn_mask_2d)[0]
@@ -172,13 +172,13 @@ class GraniteModelTester:
         self.parent.assertTrue((result_2d[attn_mask_2d] == result_no_attention_mask[attn_mask_2d]).all())
 
     def create_and_check_lm_model(self, config, input_ids, input_mask, sequence_labels, token_labels, choice_labels):
-        model = GraniteForCausalLM(config)
+        model = GraniteMoeHybridForCausalLM(config)
         model.eval()
         result = model(input_ids, return_dict=True)
         self.parent.assertEqual(result.logits.shape, [self.batch_size, self.seq_length, self.vocab_size])
 
     def create_and_check_loss(self, config, input_ids, input_mask, sequence_labels, token_labels, choice_labels):
-        model = GraniteForCausalLM(config)
+        model = GraniteMoeHybridForCausalLM(config)
         model.eval()
         labels = input_ids.clone()
         labels[:, :2] = -100
@@ -197,7 +197,7 @@ class GraniteModelTester:
         self.parent.assertTrue(paddle.allclose(result.loss, expected_loss, rtol=1e-5, atol=1e-5))
 
     def create_and_check_loss_mask(self, config, input_ids):
-        model = GraniteForCausalLM(config)
+        model = GraniteMoeHybridForCausalLM(config)
         model.eval()
         labels = input_ids.clone()
         loss_mask = paddle.ones_like(input_ids)
@@ -225,7 +225,7 @@ class GraniteModelTester:
         self.parent.assertEqual(empty_loss.item(), 0.0)
 
     def create_and_check_generate(self, config, input_ids, input_mask):
-        model = GraniteForCausalLM(config)
+        model = GraniteMoeHybridForCausalLM(config)
         model.eval()
         generated = model.generate(input_ids, max_new_tokens=5, decode_strategy="greedy_search")
         if isinstance(generated, tuple):
@@ -246,24 +246,24 @@ class GraniteModelTester:
         return config, inputs_dict
 
 
-class GraniteModelTest(ModelTesterMixin, GenerationTesterMixin, unittest.TestCase):
-    base_model_class = GraniteModel
+class GraniteMoeHybridModelTest(ModelTesterMixin, GenerationTesterMixin, unittest.TestCase):
+    base_model_class = GraniteMoeHybridModel
     return_dict = False
     use_labels = False
 
-    all_model_classes = (GraniteModel, GraniteForCausalLM)
-    all_generative_model_classes = {GraniteForCausalLM: (GraniteModel, "granite")}
+    all_model_classes = (GraniteMoeHybridModel, GraniteMoeHybridForCausalLM)
+    all_generative_model_classes = {GraniteMoeHybridForCausalLM: (GraniteMoeHybridModel, "granitemoehybrid")}
     test_missing_keys = False
     test_torchscript = False
     test_pruning = False
     test_head_masking = False
     test_model_parallel = False
 
-    @gpu_device_initializer(log_prefix="GraniteModelTest")
+    @gpu_device_initializer(log_prefix="GraniteMoeHybridModelTest")
     def setUp(self):
         super().setUp()
-        self.model_tester = GraniteModelTester(self)
-        self.config_tester = ConfigTester(self, config_class=GraniteConfig, hidden_size=37)
+        self.model_tester = GraniteMoeHybridModelTester(self)
+        self.config_tester = ConfigTester(self, config_class=GraniteMoeHybridConfig, hidden_size=37)
 
     def _get_input_ids_and_config(self):
         config, inputs_dict = self.model_tester.prepare_config_and_inputs_for_common()
@@ -289,7 +289,7 @@ class GraniteModelTest(ModelTesterMixin, GenerationTesterMixin, unittest.TestCas
 
     def test_model_cache_with_return_dict_false(self):
         config, input_ids, *_ = self.model_tester.prepare_config_and_inputs()
-        model = GraniteModel(config)
+        model = GraniteMoeHybridModel(config)
         model.eval()
 
         outputs = model(input_ids, use_cache=True, return_dict=False)
@@ -323,5 +323,5 @@ class GraniteModelTest(ModelTesterMixin, GenerationTesterMixin, unittest.TestCas
         self.model_tester.create_and_check_generate(*config_and_inputs[:3])
 
 
-class GraniteGenerationD2STest(GenerationD2STestMixin, unittest.TestCase):
+class GraniteMoeHybridGenerationD2STest(GenerationD2STestMixin, unittest.TestCase):
     internal_testing_model = None

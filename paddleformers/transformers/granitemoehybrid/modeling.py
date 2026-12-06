@@ -31,7 +31,7 @@ from ..masking_utils import create_causal_mask_and_row_indices
 from ..model_outputs import BaseModelOutputWithPast, CausalLMOutputWithPast
 from ..model_utils import PretrainedModel, register_base_model
 from ..modeling_rope_utils import ROPE_INIT_FUNCTIONS, dynamic_rope_update
-from .configuration import GraniteConfig
+from .configuration import GraniteMoeHybridConfig
 
 try:
     from paddle.distributed.flex_checkpoint.dcp.sharded_weight import (
@@ -61,8 +61,8 @@ def apply_rotary_pos_emb(q, k, cos, sin, position_ids=None, unsqueeze_dim=1):
     return q_embed.astype(original_dtype), k_embed.astype(original_dtype)
 
 
-class GraniteAttention(nn.Layer):
-    def __init__(self, config: GraniteConfig, layer_idx: int):
+class GraniteMoeHybridAttention(nn.Layer):
+    def __init__(self, config: GraniteMoeHybridConfig, layer_idx: int):
         super().__init__()
         self.config = config
         self.layer_idx = layer_idx
@@ -159,10 +159,10 @@ class GraniteAttention(nn.Layer):
         return attn_output, attn_weights
 
 
-class GraniteMLP(nn.Layer):
+class GraniteMoeHybridMLP(nn.Layer):
     """Granite shared MLP: uses input_linear (fused gate+up) and output_linear (down)."""
 
-    def __init__(self, config: GraniteConfig):
+    def __init__(self, config: GraniteMoeHybridConfig):
         super().__init__()
         self.hidden_size = config.hidden_size
         self.intermediate_size = config.shared_intermediate_size
@@ -190,13 +190,13 @@ class GraniteMLP(nn.Layer):
         return x
 
 
-class GraniteDecoderLayer(nn.Layer):
-    def __init__(self, config: GraniteConfig, layer_idx: int):
+class GraniteMoeHybridDecoderLayer(nn.Layer):
+    def __init__(self, config: GraniteMoeHybridConfig, layer_idx: int):
         super().__init__()
         self.config = config
         self.hidden_size = config.hidden_size
-        self.self_attn = GraniteAttention(config=config, layer_idx=layer_idx)
-        self.shared_mlp = GraniteMLP(config)
+        self.self_attn = GraniteMoeHybridAttention(config=config, layer_idx=layer_idx)
+        self.shared_mlp = GraniteMoeHybridMLP(config)
         self.input_layernorm = GeneralNorm.create(
             config=config,
             norm_type="rms_norm",
@@ -246,7 +246,7 @@ class GraniteDecoderLayer(nn.Layer):
         return hidden_states
 
 
-class GraniteRotaryEmbedding(nn.Layer):
+class GraniteMoeHybridRotaryEmbedding(nn.Layer):
     def __init__(self, config):
         super().__init__()
         self.max_seq_len_cached = config.max_position_embeddings
@@ -268,7 +268,7 @@ class GraniteRotaryEmbedding(nn.Layer):
 
     @staticmethod
     def compute_default_rope_parameters(
-        config: Optional[GraniteConfig] = None,
+        config: Optional[GraniteMoeHybridConfig] = None,
         seq_len: Optional[int] = None,
     ) -> tuple["paddle.Tensor", float]:
         base = config.rope_parameters["rope_theta"]
@@ -291,8 +291,8 @@ class GraniteRotaryEmbedding(nn.Layer):
         return cos.to(dtype=x.dtype), sin.to(dtype=x.dtype)
 
 
-class GranitePretrainedModel(PretrainedModel):
-    config_class = GraniteConfig
+class GraniteMoeHybridPretrainedModel(PretrainedModel):
+    config_class = GraniteMoeHybridConfig
     base_model_prefix = "model"
     transpose_weight_keys = [
         "q_proj",
@@ -316,7 +316,7 @@ class GranitePretrainedModel(PretrainedModel):
         return build_sharded_state_dict(state_dict, None, structured_name_prefix)
 
     @classmethod
-    def _gen_aoa_config(cls, config: GraniteConfig):
+    def _gen_aoa_config(cls, config: GraniteMoeHybridConfig):
         model_prefix = cls.base_model_prefix + "." if cls != cls.base_model_class else ""
 
         aoa_statements = [
@@ -348,7 +348,7 @@ class GranitePretrainedModel(PretrainedModel):
         return {"aoa_statements": aoa_statements}
 
     @classmethod
-    def _gen_inv_aoa_config(cls, config: GraniteConfig):
+    def _gen_inv_aoa_config(cls, config: GraniteMoeHybridConfig):
         model_prefix = cls.base_model_prefix + "." if cls != cls.base_model_class else ""
 
         aoa_statements = [
@@ -379,8 +379,8 @@ class GranitePretrainedModel(PretrainedModel):
 
 
 @register_base_model
-class GraniteModel(GranitePretrainedModel):
-    def __init__(self, config: GraniteConfig):
+class GraniteMoeHybridModel(GraniteMoeHybridPretrainedModel):
+    def __init__(self, config: GraniteMoeHybridConfig):
         super().__init__(config)
         self.config = config
         self.padding_idx = config.pad_token_id
@@ -394,7 +394,7 @@ class GraniteModel(GranitePretrainedModel):
             padding_idx=self.padding_idx,
         )
         self.layers = nn.LayerList(
-            [GraniteDecoderLayer(config, layer_idx) for layer_idx in range(config.num_hidden_layers)]
+            [GraniteMoeHybridDecoderLayer(config, layer_idx) for layer_idx in range(config.num_hidden_layers)]
         )
         self.norm = GeneralNorm.create(
             config=config,
@@ -404,7 +404,7 @@ class GraniteModel(GranitePretrainedModel):
             norm_eps=config.rms_norm_eps,
             input_is_parallel=config.sequence_parallel,
         )
-        self.rotary_emb = GraniteRotaryEmbedding(config=config)
+        self.rotary_emb = GraniteMoeHybridRotaryEmbedding(config=config)
         # Granite difference: embedding_multiplier
         self.embedding_multiplier = config.embedding_multiplier
 
@@ -491,13 +491,13 @@ class GraniteModel(GranitePretrainedModel):
         )
 
 
-class GraniteForCausalLM(GranitePretrainedModel):
+class GraniteMoeHybridForCausalLM(GraniteMoeHybridPretrainedModel):
     _keys_to_ignore_on_load_missing = [r"lm_head.weight"]
 
-    def __init__(self, config: GraniteConfig):
+    def __init__(self, config: GraniteMoeHybridConfig):
         super().__init__(config)
         self.config = config
-        self.model = GraniteModel(config)
+        self.model = GraniteMoeHybridModel(config)
         self.lm_head = GeneralLMHead(config)
         self.criterion = CriterionLayer(config)
         # Granite difference: logits_scaling

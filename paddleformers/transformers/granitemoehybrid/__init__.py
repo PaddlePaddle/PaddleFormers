@@ -19,12 +19,12 @@ from typing import TYPE_CHECKING
 from ...utils.lazy_import import _LazyModule
 
 import_structure = {
-    "tokenizer": ["GraniteTokenizer"],
-    "configuration": ["GraniteConfig"],
+    "tokenizer": ["GraniteMoeHybridTokenizer"],
+    "configuration": ["GraniteMoeHybridConfig"],
     "modeling": [
-        "GraniteDecoderLayer",
-        "GraniteModel",
-        "GraniteForCausalLM",
+        "GraniteMoeHybridDecoderLayer",
+        "GraniteMoeHybridModel",
+        "GraniteMoeHybridForCausalLM",
     ],
 }
 

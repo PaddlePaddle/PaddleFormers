@@ -16,7 +16,7 @@ from ..configuration_utils import PretrainedConfig
 from ..modeling_rope_utils import rope_config_validation, standardize_rope_params
 
 
-class GraniteConfig(PretrainedConfig):
+class GraniteMoeHybridConfig(PretrainedConfig):
     model_type = "granitemoehybrid"
     tokenizer_class = "GPT2Tokenizer"
 
@@ -116,9 +116,9 @@ class GraniteConfig(PretrainedConfig):
         if layer_types is None:
             layer_types = ["attention"] * num_hidden_layers
         if any(layer_type != "attention" for layer_type in layer_types):
-            raise ValueError("GraniteForCausalLM supports attention-only Granite configurations.")
+            raise ValueError("GraniteMoeHybridForCausalLM supports attention-only Granite configurations.")
         if num_local_experts or num_experts_per_tok:
-            raise ValueError("GraniteForCausalLM does not support MoE configurations.")
+            raise ValueError("GraniteMoeHybridForCausalLM does not support MoE configurations.")
         self.layer_types = layer_types
         self.position_embedding_type = position_embedding_type
 

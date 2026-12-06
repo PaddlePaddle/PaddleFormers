@@ -15,6 +15,6 @@ import transformers as hf
 
 from ..tokenizer_utils import warp_tokenizer
 
-__all__ = ["GraniteTokenizer"]
+__all__ = ["GraniteMoeHybridTokenizer"]
 
-GraniteTokenizer = warp_tokenizer(hf.PreTrainedTokenizerFast)
+GraniteMoeHybridTokenizer = warp_tokenizer(hf.PreTrainedTokenizerFast)

@@ -171,9 +171,9 @@ import_structure = {
     "paddleocr_vl.processor": ["PaddleOCRVLProcessor"],
     "gpt_oss.configuration": ["GptOssConfig"],
     "gpt_oss.modeling": ["GptOssModel", "GptOssForCausalLM", "GptOssForCausalLMPipe"],
-    "granite.configuration": ["GraniteConfig"],
-    "granite.modeling": ["GraniteModel", "GraniteForCausalLM"],
-    "granite.tokenizer": ["GraniteTokenizer"],
+    "granitemoehybrid.configuration": ["GraniteMoeHybridConfig"],
+    "granitemoehybrid.modeling": ["GraniteMoeHybridModel", "GraniteMoeHybridForCausalLM"],
+    "granitemoehybrid.tokenizer": ["GraniteMoeHybridTokenizer"],
     "kimi_k25.vision_processor": ["KimiK25VisionProcessor"],
     "kimi_k25.processor": ["KimiK25Processor"],
     "kimi_k25.tokenizer": ["TikTokenTokenizer"],
@@ -299,7 +299,7 @@ import_structure = {
         "Qwen3NextPretrainingCriterion",
     ],
     "llama": [],
-    "granite": [],
+    "granitemoehybrid": [],
     "qwen2": [],
     "glm_ocr": [],
     "qwen3": [],
@@ -466,7 +466,7 @@ if TYPE_CHECKING:
     from .glm_moe_dsa import *
     from .glm_ocr import *
     from .gpt_oss import *
-    from .granite import *
+    from .granitemoehybrid import *
     from .intern import *
     from .intern_lm2 import InternLM2Tokenizer
     from .intern_lm2_5 import *
