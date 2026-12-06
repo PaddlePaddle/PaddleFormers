@@ -86,7 +86,6 @@ class GraniteMoeHybridAttention(nn.Layer):
             config.num_attention_heads % config.num_key_value_heads == 0
         ), "num_attention_heads must be divisible by num_key_value_heads"
         self.num_key_value_groups = config.num_attention_heads // config.num_key_value_heads
-        # Granite difference: scaling = attention_multiplier instead of head_dim**-0.5
         self.scaling = config.attention_multiplier
         self.attention_dropout = config.attention_dropout
 
@@ -192,9 +191,7 @@ class GraniteMoeHybridAttention(nn.Layer):
         dropout: float = 0.0,
         scaling: float | None = None,
     ) -> tuple[paddle.Tensor, None]:
-        # flashmask_attention always applies head_dim**-0.5 internally and exposes no
-        # softmax_scale argument; pre-multiply query so the effective scale is
-        # attention_multiplier.
+        # flashmask_attention always applies head_dim**-0.5, so pre-scale the query.
         if scaling is not None:
             head_dim = query.shape[-1]
             default_fa_scale = head_dim**-0.5
@@ -262,7 +259,6 @@ class GraniteMoeHybridDecoderLayer(nn.Layer):
             norm_eps=config.rms_norm_eps,
             input_is_parallel=config.sequence_parallel,
         )
-        # Granite difference: residual_multiplier
         self.residual_multiplier = config.residual_multiplier
 
         if config.sequence_parallel:
@@ -289,7 +285,6 @@ class GraniteMoeHybridDecoderLayer(nn.Layer):
             past_key_values=past_key_values,
             use_cache=use_cache,
         )
-        # Granite difference: residual + hidden_states * residual_multiplier
         hidden_states = residual + hidden_states * self.residual_multiplier
 
         residual = hidden_states
@@ -334,7 +329,6 @@ class GraniteMoeHybridRotaryEmbedding(nn.Layer):
     def forward(self, x, position_ids):
         with paddle.amp.auto_cast(enable=False):
             inv_freq = self.inv_freq.astype("float32")
-            # Use broadcasting instead of matmul: [1, 1, 32] * [batch, seq, 1] = [batch, seq, 32]
             freqs = paddle.multiply(
                 inv_freq.reshape([1, 1, -1]), position_ids.astype("float32").unsqueeze(-1)
             )  # [batch, seq, head_dim/2]
@@ -381,8 +375,6 @@ class GraniteMoeHybridPretrainedModel(PretrainedModel):
             actions[f"{layer_prefix}.self_attn.k_proj.weight"] = partial(fn, is_column=True)
             actions[f"{layer_prefix}.self_attn.v_proj.weight"] = partial(fn, is_column=True)
             actions[f"{layer_prefix}.self_attn.o_proj.weight"] = partial(fn, is_column=False)
-            # input_linear stores the fused [gate, up] projection; split both parts
-            # so each TP rank gets its own gate shard followed by its up shard.
             actions[f"{layer_prefix}.shared_mlp.input_linear.weight"] = partial(
                 fn, is_column=True, is_naive_2fuse=True
             )
@@ -472,8 +464,7 @@ class GraniteMoeHybridModel(GraniteMoeHybridPretrainedModel):
             config=config,
             num_embeddings=self.vocab_size,
             embedding_dim=self.hidden_size,
-            # Paddle masks padding_idx to zeros during forward, which differs from
-            # torch and would drop real token embeddings; keep it unset.
+            # Paddle masks padding_idx to zeros during forward, so keep it unset.
             padding_idx=None,
         )
         self.layers = nn.LayerList(
@@ -490,7 +481,6 @@ class GraniteMoeHybridModel(GraniteMoeHybridPretrainedModel):
         self.rotary_emb = (
             GraniteMoeHybridRotaryEmbedding(config=config) if config.position_embedding_type == "rope" else None
         )
-        # Granite difference: embedding_multiplier
         self.embedding_multiplier = config.embedding_multiplier
 
     @paddle.jit.not_to_static
@@ -546,7 +536,6 @@ class GraniteMoeHybridModel(GraniteMoeHybridPretrainedModel):
         if inputs_embeds is None:
             inputs_embeds = self.embed_tokens(input_ids).astype(self.embed_tokens.weight.dtype)
         inputs_embeds = cast(paddle.Tensor, inputs_embeds)
-        # Granite difference: multiply by embedding_multiplier
         inputs_embeds = inputs_embeds * self.embedding_multiplier
         bsz, seq_length, _ = inputs_embeds.shape
 
@@ -638,7 +627,6 @@ class GraniteMoeHybridForCausalLM(GraniteMoeHybridPretrainedModel):
         self.model = GraniteMoeHybridModel(config)
         self.lm_head = GeneralLMHead(config)
         self.criterion = CriterionLayer(config)
-        # Granite difference: logits_scaling
         self.logits_scaling = config.logits_scaling
         self.tie_weights()
 
@@ -688,7 +676,6 @@ class GraniteMoeHybridForCausalLM(GraniteMoeHybridPretrainedModel):
 
         hidden_states = outputs[0]
         logits = self.lm_head(hidden_states)
-        # Granite difference: divide by logits_scaling
         if isinstance(logits, tuple):
             hidden_states, lm_head_weight, lm_head_bias, transpose_y = logits
             logits = (
