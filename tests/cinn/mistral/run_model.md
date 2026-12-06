@@ -33,3 +33,11 @@ bash tests/cinn/mistral/run_model_cinn.sh
 4. 将 `checkpoint/config.json` 与 `checkpoint/initial.pdparams`上传到 `checkpoints/initial/`；这是本次随机缩层测试匹配的权重，不能标为完整预训练7B 权重。
 
 模型空间和具体运行记录见交付表。原模型来源为 AIStudio 51397 `ModelHunter/Mistral-7B-Instruct-v0.3`，按要求另建自有库交付本次修改与测试材料。
+
+## AIStudio log filenames
+
+AIStudio rejects the `.log` suffix. As confirmed by the model publisher on 2026-12-06,
+upload each log with an extra `.txt`: `scripts/train_log/dy.log.txt`,
+`scripts/train_log/cinn.log.txt`, and `run.log.txt` for raw inference logs.
+Locally generated logs retain their original names and contents.
+The published `aistudio_file_mapping.json` records every renamed path.
