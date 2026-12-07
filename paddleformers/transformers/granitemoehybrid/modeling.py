@@ -401,6 +401,17 @@ class GraniteMoeHybridPretrainedModel(PretrainedModel):
     _supports_flash_attn = True
     _supports_sdpa = True
 
+    def resize_token_embeddings(self, new_num_tokens: int | None = None):
+        embedding = self.get_input_embeddings()
+        if isinstance(embedding, GraniteMoeHybridVocabParallelEmbedding):
+            if new_num_tokens is not None and new_num_tokens != self.config.vocab_size:
+                raise NotImplementedError(
+                    "GraniteMoeHybrid does not support resizing a tensor-parallel vocabulary; "
+                    f"the checkpoint vocabulary is {self.config.vocab_size} and every rank only holds a shard of it."
+                )
+            return embedding
+        return super().resize_token_embeddings(new_num_tokens)
+
     def _get_resized_embeddings(self, old_embeddings: nn.Embedding, new_num_tokens: int | None = None):
         if new_num_tokens is None or new_num_tokens == self.config.vocab_size:
             return old_embeddings

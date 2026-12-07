@@ -726,27 +726,36 @@ class GraniteMoeHybridPipeAndLossTest(unittest.TestCase):
         suffixes = {key.rsplit("shared_mlp.", 1)[-1] for key in state_dict if "shared_mlp." in key}
         self.assertEqual(suffixes, {"up_gate_proj.weight", "down_proj.weight"})
 
-    def test_resize_token_embeddings_noop_at_global_vocab_size(self):
+    def test_resize_token_embeddings_single_device(self):
         config = self._config(embedding_multiplier=2.0)
         model = GraniteMoeHybridForCausalLM(config)
         embedding = model.get_input_embeddings()
-        self.assertIs(model._get_resized_embeddings(embedding, config.vocab_size), embedding)
+        self.assertIs(model.resize_token_embeddings(None), embedding)
+        self.assertIs(model.resize_token_embeddings(config.vocab_size), embedding)
 
-    def test_resize_token_embeddings_rejects_tensor_parallel_embedding(self):
+        old_vocab_size = config.vocab_size
+        grown = model.resize_token_embeddings(old_vocab_size + 16)
+        self.assertEqual(grown.weight.shape[0], old_vocab_size + 16)
+        self.assertEqual(config.vocab_size, old_vocab_size + 16)
+
+        shrunk = model.resize_token_embeddings(old_vocab_size)
+        self.assertEqual(shrunk.weight.shape[0], old_vocab_size)
+        self.assertEqual(config.vocab_size, old_vocab_size)
+        input_ids = ids_tensor([1, 3], old_vocab_size, dtype=paddle.int64)
+        self.assertEqual(model(input_ids, return_dict=True).logits.shape[-1], old_vocab_size)
+
+    def test_resize_token_embeddings_tensor_parallel(self):
         config = self._config()
         model = GraniteMoeHybridForCausalLM(config)
         tp_embedding = object.__new__(GraniteMoeHybridVocabParallelEmbedding)
-        with self.assertRaises(NotImplementedError):
-            model._get_resized_embeddings(tp_embedding, config.vocab_size + 8)
-
-    def test_resize_token_embeddings_updates_logits(self):
-        config = self._config(embedding_multiplier=2.0)
-        model = GraniteMoeHybridForCausalLM(config)
-        old_vocab_size = config.vocab_size
-        model.resize_token_embeddings(old_vocab_size + 16)
-        self.assertEqual(config.vocab_size, old_vocab_size + 16)
-        input_ids = ids_tensor([1, 3], old_vocab_size, dtype=paddle.int64)
-        self.assertEqual(model(input_ids, return_dict=True).logits.shape[-1], old_vocab_size + 16)
+        model.model.embed_tokens = tp_embedding
+        self.assertIs(model.get_input_embeddings(), tp_embedding)
+        self.assertIs(model.resize_token_embeddings(None), tp_embedding)
+        self.assertIs(model.resize_token_embeddings(config.vocab_size), tp_embedding)
+        for new_num_tokens in (config.vocab_size // 2, config.vocab_size + 8):
+            with self.subTest(new_num_tokens=new_num_tokens):
+                with self.assertRaises(NotImplementedError):
+                    model.resize_token_embeddings(new_num_tokens)
 
     def test_tensor_parallel_mappings_cover_shared_mlp(self):
         config = self._config()
@@ -1040,8 +1049,12 @@ class GraniteMoeHybridPipelineTest(unittest.TestCase):
                     config.tie_word_embeddings = tie_word_embeddings
                     config.position_embedding_type = position_embedding_type
                     pipe = GraniteMoeHybridForCausalLMPipe(config)
-                    self.assertGreaterEqual(len(pipe.run_function), 1)
-                    self.assertTrue(any(isinstance(stage, EmbeddingPipe) for stage in pipe.run_function))
+                    stages = pipe.run_function
+                    self.assertTrue(stages)
+                    has_embedding = any(isinstance(stage, EmbeddingPipe) for stage in stages)
+                    has_lm_head = any(isinstance(stage, GraniteMoeHybridLMHeadPipe) for stage in stages)
+                    self.assertEqual(has_embedding, pipe._stage_id == 0)
+                    self.assertEqual(has_lm_head, pipe._stage_id == pipe._num_stages - 1)
                     self.assertTrue(list(pipe.parameters()))
 
 
