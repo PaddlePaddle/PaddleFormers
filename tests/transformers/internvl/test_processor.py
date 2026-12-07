@@ -30,7 +30,7 @@ from paddleformers.transformers import (
     InternVLImageProcessor,
     InternVLProcessor,
 )
-from paddleformers.transformers.internvl3_5.image_processor import _to_pil_image
+from paddleformers.transformers.internvl.image_processor import _to_pil_image
 
 
 class InternVLProcessorTest(unittest.TestCase):
@@ -262,6 +262,114 @@ class InternVLProcessorTest(unittest.TestCase):
         )[0]
         self.assertEqual(processed[0]["content"] + "|" + processed[2]["content"], joined)
         self.assertEqual(processed[1], messages[1])
+
+    # InternVL3 checkpoints: a legacy CLIP feature extractor config (int `size`), no `processor_class` anywhere,
+    # no processor_config.json, and the chat template only in tokenizer_config.json.
+    INTERNVL3_PREPROCESSOR_CONFIG = {
+        "crop_size": 28,
+        "do_center_crop": True,
+        "do_normalize": True,
+        "do_resize": True,
+        "feature_extractor_type": "CLIPFeatureExtractor",
+        "image_mean": [0.485, 0.456, 0.406],
+        "image_std": [0.229, 0.224, 0.225],
+        "resample": 3,
+        "size": 28,
+    }
+    INTERNVL3_CHAT_TEMPLATE = (
+        "{% if messages[0]['role'] != 'system' %}system: default prompt\n{% endif %}"
+        "{% for message in messages %}{{ message['role'] }}: {{ message['content'] }}\n{% endfor %}"
+        "{% if add_generation_prompt %}assistant: {% endif %}"
+    )
+
+    def _save_internvl3_style_checkpoint(self, tmpdir, model_type="internvl_chat"):
+        self._save_tiny_tokenizer(tmpdir)
+        tokenizer_config_path = os.path.join(tmpdir, "tokenizer_config.json")
+        with open(tokenizer_config_path, encoding="utf-8") as tokenizer_config_file:
+            tokenizer_config = json.load(tokenizer_config_file)
+        tokenizer_config["chat_template"] = self.INTERNVL3_CHAT_TEMPLATE
+        self.assertNotIn("processor_class", tokenizer_config)
+        with open(tokenizer_config_path, "w", encoding="utf-8") as tokenizer_config_file:
+            json.dump(tokenizer_config, tokenizer_config_file)
+        with open(os.path.join(tmpdir, "preprocessor_config.json"), "w", encoding="utf-8") as config_file:
+            json.dump(self.INTERNVL3_PREPROCESSOR_CONFIG, config_file)
+        with open(os.path.join(tmpdir, "config.json"), "w", encoding="utf-8") as config_file:
+            json.dump({"model_type": model_type, "llm_config": {"model_type": "qwen2"}}, config_file)
+
+    def test_image_processor_accepts_int_size(self):
+        image_processor = InternVLImageProcessor(size=28, max_patches=2)
+        self.assertEqual(image_processor.size, {"height": 28, "width": 28})
+        outputs = image_processor(images=Image.new("RGB", (80, 20), (127, 64, 32)), return_tensors="pd")
+        self.assertEqual(list(outputs["pixel_values"].shape), [3, 3, 28, 28])
+
+    def test_auto_image_processor_uses_internvl_for_legacy_clip_config(self):
+        image = Image.new("RGB", (80, 20), (127, 64, 32))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._save_internvl3_style_checkpoint(tmpdir)
+            image_processor = AutoImageProcessor.from_pretrained(
+                tmpdir, download_hub="huggingface", local_files_only=True
+            )
+            outputs = image_processor(images=image, max_patches=2, return_tensors="pd")
+
+        # Not the CLIPImageProcessor the legacy config names: that one would resize and center crop to one image.
+        self.assertIsInstance(image_processor, InternVLImageProcessor)
+        self.assertEqual(image_processor.size, {"height": 28, "width": 28})
+        self.assertEqual(outputs["num_patches_list"], [3])
+        self.assertEqual(list(outputs["pixel_values"].shape), [3, 3, 28, 28])
+
+    def test_auto_image_processor_keeps_clip_for_other_model_types(self):
+        # The special case is limited to `internvl_chat`.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(os.path.join(tmpdir, "preprocessor_config.json"), "w", encoding="utf-8") as config_file:
+                json.dump(self.INTERNVL3_PREPROCESSOR_CONFIG, config_file)
+            for model_type in ("clip", None):
+                with self.subTest(model_type=model_type):
+                    config_path = os.path.join(tmpdir, "config.json")
+                    if model_type is None:
+                        os.remove(config_path)
+                    else:
+                        with open(config_path, "w", encoding="utf-8") as config_file:
+                            json.dump({"model_type": model_type}, config_file)
+                    image_processor = AutoImageProcessor.from_pretrained(
+                        tmpdir, download_hub="huggingface", local_files_only=True
+                    )
+                    self.assertNotIsInstance(image_processor, InternVLImageProcessor)
+                    self.assertTrue(type(image_processor).__name__.startswith("CLIPImageProcessor"))
+
+    def test_auto_processor_resolves_internvl_processor_from_model_type(self):
+        image = Image.new("RGB", (28, 28), (127, 64, 32))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._save_internvl3_style_checkpoint(tmpdir)
+            processor = AutoProcessor.from_pretrained(tmpdir, download_hub="huggingface", local_files_only=True)
+            messages = [{"role": "user", "content": "<image>\nDescribe the image shortly."}]
+            rendered = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+            outputs = processor(images=image, text="<image>\nDescribe the image shortly.", return_tensors="pd")
+
+        # Not a bare tokenizer: `internvl_chat` is looked up in the PaddleFormers processor table.
+        self.assertIsInstance(processor, InternVLProcessor)
+        self.assertIsInstance(processor.image_processor, InternVLImageProcessor)
+        # The id comes from the tokenizer, whatever the checkpoint.
+        self.assertEqual(processor.img_context_token_id, 1)
+        # The chat template of tokenizer_config.json is used, including its default system prompt.
+        self.assertEqual(rendered, "system: default prompt\nuser: <image>\nDescribe the image shortly.\nassistant: ")
+        self.assertEqual(list(outputs["pixel_values"].shape), [1, 3, 28, 28])
+        self.assertEqual(int((outputs["input_ids"] == 1).sum()), processor.image_seq_length)
+
+    def test_processor_without_tokenizer_has_no_img_context_token_id(self):
+        # There is no default id: it differs between the InternVL3 and InternVL3.5 tokenizers.
+        with patch("paddleformers.transformers.processing_utils.ProcessorMixin.__init__", return_value=None):
+            self.assertIsNone(InternVLProcessor(image_processor=None, tokenizer=None).img_context_token_id)
+
+    def test_internvl3_sft_template(self):
+        from paddleformers.datasets.template import InternVLPlugin
+        from paddleformers.datasets.template.template import TEMPLATES
+
+        # InternVL3 has a default system prompt, InternVL3.5 has none; both expand images the same way.
+        self.assertIn("InternVL", TEMPLATES["internvl3"].default_system)
+        self.assertFalse(TEMPLATES["internvl3_5"].default_system)
+        for name in ("internvl3", "internvl3_5"):
+            self.assertIsInstance(TEMPLATES[name].mm_plugin, InternVLPlugin)
+            self.assertEqual(TEMPLATES[name].format_user.slots, TEMPLATES["internvl3_5"].format_user.slots)
 
 
 if __name__ == "__main__":

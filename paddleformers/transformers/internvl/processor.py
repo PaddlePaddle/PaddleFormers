@@ -55,9 +55,13 @@ class InternVLProcessor(ProcessorMixin):
         self.img_start_token = img_start_token
         self.img_end_token = img_end_token
         self.img_context_token = img_context_token
+        # The id depends on the tokenizer: 151667 for InternVL3-1B (Qwen2.5), 151671 for InternVL3.5 (Qwen3).
         self.img_context_token_id = (
-            tokenizer.convert_tokens_to_ids(img_context_token) if tokenizer is not None else 151671
+            tokenizer.convert_tokens_to_ids(img_context_token) if tokenizer is not None else None
         )
+        if chat_template is None:
+            # InternVL3 checkpoints only store the chat template in `tokenizer_config.json`.
+            chat_template = getattr(tokenizer, "chat_template", None)
         super().__init__(image_processor, tokenizer, chat_template=chat_template)
 
     def _expand_image_tokens(self, text, num_patches_list):

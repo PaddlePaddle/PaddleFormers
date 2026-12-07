@@ -52,7 +52,7 @@ class InternVLImageProcessor(BaseImageProcessor):
     def __init__(
         self,
         do_resize: bool = True,
-        size: Optional[dict] = None,
+        size: Optional[Union[int, dict]] = None,
         resample: int = PILImageResampling.BICUBIC,
         do_rescale: bool = True,
         rescale_factor: Union[int, float] = 1 / 255,
@@ -67,7 +67,9 @@ class InternVLImageProcessor(BaseImageProcessor):
     ):
         super().__init__(**kwargs)
         self.do_resize = do_resize
-        self.size = size if size is not None else {"height": 448, "width": 448}
+        size = size if size is not None else {"height": 448, "width": 448}
+        # InternVL3 checkpoints store `size` as an int (448); InternVL3.5 ones as `{"height": 448, "width": 448}`.
+        self.size = {"height": size, "width": size} if isinstance(size, int) else size
         self.resample = resample
         self.do_rescale = do_rescale
         self.rescale_factor = rescale_factor
@@ -138,7 +140,7 @@ class InternVLImageProcessor(BaseImageProcessor):
         array = np.asarray(image).astype("float32")
         if array.ndim != 3 or array.shape[-1] != 3:
             raise ValueError(
-                f"InternVL3.5 expects 3-channel RGB images, got an image in mode {image.mode!r}; "
+                f"InternVL expects 3-channel RGB images, got an image in mode {image.mode!r}; "
                 "set `do_convert_rgb=True` to convert it."
             )
         if self.do_rescale:

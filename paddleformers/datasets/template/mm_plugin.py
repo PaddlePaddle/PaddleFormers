@@ -1853,7 +1853,7 @@ class GlmOcrPlugin(BasePlugin):
 
 @dataclass
 class InternVLPlugin(BasePlugin):
-    r"""InternVL3.5: each image is split into 448x448 tiles and every tile becomes `image_seq_length`
+    r"""InternVL3 / InternVL3.5: each image is split into 448x448 tiles and every tile becomes `image_seq_length`
     `<IMG_CONTEXT>` tokens, wrapped in `<img>` ... `</img>` as `InternVLProcessor` does."""
 
     @override
@@ -2032,7 +2032,7 @@ PLUGINS = {
     "glm_ocr": GlmOcrPlugin,
     "molmo": MolmoPlugin,
     "kimi_k3": KimiK3Plugin,
-    "internvl3_5": InternVLPlugin,
+    "internvl": InternVLPlugin,
 }
 
 

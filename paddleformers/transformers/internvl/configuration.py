@@ -19,18 +19,23 @@
 import re
 
 from ..configuration_utils import PretrainedConfig
+from ..qwen2.configuration import Qwen2Config
 from ..qwen3.configuration import Qwen3Config
 from ..qwen3_moe.configuration import Qwen3MoeConfig
 
 __all__ = ["InternVisionConfig", "InternVLChatConfig"]
 
-_LLM_CONFIG_CLASSES = {"qwen3": Qwen3Config, "qwen3_moe": Qwen3MoeConfig}
-# Matches `Qwen3ForCausalLM`, `Qwen3MoeModel`, ... but not other Qwen3 families such as `Qwen3NextForCausalLM`.
-_LLM_ARCHITECTURE_PATTERN = re.compile(r"Qwen3(Moe)?(Model|ForCausalLM[A-Za-z]*)")
+# Language models by `llm_config.model_type`: InternVL3 uses Qwen2.5 (`qwen2`), InternVL3.5 uses Qwen3 (`qwen3`)
+# or Qwen3-MoE (`qwen3_moe`). InternLM based checkpoints such as InternVL3-9B (`internlm2`) are not supported yet.
+_LLM_CONFIG_CLASSES = {"qwen2": Qwen2Config, "qwen3": Qwen3Config, "qwen3_moe": Qwen3MoeConfig}
+_LLM_ARCHITECTURE_PREFIXES = {"Qwen2": Qwen2Config, "Qwen3": Qwen3Config, "Qwen3Moe": Qwen3MoeConfig}
+# Used with `fullmatch`: accepts `Qwen2ForCausalLM`, `Qwen3MoeModel`, ... but not the other families sharing a
+# prefix, such as `Qwen2VLForConditionalGeneration`, `Qwen2MoeForCausalLM` or `Qwen3NextForCausalLM`.
+_LLM_ARCHITECTURE_PATTERN = re.compile(r"(Qwen2|Qwen3|Qwen3Moe)(Model|ForCausalLM[A-Za-z]*)")
 
 
 def _get_llm_config_class(llm_config):
-    if isinstance(llm_config, (Qwen3Config, Qwen3MoeConfig)):
+    if isinstance(llm_config, tuple(_LLM_CONFIG_CLASSES.values())):
         return llm_config.__class__
     if isinstance(llm_config, dict):
         model_type = llm_config.get("model_type")
@@ -47,12 +52,14 @@ def _get_llm_config_class(llm_config):
         llm_config_classes = set()
         for architecture in architectures:
             match = _LLM_ARCHITECTURE_PATTERN.fullmatch(architecture)
-            llm_config_classes.add(match and (Qwen3MoeConfig if match.group(1) else Qwen3Config))
+            llm_config_classes.add(match and _LLM_ARCHITECTURE_PREFIXES[match.group(1)])
     if len(llm_config_classes) == 1 and None not in llm_config_classes:
         return llm_config_classes.pop()
     raise ValueError(
-        f"Unsupported InternVL3.5 llm_config (model_type={model_type!r}, architectures={architectures}); "
-        "only Qwen3 (model_type 'qwen3') and Qwen3-MoE (model_type 'qwen3_moe') language models are supported."
+        f"Unsupported InternVL llm_config (model_type={model_type!r}, architectures={architectures}); supported "
+        "language models are Qwen2 / Qwen2.5 (model_type 'qwen2', InternVL3), Qwen3 (model_type 'qwen3') and "
+        "Qwen3-MoE (model_type 'qwen3_moe', InternVL3.5). InternLM based checkpoints such as InternVL3-9B "
+        "(model_type 'internlm2') are not supported yet."
     )
 
 
@@ -106,6 +113,7 @@ class InternVisionConfig(PretrainedConfig):
 class InternVLChatConfig(PretrainedConfig):
     model_type = "internvl_chat"
     is_composition = True
+    # `llm_config` is a Qwen2, Qwen3 or Qwen3-MoE config, selected by `_get_llm_config_class`.
     sub_configs = {"vision_config": InternVisionConfig, "llm_config": Qwen3Config}
 
     def __init__(
@@ -123,7 +131,7 @@ class InternVLChatConfig(PretrainedConfig):
         ps_version="v1",
         min_dynamic_patch=1,
         max_dynamic_patch=6,
-        img_context_token_id=151671,
+        img_context_token_id=None,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -147,6 +155,8 @@ class InternVLChatConfig(PretrainedConfig):
         self.ps_version = ps_version
         self.min_dynamic_patch = min_dynamic_patch
         self.max_dynamic_patch = max_dynamic_patch
+        # The `<IMG_CONTEXT>` id depends on the tokenizer (151667 for InternVL3-1B, 151671 for InternVL3.5) and the
+        # HF checkpoints do not store it; `InternVLChatModel.from_pretrained` reads it from the tokenizer files.
         self.img_context_token_id = img_context_token_id
         self.tie_word_embeddings = self.llm_config.tie_word_embeddings
         self.vocab_size = self.llm_config.vocab_size

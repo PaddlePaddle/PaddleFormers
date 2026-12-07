@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import os
 import subprocess
 import sys
@@ -177,14 +178,26 @@ class InternVLModelTest(unittest.TestCase):
             {"model_type": None, "architectures": ["GptOssForCausalLM"]},
             {"model_type": None, "architectures": ["Qwen3NextForCausalLM"]},
             {"model_type": None, "architectures": ["Qwen3ForCausalLM", "Qwen3MoeForCausalLM"]},
+            # Same for the families sharing the `Qwen2` prefix.
+            {"model_type": "qwen2_vl", "architectures": ["Qwen2VLForConditionalGeneration"]},
+            {"model_type": "qwen2_5_vl_text", "architectures": ["Qwen2_5_VLTextModel"]},
+            {"model_type": "qwen2_moe", "architectures": ["Qwen2MoeForCausalLM"]},
+            {"model_type": None, "architectures": ["Qwen2VLForConditionalGeneration"]},
+            {"model_type": None, "architectures": ["Qwen2MoeForCausalLM"]},
+            {"model_type": None, "architectures": ["Qwen2ForCausalLM", "Qwen3ForCausalLM"]},
+            # InternVL3-9B: InternLM language models are not supported yet.
+            {"model_type": "internlm2", "architectures": ["InternLM2ForCausalLM"]},
+            {"model_type": None, "architectures": ["InternLM2ForCausalLM"]},
         ]
         for overrides in unsupported:
             with self.subTest(**overrides):
                 with self.assertRaises(ValueError):
                     self.get_config_with_llm_config(config, self.get_llm_config_dict(config, **overrides))
+        with self.assertRaisesRegex(ValueError, "InternVL3-9B.*not supported yet"):
+            self.get_config_with_llm_config(config, self.get_llm_config_dict(config, model_type="internlm2"))
 
     def test_config_llm_type_dispatch(self):
-        from paddleformers.transformers import Qwen3Config
+        from paddleformers.transformers import Qwen2Config, Qwen3Config
 
         config = self.get_config()
         supported = [
@@ -195,6 +208,9 @@ class InternVLModelTest(unittest.TestCase):
             ({"model_type": None, "architectures": ["Qwen3MoeForCausalLM"]}, Qwen3MoeConfig),
             ({"model_type": "qwen3", "architectures": ["Qwen3ForCausalLMDeprecated"]}, Qwen3Config),
             ({"model_type": "qwen3_moe", "architectures": ["Qwen3MoeForCausalLMPipe"]}, Qwen3MoeConfig),
+            ({"model_type": "qwen2", "architectures": None}, Qwen2Config),
+            ({"model_type": None, "architectures": ["Qwen2ForCausalLM"]}, Qwen2Config),
+            ({"model_type": "qwen2", "architectures": ["Qwen2ForCausalLMDeprecated"]}, Qwen2Config),
         ]
         for overrides, expected_class in supported:
             with self.subTest(**overrides):
@@ -521,7 +537,7 @@ class InternVLModelTest(unittest.TestCase):
         self.assertNotIn("text_config", config.to_dict())
 
     def test_vision_attention_matches_eager(self):
-        from paddleformers.transformers.internvl3_5.modeling import InternAttention
+        from paddleformers.transformers.internvl.modeling import InternAttention
 
         for qk_normalization in (False, True):
             vision_config = self.get_config().vision_config
@@ -607,6 +623,173 @@ class InternVLModelTest(unittest.TestCase):
             with paddle.no_grad():
                 actual = reloaded(**inputs, use_cache=False).logits
         paddle.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-5)
+
+    def get_qwen2_config(self, img_context_token_id=151):
+        # InternVL3: a Qwen2.5 language model, whose attention has q/k/v biases. Two key-value groups, so the
+        # fused qkv weights and biases are interleaved per group.
+        config = self.get_config()
+        llm_config = config.llm_config.to_dict()
+        for key in ("head_dim", "attention_bias"):
+            llm_config.pop(key, None)
+        llm_config.update(
+            {
+                "model_type": "qwen2",
+                "architectures": ["Qwen2ForCausalLM"],
+                "num_attention_heads": 4,
+                "num_key_value_heads": 2,
+            }
+        )
+        config = self.get_config_with_llm_config(config, llm_config)
+        config.img_context_token_id = img_context_token_id
+        return config
+
+    def test_qwen2_config_model_and_conversion_dispatch(self):
+        from paddleformers.transformers import Qwen2Config, Qwen2ForCausalLMDeprecated
+
+        config = self.get_qwen2_config()
+        model = InternVLChatModel(config).eval()
+
+        self.assertIsInstance(config.llm_config, Qwen2Config)
+        self.assertIsInstance(model.language_model, Qwen2ForCausalLMDeprecated)
+
+        mappings = InternVLChatModel._get_fuse_or_split_param_mappings(config)
+        for name in ("weight", "bias"):
+            self.assertIn(
+                tuple(
+                    f"language_model.model.layers.0.self_attn.{proj}_proj.{name}" for proj in ("q", "k", "v", "qkv")
+                ),
+                mappings,
+            )
+        # Qwen3 attention has no biases.
+        self.assertFalse(
+            any(
+                key[0].endswith("q_proj.bias")
+                for key in InternVLChatModel._get_fuse_or_split_param_mappings(self.get_config())
+            )
+        )
+        aoa_statements = InternVLChatModel._gen_aoa_config(config)["aoa_statements"]
+        self.assertTrue(
+            any(
+                "language_model.model.layers.$LAYER_ID.self_attn.q_proj.bias" in statement
+                and "language_model.model.layers.$LAYER_ID.self_attn.qkv_proj.bias" in statement
+                for statement in aoa_statements
+            )
+        )
+
+        with paddle.no_grad():
+            outputs = model(**self.get_inputs(), use_cache=False)
+        self.assertEqual(list(outputs.logits.shape), [1, 4, 200])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config.save_pretrained(tmpdir)
+            reloaded_config = InternVLChatConfig.from_pretrained(tmpdir, local_files_only=True)
+        self.assertIsInstance(reloaded_config.llm_config, Qwen2Config)
+
+    def test_qwen2_hf_layout_checkpoint_load(self):
+        from safetensors.numpy import load_file
+
+        paddle.seed(42)
+        model = InternVLChatModel(self.get_qwen2_config()).eval()
+        # Biases are zero-initialized; randomize them so that a wrongly fused bias changes the logits.
+        with paddle.no_grad():
+            for name, param in model.named_parameters():
+                if name.endswith("qkv_proj.bias"):
+                    param.set_value(paddle.randn(param.shape))
+        inputs = self.get_inputs()
+        with paddle.no_grad():
+            expected = model(**inputs, use_cache=False).logits
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # The flex checkpoint is saved in the HF layout: split q/k/v and gate/up projections.
+            model.save_pretrained(tmpdir, save_checkpoint_format="flex_checkpoint")
+            saved_keys = {key for path in Path(tmpdir).glob("*.safetensors") for key in load_file(path)}
+            self.assertIn("language_model.model.layers.0.self_attn.q_proj.bias", saved_keys)
+            self.assertNotIn("language_model.model.layers.0.self_attn.qkv_proj.bias", saved_keys)
+            for load_checkpoint_format in ("flex_checkpoint", ""):
+                with self.subTest(load_checkpoint_format=load_checkpoint_format):
+                    reloaded = InternVLChatModel.from_pretrained(
+                        tmpdir, convert_from_hf=True, load_checkpoint_format=load_checkpoint_format
+                    ).eval()
+                    with paddle.no_grad():
+                        actual = reloaded(**inputs, use_cache=False).logits
+                    paddle.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-5)
+
+    def test_img_context_token_id_is_read_from_tokenizer_files(self):
+        # HF checkpoints do not store the id in config.json and it differs between InternVL3 and InternVL3.5.
+        config = self.get_qwen2_config(img_context_token_id=None)
+        self.assertIsNone(InternVLChatConfig().img_context_token_id)
+        model = InternVLChatModel(config).eval()
+        self.assertIsNone(model.img_context_token_id)
+        tokenizer_files = {
+            "tokenizer_config.json": {
+                "added_tokens_decoder": {"150": {"content": "<img>"}, "151": {"content": "<IMG_CONTEXT>"}}
+            },
+            "added_tokens.json": {"<img>": 150, "<IMG_CONTEXT>": 151},
+        }
+        for filename, content in tokenizer_files.items():
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as tmpdir:
+                model.save_pretrained(tmpdir, save_checkpoint_format="")
+                with open(os.path.join(tmpdir, filename), "w", encoding="utf-8") as tokenizer_file:
+                    json.dump(content, tokenizer_file)
+                reloaded = InternVLChatModel.from_pretrained(tmpdir, load_checkpoint_format="").eval()
+                self.assertEqual(reloaded.img_context_token_id, 151)
+                self.assertEqual(reloaded.config.img_context_token_id, 151)
+                with paddle.no_grad():
+                    outputs = reloaded(**self.get_inputs(), use_cache=False)
+                self.assertEqual(list(outputs.logits.shape), [1, 4, 200])
+                # The resolved id is saved with the model, so the tokenizer files are no longer needed.
+                with tempfile.TemporaryDirectory() as resaved_dir:
+                    reloaded.save_pretrained(resaved_dir, save_checkpoint_format="")
+                    self.assertEqual(InternVLChatConfig.from_pretrained(resaved_dir).img_context_token_id, 151)
+
+    def test_img_context_token_id_in_config_wins_over_tokenizer_files(self):
+        model = InternVLChatModel(self.get_qwen2_config(img_context_token_id=151)).eval()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model.save_pretrained(tmpdir, save_checkpoint_format="")
+            with open(os.path.join(tmpdir, "added_tokens.json"), "w", encoding="utf-8") as tokenizer_file:
+                json.dump({"<IMG_CONTEXT>": 42}, tokenizer_file)
+            reloaded = InternVLChatModel.from_pretrained(tmpdir, load_checkpoint_format="")
+        self.assertEqual(reloaded.img_context_token_id, 151)
+
+    def test_missing_img_context_token_id(self):
+        model = InternVLChatModel(self.get_qwen2_config(img_context_token_id=None)).eval()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # No tokenizer files next to the weights: the id stays unset.
+            model.save_pretrained(tmpdir, save_checkpoint_format="")
+            reloaded = InternVLChatModel.from_pretrained(tmpdir, load_checkpoint_format="").eval()
+        self.assertIsNone(reloaded.img_context_token_id)
+        inputs = self.get_inputs()
+        with paddle.no_grad():
+            # Text-only inputs do not need it.
+            reloaded(input_ids=inputs["input_ids"], use_cache=False)
+            with self.assertRaisesRegex(ValueError, "img_context_token_id"):
+                reloaded(**inputs, use_cache=False)
+            with self.assertRaisesRegex(ValueError, "img_context_token_id"):
+                reloaded.generate(**inputs, max_new_tokens=2, num_beams=2)
+            # Set it the way the upstream `chat()` does.
+            reloaded.img_context_token_id = 151
+            self.assertEqual(reloaded.config.img_context_token_id, 151)
+            outputs = reloaded(**inputs, use_cache=False)
+        self.assertEqual(list(outputs.logits.shape), [1, 4, 200])
+
+    def test_auto_model_mapping_resolves_full_class_name(self):
+        from paddleformers.transformers import AutoModel
+        from paddleformers.transformers.auto.configuration import MODEL_NAMES_MAPPING
+        from paddleformers.transformers.auto.modeling import MODEL_MAPPING
+
+        # The fallback used when `architectures` is missing looks the class up by this exact name.
+        self.assertEqual(MODEL_NAMES_MAPPING["internvl_chat"], "InternVLChatModel")
+        self.assertIs(MODEL_MAPPING[InternVLChatConfig], InternVLChatModel)
+
+        model = InternVLChatModel(self.get_qwen2_config()).eval()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model.save_pretrained(tmpdir, save_checkpoint_format="")
+            config_path = os.path.join(tmpdir, "config.json")
+            with open(config_path, encoding="utf-8") as config_file:
+                config_dict = json.load(config_file)
+            config_dict.pop("architectures", None)
+            with open(config_path, "w", encoding="utf-8") as config_file:
+                json.dump(config_dict, config_file)
+            reloaded = AutoModel.from_pretrained(tmpdir, load_checkpoint_format="")
+        self.assertIsInstance(reloaded, InternVLChatModel)
 
 
 if __name__ == "__main__":

@@ -485,7 +485,7 @@ def get_lora_target_modules(model):
         ]
     elif model.config.model_type == "internvl_chat":
         target_modules = [
-            # Language Model (Qwen3 with fused projections)
+            # Language Model (Qwen2 / Qwen3 with fused projections)
             "language_model.*qkv_proj.*",
             "language_model.*o_proj.*",
             "language_model.*up_gate_proj.*",

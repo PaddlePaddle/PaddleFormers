@@ -20,16 +20,14 @@ import numpy as np
 from PIL import Image
 from transformers import AutoTokenizer
 
-from paddleformers.transformers.internvl3_5 import InternVLChatConfig as Config
-from paddleformers.transformers.internvl3_5 import InternVLChatModel as Model
-from paddleformers.transformers.internvl3_5.image_processor import (
-    InternVLImageProcessor,
-)
-from paddleformers.transformers.internvl3_5.modeling import DropPath
-from paddleformers.transformers.internvl3_5.processor import InternVLProcessor
+from paddleformers.transformers.internvl import InternVLChatConfig as Config
+from paddleformers.transformers.internvl import InternVLChatModel as Model
+from paddleformers.transformers.internvl.image_processor import InternVLImageProcessor
+from paddleformers.transformers.internvl.modeling import DropPath
+from paddleformers.transformers.internvl.processor import InternVLProcessor
 
 MODEL_NAME = "internvl3_5"
-MODEL_MODULES = ["internvl3_5", "qwen3"]
+MODEL_MODULES = ["internvl", "qwen3"]
 EXPECTED_UNUSED = []
 GRADIENT_PREFIXES = ["language_model.", "vision_model.", "mlp1."]
 SEED = 20261204

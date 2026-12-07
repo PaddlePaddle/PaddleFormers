@@ -16,6 +16,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import math
 import re
 from functools import partial
@@ -27,6 +28,8 @@ from paddle import nn
 from paddle.distributed.fleet.utils import recompute
 
 from ...nn.lm_head import LMHead as GeneralLMHead
+from ...utils.download import resolve_file_path
+from ...utils.log import logger
 from ..activations import ACT2FN
 from ..conversion_utils import fuse_param_func
 from ..model_outputs import (
@@ -35,10 +38,46 @@ from ..model_outputs import (
     CausalLMOutputWithPast,
 )
 from ..model_utils import PretrainedModel
+from ..qwen2.configuration import Qwen2Config
 from ..qwen3_moe.configuration import Qwen3MoeConfig
 from .configuration import InternVisionConfig, InternVLChatConfig
 
 __all__ = ["InternVisionModel", "InternVLChatModel", "InternVLChatForConditionalGeneration"]
+
+IMG_CONTEXT_TOKEN = "<IMG_CONTEXT>"
+
+
+def _read_img_context_token_id(pretrained_model_name_or_path, cache_dir=None, subfolder=None, download_hub=None):
+    """Read the `<IMG_CONTEXT>` token id from the tokenizer files stored next to the weights.
+
+    The id depends on the tokenizer (151667 for the Qwen2.5 based InternVL3-1B, 151671 for the Qwen3 based
+    InternVL3.5) and the HF checkpoints do not store it in `config.json`. Returns None when it cannot be found.
+    """
+    for filename in ("tokenizer_config.json", "added_tokens.json"):
+        try:
+            resolved_file = resolve_file_path(
+                pretrained_model_name_or_path,
+                filename,
+                subfolder,
+                cache_dir=cache_dir,
+                download_hub=download_hub,
+                force_return=True,
+            )
+        except Exception:
+            resolved_file = None
+        if resolved_file is None:
+            continue
+        with open(resolved_file, encoding="utf-8") as f:
+            content = json.load(f)
+        if filename == "added_tokens.json":
+            token_id = content.get(IMG_CONTEXT_TOKEN)
+            if token_id is not None:
+                return int(token_id)
+            continue
+        for token_id, token in (content.get("added_tokens_decoder") or {}).items():
+            if (token.get("content") if isinstance(token, dict) else token) == IMG_CONTEXT_TOKEN:
+                return int(token_id)
+    return None
 
 
 class DropPath(nn.Layer):
@@ -313,6 +352,16 @@ class InternVLChatPretrainedModel(PretrainedModel):
                     f"{prefix}.self_attn.qkv_proj.weight",
                 )
             ] = qkv_action
+            if isinstance(llm_config, Qwen2Config):
+                # Qwen2 / Qwen2.5 attention has q/k/v biases, Qwen3 has none.
+                mappings[
+                    (
+                        f"{prefix}.self_attn.q_proj.bias",
+                        f"{prefix}.self_attn.k_proj.bias",
+                        f"{prefix}.self_attn.v_proj.bias",
+                        f"{prefix}.self_attn.qkv_proj.bias",
+                    )
+                ] = qkv_action
             if isinstance(llm_config, Qwen3MoeConfig) and cls._is_moe_layer(llm_config, layer_id):
                 for expert_id in range(llm_config.num_experts):
                     mappings[
@@ -348,10 +397,15 @@ class InternVLChatPretrainedModel(PretrainedModel):
 
     @classmethod
     def _get_language_model_aoa_statements(cls, llm_config, inverse=False):
-        # Reuse the Qwen3 / Qwen3-MoE conversion rules so they stay in sync with the language model implementations.
+        # Reuse the Qwen2 / Qwen3 / Qwen3-MoE conversion rules so they stay in sync with the language model
+        # implementations.
         if isinstance(llm_config, Qwen3MoeConfig):
             from ..qwen3_moe.modeling import (
                 Qwen3MoeForCausalLMDeprecated as language_model_class,
+            )
+        elif isinstance(llm_config, Qwen2Config):
+            from ..qwen2.modeling import (
+                Qwen2ForCausalLMDeprecated as language_model_class,
             )
         else:
             from ..qwen3.modeling import (
@@ -404,7 +458,7 @@ class InternVLChatPretrainedModel(PretrainedModel):
 
     @classmethod
     def _gen_inv_aoa_config(cls, config: InternVLChatConfig):
-        # Use the explicit Qwen3 inverse: the one derived from `_gen_aoa_config` mixes up the gate/up rows of
+        # Use the language model's explicit inverse: the one derived from `_gen_aoa_config` mixes up the gate/up rows of
         # `up_gate_proj` when saving under tensor parallel.
         statements = cls._get_vision_aoa_statements()
         statements.extend(cls._get_language_model_aoa_statements(config.llm_config, inverse=True))
@@ -424,7 +478,6 @@ class InternVLChatModel(InternVLChatPretrainedModel):
         self.num_image_token = int((image_size // patch_size) ** 2 * (config.downsample_ratio**2))
         self.downsample_ratio = config.downsample_ratio
         self.ps_version = config.ps_version
-        self.img_context_token_id = config.img_context_token_id
 
         self.vision_model = vision_model if vision_model is not None else InternVisionModel(config.vision_config)
         self.language_model = language_model if language_model is not None else self._build_language_model(config)
@@ -439,14 +492,50 @@ class InternVLChatModel(InternVLChatPretrainedModel):
             nn.Linear(llm_hidden_size, llm_hidden_size),
         )
 
+    @classmethod
+    def from_pretrained(cls, pretrained_model_name_or_path, *args, **kwargs):
+        file_kwargs = {key: kwargs.get(key) for key in ("cache_dir", "subfolder", "download_hub")}
+        model = super().from_pretrained(pretrained_model_name_or_path, *args, **kwargs)
+        if model.img_context_token_id is None:
+            model.img_context_token_id = _read_img_context_token_id(pretrained_model_name_or_path, **file_kwargs)
+            if model.img_context_token_id is None:
+                logger.warning(
+                    f"Cannot find the {IMG_CONTEXT_TOKEN} token in the tokenizer files of "
+                    f"{pretrained_model_name_or_path}; set `model.img_context_token_id` before passing images."
+                )
+        return model
+
+    @property
+    def img_context_token_id(self):
+        # Kept on the config so that it is saved with the model.
+        return self.config.img_context_token_id
+
+    @img_context_token_id.setter
+    def img_context_token_id(self, value):
+        self.config.img_context_token_id = value
+
+    def _require_img_context_token_id(self):
+        if self.img_context_token_id is None:
+            raise ValueError(
+                f"`img_context_token_id` is not set. `from_pretrained` reads it from the tokenizer files; otherwise "
+                f"set `model.img_context_token_id = tokenizer.convert_tokens_to_ids('{IMG_CONTEXT_TOKEN}')`."
+            )
+        return self.img_context_token_id
+
     @staticmethod
     def _build_language_model(config):
-        # Qwen3 modeling modules import the PaddleFleet provider, an optional extra; import them only when
-        # the language model is built so the InternVL3.5 module itself stays importable without PaddleFleet.
+        # The language model modules import the PaddleFleet provider, an optional extra; import them only when
+        # the language model is built so the InternVL module itself stays importable without PaddleFleet.
+        # `InternVLChatConfig` only accepts the language models dispatched here: Qwen2 / Qwen2.5 (InternVL3),
+        # Qwen3 and Qwen3-MoE (InternVL3.5). InternLM based checkpoints (InternVL3-9B) are not supported yet.
         if isinstance(config.llm_config, Qwen3MoeConfig):
             from ..qwen3_moe.modeling import Qwen3MoeForCausalLMDeprecated
 
             return Qwen3MoeForCausalLMDeprecated(config.llm_config)
+        if isinstance(config.llm_config, Qwen2Config):
+            from ..qwen2.modeling import Qwen2ForCausalLMDeprecated
+
+            return Qwen2ForCausalLMDeprecated(config.llm_config)
         from ..qwen3.modeling import Qwen3ForCausalLMDeprecated
 
         return Qwen3ForCausalLMDeprecated(config.llm_config)
@@ -484,7 +573,7 @@ class InternVLChatModel(InternVLChatPretrainedModel):
         batch_size, seq_len, hidden_size = input_embeds.shape
         flat_embeds = input_embeds.reshape([batch_size * seq_len, hidden_size])
         flat_input_ids = input_ids.reshape([batch_size * seq_len])
-        selected = paddle.nonzero(flat_input_ids == self.img_context_token_id).flatten()
+        selected = paddle.nonzero(flat_input_ids == self._require_img_context_token_id()).flatten()
         vit_embeds = vit_embeds.reshape([-1, hidden_size]).astype(flat_embeds.dtype)
         if selected.shape[0] == 0:
             raise ValueError("No <IMG_CONTEXT> token found in input_ids.")
@@ -500,7 +589,7 @@ class InternVLChatModel(InternVLChatPretrainedModel):
         if visual_features is None:
             return None
 
-        context_token_counts = paddle.sum((input_ids == self.img_context_token_id).astype("int64"), axis=-1)
+        context_token_counts = paddle.sum((input_ids == self._require_img_context_token_id()).astype("int64"), axis=-1)
         feature_counts = (context_token_counts // self.num_image_token).numpy().tolist()
         chunks = []
         offset = 0
