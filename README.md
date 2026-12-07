@@ -177,7 +177,12 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     </tr>
     <!-- VLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="8" style="vertical-align: top;">VLM</td>
+      <td rowspan="10" style="vertical-align: top;">VLM</td>
+      <td>FastVLM</td>
+      <td>KamilaMila/FastVLM-0.5B（Transformers 原生格式）</td>
+      <td>fast_vlm</td>
+    </tr>
+    <tr>
       <td>LFM2-VL</td>
       <td>LiquidAI/LFM2.5-VL-450M</td>
       <td>lfm2_vl</td>
