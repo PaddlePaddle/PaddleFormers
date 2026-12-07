@@ -708,7 +708,6 @@ class TelechatModelTest(unittest.TestCase):
     def test_pp_seg_method_uses_framework_default(self):
         config = _config(vocab_size=64, hidden_size=64, ffn_hidden_size=128, n_layer=2, n_head=4)
         self.assertFalse(hasattr(config, "pp_seg_method"))
-        self.assertIsNotNone(re.search("DecoderLayer|EmptyLayer", "DecoderLayerPipe"))
 
     def test_for_causal_lm_defaults_to_no_cache_during_training(self):
         config = _config(vocab_size=64, hidden_size=64, ffn_hidden_size=128, n_layer=1, n_head=4, use_cache=True)
