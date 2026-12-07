@@ -130,6 +130,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>Qwen/Qwen3.5-MoE</td>
       <td>qwen3_5、qwen3_5_nothink</td>
     </tr>
+    <tr>
+      <td>TeleChat</td>
+      <td>Tele-AI/TeleChat-1B</td>
+      <td>telechat</td>
+    </tr>
     <!-- VLM 分类 - 跨行合并开始 -->
     <tr>
       <td rowspan="4" style="vertical-align: top;">VLM</td>

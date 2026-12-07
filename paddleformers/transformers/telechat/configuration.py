@@ -17,7 +17,13 @@ from ..configuration_utils import PretrainedConfig
 
 class TelechatConfig(PretrainedConfig):
     model_type = "telechat"
-    attribute_map = {"num_hidden_layers": "n_layer", "num_attention_heads": "n_head"}
+    keys_to_ignore_at_inference = ["past_key_values"]
+    attribute_map = {
+        "num_hidden_layers": "n_layer",
+        "num_attention_heads": "n_head",
+        "intermediate_size": "ffn_hidden_size",
+        "rms_norm_eps": "layer_norm_epsilon",
+    }
 
     def __init__(
         self,
@@ -26,15 +32,19 @@ class TelechatConfig(PretrainedConfig):
         ffn_hidden_size=5460,
         n_layer=16,
         n_head=32,
+        num_key_value_heads=None,
         layer_norm_epsilon=1e-5,
         initializer_range=0.02,
         hidden_dropout=0.0,
         attention_dropout=0.0,
-        use_cache=True,
+        use_cache=False,
         training_seqlen=8192,
-        base_seqlen=8192,
+        base_seqlen=4096,
         embed_layernorm=False,
         apply_residual_connection_post_layernorm=False,
+        max_sequence_length=None,
+        ignored_index=-100,
+        pp_seg_method="layer:TelechatDecoderLayer",
         pad_token_id=3,
         bos_token_id=1,
         eos_token_id=2,
@@ -55,6 +65,9 @@ class TelechatConfig(PretrainedConfig):
         self.base_seqlen = base_seqlen
         self.embed_layernorm = embed_layernorm
         self.apply_residual_connection_post_layernorm = apply_residual_connection_post_layernorm
+        self.max_sequence_length = max_sequence_length
+        self.ignored_index = ignored_index
+        self.pp_seg_method = pp_seg_method
         super().__init__(
             pad_token_id=pad_token_id,
             bos_token_id=bos_token_id,
@@ -62,3 +75,11 @@ class TelechatConfig(PretrainedConfig):
             tie_word_embeddings=tie_word_embeddings,
             **kwargs,
         )
+
+        # Standard config fields in kwargs (e.g. num_attention_heads) are resolved by the
+        # parent attribute_map mechanism, so the KV head default uses the final n_head.
+        self.num_key_value_heads = self.n_head if num_key_value_heads is None else num_key_value_heads
+        self.register_unsavable_keys(["ignored_index", "max_sequence_length", "pp_seg_method"])
+
+
+__all__ = ["TelechatConfig"]

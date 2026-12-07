@@ -174,7 +174,12 @@ import_structure = {
     "gpt_oss.configuration": ["GptOssConfig"],
     "gpt_oss.modeling": ["GptOssModel", "GptOssForCausalLM", "GptOssForCausalLMPipe"],
     "telechat.configuration": ["TelechatConfig"],
-    "telechat.modeling": ["TelechatModel", "TelechatForCausalLM"],
+    "telechat.modeling": [
+        "TelechatModel",
+        "TelechatPretrainedModel",
+        "TelechatForCausalLM",
+        "TelechatForCausalLMPipe",
+    ],
     "minicpm3.configuration": ["MiniCPM3Config"],
     "minicpm3.modeling": [
         "MiniCPMDecoderLayer",
