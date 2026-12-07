@@ -1,0 +1,35 @@
+{
+  "seed": 20261202,
+  "initialization": "random constructor defaults; not pretrained",
+  "bytes": 1329978563,
+  "sha256": "6acf6ebaf07b6529cb20ef3773854fcfa80befb662abe38ba104f88421f280f4",
+  "initial_parameter_sha256": "5dda47543a32565b8f3696cd9615f13deb64a95ba51ab78ee18c391f8a1e7b7d",
+  "input_sha256": "c180c431dac5dcb6db79cd93420e227dff3f90de0728b41b3a1a53db27fe0c7b",
+  "parameters": 196356416,
+  "input_shapes": [
+    [
+      1,
+      320
+    ],
+    [
+      1,
+      320
+    ],
+    [
+      1,
+      3,
+      1024,
+      1024
+    ],
+    [
+      1
+    ],
+    [
+      1
+    ],
+    [
+      1,
+      320
+    ]
+  ]
+}
