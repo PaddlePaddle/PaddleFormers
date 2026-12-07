@@ -432,15 +432,22 @@ class GraniteMoeHybridConfigTest(unittest.TestCase):
         self.assertEqual(loaded.position_embedding_type, "rope")
 
     def test_position_embedding_type_cli_merge(self):
-        self.assertIsNone(LlmMetaConfig._get_defaults()["position_embedding_type"])
+        # The shared model-config default stays "rope"; only the CLI default is a sentinel.
+        self.assertEqual(LlmMetaConfig._get_defaults()["position_embedding_type"], "rope")
+        self.assertIsNone(LlmMetaConfig.argument_defaults["position_embedding_type"])
 
         class _ArgsNotSpecified:
             position_embedding_type = None
 
-        for checkpoint_value in ("rope", None):
-            config = self._config(position_embedding_type=checkpoint_value)
-            LlmMetaConfig.set_llm_config(config, _ArgsNotSpecified())
-            self.assertEqual(config.position_embedding_type, checkpoint_value)
+        class _ArgsWithoutField:
+            pass
+
+        for args in (_ArgsNotSpecified(), _ArgsWithoutField()):
+            for checkpoint_value in ("rope", None):
+                with self.subTest(args=type(args).__name__, checkpoint_value=checkpoint_value):
+                    config = self._config(position_embedding_type=checkpoint_value)
+                    LlmMetaConfig.set_llm_config(config, args)
+                    self.assertEqual(config.position_embedding_type, checkpoint_value)
 
         class _ArgsSpecified(_ArgsNotSpecified):
             position_embedding_type = "rope"
@@ -448,6 +455,31 @@ class GraniteMoeHybridConfigTest(unittest.TestCase):
         config = self._config(position_embedding_type=None)
         LlmMetaConfig.set_llm_config(config, _ArgsSpecified())
         self.assertEqual(config.position_embedding_type, "rope")
+
+        # "none" is the textual marker of an explicit disable; a YAML/JSON null is
+        # stringified to "None" by the argument file readers and means "not specified".
+        for disabled in ("none", "null", "NONE"):
+            with self.subTest(disabled=disabled):
+                config = self._config(position_embedding_type="rope")
+                config_args = _ArgsNotSpecified()
+                config_args.position_embedding_type = disabled
+                LlmMetaConfig.set_llm_config(config, config_args)
+                self.assertIsNone(config.position_embedding_type)
+
+        for checkpoint_value in ("rope", None):
+            with self.subTest(unspecified="None", checkpoint_value=checkpoint_value):
+                config = self._config(position_embedding_type=checkpoint_value)
+                config_args = _ArgsNotSpecified()
+                config_args.position_embedding_type = "None"
+                LlmMetaConfig.set_llm_config(config, config_args)
+                self.assertEqual(config.position_embedding_type, checkpoint_value)
+
+        # A CLI override cannot bypass the model config validation.
+        config = self._config(position_embedding_type="rope")
+        invalid_args = _ArgsNotSpecified()
+        invalid_args.position_embedding_type = "absolute"
+        with self.assertRaises(ValueError):
+            LlmMetaConfig.set_llm_config(config, invalid_args)
 
     def test_no_dedicated_tokenizer_class(self):
         self.assertIsNone(self._config().tokenizer_class)

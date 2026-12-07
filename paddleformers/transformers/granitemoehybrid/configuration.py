@@ -173,3 +173,10 @@ class GraniteMoeHybridConfig(PretrainedConfig):
 
         standardize_rope_params(self, rope_theta=self.rope_theta)
         rope_config_validation(self)
+
+    def __setattr__(self, key, value):
+        # ``LlmMetaConfig.set_llm_config`` assigns onto an existing config, so the
+        # check in ``__init__`` alone would not cover CLI overrides.
+        if key == "position_embedding_type" and value not in ("rope", None):
+            raise ValueError("position_embedding_type must be 'rope' or None.")
+        super().__setattr__(key, value)

@@ -218,7 +218,7 @@ def llmmetaclass(cls):
     for name, datatype, default_value, comment in llm_meta:
         if not hasattr(cls, name):
             value = field(
-                default=default_value,
+                default=LlmMetaConfig.argument_defaults.get(name, default_value),
                 metadata={"help": comment},
             )
             setattr(cls, name, value)
@@ -498,9 +498,9 @@ class LlmMetaConfig:
         ),
         (
             "position_embedding_type",
-            Optional[str],
-            None,
-            "Type of position embedding. None disables positional encoding. Defaults to None.",
+            str,
+            "rope",
+            "Type of position embedding. Defaults to RoPE (Rotary Position Embedding).",
         ),
         (
             "high_precision_rope",
@@ -576,6 +576,10 @@ class LlmMetaConfig:
         ("experimental_dataflow", bool, False, "Whether to enable experimental dataflow in Fleet. Default is False."),
     ]
 
+    # CLI arguments fall back to these values instead of ``model_attributes`` so that
+    # ``set_llm_config`` can tell "not specified" apart from the model config default.
+    argument_defaults = {"position_embedding_type": None}
+
     @classmethod
     def _get_defaults(cls):
         ret = {}
@@ -650,6 +654,20 @@ class LlmMetaConfig:
     @classmethod
     def set_llm_config(cls, config, args):
         for key, value in cls._get_defaults().items():
+            if key == "position_embedding_type":
+                if not hasattr(args, key):
+                    continue
+                value = getattr(args, key)
+                # ``None`` is the CLI default, i.e. "not specified". The argument file
+                # readers stringify a YAML/JSON ``null`` to ``"None"``, which is not a
+                # legal embedding type, so it also means "not specified".
+                if value is None or value == "None":
+                    continue
+                # "none" (or a quoted "null") explicitly disables positional encoding.
+                if isinstance(value, str) and value.strip().lower() in ("none", "null"):
+                    value = None
+                setattr(config, key, value)
+                continue
             value = getattr(args, key, value)
             if value is None:
                 continue
