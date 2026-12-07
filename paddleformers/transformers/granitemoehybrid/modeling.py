@@ -452,10 +452,10 @@ class GraniteMoeHybridPretrainedModel(PretrainedModel):
             actions[f"{layer_prefix}.shared_mlp.down_proj.weight"] = partial(fn, is_column=False)
 
             if config.attention_bias:
+                # o_proj uses RowParallelLinear, whose bias is replicated and added after the all-reduce.
                 actions[f"{layer_prefix}.self_attn.q_proj.bias"] = partial(fn, is_column=True)
                 actions[f"{layer_prefix}.self_attn.k_proj.bias"] = partial(fn, is_column=True)
                 actions[f"{layer_prefix}.self_attn.v_proj.bias"] = partial(fn, is_column=True)
-                actions[f"{layer_prefix}.self_attn.o_proj.bias"] = partial(fn, is_column=False)
 
         return actions
 
@@ -483,6 +483,13 @@ class GraniteMoeHybridPretrainedModel(PretrainedModel):
                 for hf_name, pf_name in [("input_linear", "up_gate_proj"), ("output_linear", "down_proj")]
             ]
         )
+        if config.attention_bias:
+            aoa_statements.extend(
+                [
+                    f"model.layers.$LAYER_ID.self_attn.{proj_name}.bias -> {model_prefix}layers.$LAYER_ID.self_attn.{proj_name}.bias"
+                    for proj_name in ["q_proj", "k_proj", "v_proj", "o_proj"]
+                ]
+            )
         if cls != cls.base_model_class:
             if config.tie_word_embeddings:
                 aoa_statements.append("model.embed_tokens.weight -> lm_head.weight")
@@ -515,6 +522,13 @@ class GraniteMoeHybridPretrainedModel(PretrainedModel):
                 for hf_name, pf_name in [("input_linear", "up_gate_proj"), ("output_linear", "down_proj")]
             ]
         )
+        if config.attention_bias:
+            aoa_statements.extend(
+                [
+                    f"{model_prefix}layers.$LAYER_ID.self_attn.{proj_name}.bias -> model.layers.$LAYER_ID.self_attn.{proj_name}.bias"
+                    for proj_name in ["q_proj", "k_proj", "v_proj", "o_proj"]
+                ]
+            )
 
         if not config.tie_word_embeddings and cls != cls.base_model_class:
             aoa_statements.append("lm_head.weight -> lm_head.weight")

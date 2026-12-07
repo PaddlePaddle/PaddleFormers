@@ -485,6 +485,21 @@ class GraniteMoeHybridConfigTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._config(num_local_experts=8)
 
+    def test_mlp_bias_validation(self):
+        self.assertFalse(self._config().mlp_bias)
+        config = self._config(mlp_bias=False)
+        self.assertFalse(config.mlp_bias)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config.save_pretrained(tmpdir)
+            self.assertFalse(GraniteMoeHybridConfig.from_pretrained(tmpdir).mlp_bias)
+        with self.assertRaises(ValueError):
+            self._config(mlp_bias=True)
+        with self.assertRaises(ValueError):
+            GraniteMoeHybridConfig(
+                **{k: v for k, v in config.to_dict().items() if k not in ("model_type", "mlp_bias")},
+                mlp_bias=True,
+            )
+
 
 class GraniteMoeHybridPipeAndLossTest(unittest.TestCase):
     def _config(self, **kwargs):
@@ -641,6 +656,20 @@ class GraniteMoeHybridPipeAndLossTest(unittest.TestCase):
         untied_statements = GraniteMoeHybridForCausalLM._gen_aoa_config(untied_config)["aoa_statements"]
         self.assertIn("lm_head.weight -> lm_head.weight", untied_statements)
 
+        biased_config = self._config(attention_bias=True)
+        biased_statements = GraniteMoeHybridForCausalLM._gen_aoa_config(biased_config)["aoa_statements"]
+        biased_inv_statements = GraniteMoeHybridForCausalLM._gen_inv_aoa_config(biased_config)["aoa_statements"]
+        self.assertFalse(any(".bias" in statement for statement in tied_statements))
+        for proj_name in ("q_proj", "k_proj", "v_proj", "o_proj"):
+            statement = f"model.layers.$LAYER_ID.self_attn.{proj_name}.bias -> model.layers.$LAYER_ID.self_attn.{proj_name}.bias"
+            self.assertIn(statement, biased_statements)
+            self.assertIn(statement, biased_inv_statements)
+        base_statements = GraniteMoeHybridModel._gen_aoa_config(biased_config)["aoa_statements"]
+        self.assertIn(
+            "model.layers.$LAYER_ID.self_attn.q_proj.bias -> layers.$LAYER_ID.self_attn.q_proj.bias",
+            base_statements,
+        )
+
     def test_save_and_load_consistency(self):
         config = self._config()
         model = GraniteMoeHybridForCausalLM(config)
@@ -756,6 +785,40 @@ class GraniteMoeHybridPipeAndLossTest(unittest.TestCase):
             with self.subTest(new_num_tokens=new_num_tokens):
                 with self.assertRaises(NotImplementedError):
                     model.resize_token_embeddings(new_num_tokens)
+
+    def test_tensor_parallel_attention_bias(self):
+        config = self._config(attention_bias=True)
+        config.tensor_model_parallel_size = 2
+        paddle.seed(0)
+        head_dim = config.head_dim
+        global_biases = {
+            "q_proj": paddle.randn([head_dim * config.num_attention_heads]),
+            "k_proj": paddle.randn([head_dim * config.num_key_value_heads]),
+            "v_proj": paddle.randn([head_dim * config.num_key_value_heads]),
+        }
+        local_sizes = {
+            "q_proj": head_dim * config.num_attention_heads // 2,
+            "k_proj": head_dim * config.num_key_value_heads // 2,
+            "v_proj": head_dim * config.num_key_value_heads // 2,
+        }
+        for proj_name, global_bias in global_biases.items():
+            with self.subTest(proj_name=proj_name):
+                local_biases = []
+                for rank in range(2):
+                    config.tensor_parallel_rank = rank
+                    actions = GraniteMoeHybridModel._get_tensor_parallel_mappings(config, is_split=True)
+                    local = actions[f"layers.0.self_attn.{proj_name}.bias"](global_bias)
+                    self.assertEqual(local.shape[0], local_sizes[proj_name])
+                    local_biases.append(local)
+                config.tensor_parallel_rank = 0
+                merge_actions = GraniteMoeHybridModel._get_tensor_parallel_mappings(config, is_split=False)
+                merged = merge_actions[f"layers.0.self_attn.{proj_name}.bias"](local_biases)
+                self.assertTrue(paddle.allclose(merged.astype("float32"), global_bias, atol=1e-6))
+
+        actions = GraniteMoeHybridModel._get_tensor_parallel_mappings(config, is_split=True)
+        self.assertNotIn("layers.0.self_attn.o_proj.bias", actions)
+        model = GraniteMoeHybridForCausalLM(self._config(attention_bias=True))
+        self.assertEqual(list(model.model.layers[0].self_attn.o_proj.bias.shape), [config.hidden_size])
 
     def test_tensor_parallel_mappings_cover_shared_mlp(self):
         config = self._config()
@@ -885,38 +948,46 @@ class GraniteMoeHybridCompatibilityTest(unittest.TestCase):
 
         cls.torch_model_paths = {}
         for tie_word_embeddings in (False, True):
-            torch.manual_seed(0)
-            config = HFGraniteMoeHybridConfig(
-                vocab_size=128,
-                hidden_size=64,
-                intermediate_size=128,
-                shared_intermediate_size=128,
-                num_hidden_layers=2,
-                num_attention_heads=4,
-                num_key_value_heads=2,
-                max_position_embeddings=64,
-                attention_multiplier=0.5,
-                embedding_multiplier=2.0,
-                logits_scaling=2.0,
-                residual_multiplier=1.0,
-                tie_word_embeddings=tie_word_embeddings,
-                layer_types=["attention"] * 2,
-                num_local_experts=0,
-                num_experts_per_tok=0,
-                fuse_rms_norm=False,
-            )
-            path = tempfile.TemporaryDirectory().name
-            HFGraniteMoeHybridForCausalLM(config).save_pretrained(path)
-            cls.torch_model_paths[tie_word_embeddings] = path
+            for attention_bias in (False, True):
+                torch.manual_seed(0)
+                config = HFGraniteMoeHybridConfig(
+                    vocab_size=128,
+                    hidden_size=64,
+                    intermediate_size=128,
+                    shared_intermediate_size=128,
+                    num_hidden_layers=2,
+                    num_attention_heads=4,
+                    num_key_value_heads=2,
+                    max_position_embeddings=64,
+                    attention_multiplier=0.5,
+                    embedding_multiplier=2.0,
+                    logits_scaling=2.0,
+                    residual_multiplier=1.0,
+                    tie_word_embeddings=tie_word_embeddings,
+                    attention_bias=attention_bias,
+                    layer_types=["attention"] * 2,
+                    num_local_experts=0,
+                    num_experts_per_tok=0,
+                    fuse_rms_norm=False,
+                )
+                model = HFGraniteMoeHybridForCausalLM(config)
+                if attention_bias:
+                    with torch.no_grad():
+                        for name, parameter in model.named_parameters():
+                            if name.endswith(".bias"):
+                                parameter.copy_(torch.randn_like(parameter) * 0.02 + 0.1)
+                path = tempfile.TemporaryDirectory().name
+                model.save_pretrained(path)
+                cls.torch_model_paths[(tie_word_embeddings, attention_bias)] = path
 
     @require_package("transformers", "torch")
-    def _load_pair(self, tie_word_embeddings):
+    def _load_pair(self, tie_word_embeddings, attention_bias):
         import torch
         from transformers import (
             GraniteMoeHybridForCausalLM as HFGraniteMoeHybridForCausalLM,
         )
 
-        path = self.torch_model_paths[tie_word_embeddings]
+        path = self.torch_model_paths[(tie_word_embeddings, attention_bias)]
         torch_model = HFGraniteMoeHybridForCausalLM.from_pretrained(path, torch_dtype=torch.float32)
         torch_model.eval()
         paddle_model = GraniteMoeHybridForCausalLM.from_pretrained(
@@ -957,21 +1028,34 @@ class GraniteMoeHybridCompatibilityTest(unittest.TestCase):
         self.assertEqual(missing, [])
         self.assertEqual(mismatched, [])
 
+    def _assert_attention_bias(self, paddle_model, attention_bias):
+        state_dict = paddle_model.state_dict()
+        for layer_idx in range(2):
+            for proj_name in ("q_proj", "k_proj", "v_proj", "o_proj"):
+                key = f"model.layers.{layer_idx}.self_attn.{proj_name}.bias"
+                if attention_bias:
+                    self.assertIn(key, state_dict)
+                    self.assertTrue(bool((state_dict[key] != 0).any()))
+                else:
+                    self.assertNotIn(key, state_dict)
+
     @require_package("transformers", "torch")
     def test_converter_from_hf_weights_and_logits(self):
         import torch
 
         input_ids = np.random.RandomState(0).randint(10, 100, [2, 8])
         for tie_word_embeddings in (False, True):
-            with self.subTest(tie_word_embeddings=tie_word_embeddings):
-                torch_model, paddle_model = self._load_pair(tie_word_embeddings)
-                self._assert_weights_equal(torch_model, paddle_model)
-                with torch.no_grad():
-                    torch_logits = torch_model(torch.tensor(input_ids), return_dict=False)[0].float().numpy()
-                paddle_logits = (
-                    paddle_model(paddle.to_tensor(input_ids), return_dict=True).logits.astype("float32").numpy()
-                )
-                np.testing.assert_allclose(paddle_logits, torch_logits, rtol=1e-4, atol=1e-4)
+            for attention_bias in (False, True):
+                with self.subTest(tie_word_embeddings=tie_word_embeddings, attention_bias=attention_bias):
+                    torch_model, paddle_model = self._load_pair(tie_word_embeddings, attention_bias)
+                    self._assert_weights_equal(torch_model, paddle_model)
+                    self._assert_attention_bias(paddle_model, attention_bias)
+                    with torch.no_grad():
+                        torch_logits = torch_model(torch.tensor(input_ids), return_dict=False)[0].float().numpy()
+                    paddle_logits = (
+                        paddle_model(paddle.to_tensor(input_ids), return_dict=True).logits.astype("float32").numpy()
+                    )
+                    np.testing.assert_allclose(paddle_logits, torch_logits, rtol=1e-4, atol=1e-4)
 
     @require_package("transformers", "torch")
     def test_inverse_converter_roundtrip(self):
@@ -983,24 +1067,25 @@ class GraniteMoeHybridCompatibilityTest(unittest.TestCase):
 
         input_ids = np.random.RandomState(0).randint(10, 100, [2, 8])
         for tie_word_embeddings in (False, True):
-            with self.subTest(tie_word_embeddings=tie_word_embeddings):
-                _, paddle_model = self._load_pair(tie_word_embeddings)
-                paddle_logits = (
-                    paddle_model(paddle.to_tensor(input_ids), return_dict=True).logits.astype("float32").numpy()
-                )
-                with tempfile.TemporaryDirectory() as tmpdir:
-                    paddle_model.save_pretrained(tmpdir, save_checkpoint_format="flex_checkpoint")
-                    saved_keys = set()
-                    for filename in os.listdir(tmpdir):
-                        if filename.endswith(".safetensors"):
-                            with safe_open(os.path.join(tmpdir, filename), framework="np") as handle:
-                                saved_keys |= set(handle.keys())
-                    hf_model = HFGraniteMoeHybridForCausalLM.from_pretrained(tmpdir, torch_dtype=torch.float32)
-                    hf_model.eval()
-                    with torch.no_grad():
-                        hf_logits = hf_model(torch.tensor(input_ids), return_dict=False)[0].float().numpy()
-                self.assertEqual(saved_keys, set(hf_model.state_dict().keys()))
-                np.testing.assert_allclose(hf_logits, paddle_logits, rtol=1e-4, atol=1e-4)
+            for attention_bias in (False, True):
+                with self.subTest(tie_word_embeddings=tie_word_embeddings, attention_bias=attention_bias):
+                    _, paddle_model = self._load_pair(tie_word_embeddings, attention_bias)
+                    paddle_logits = (
+                        paddle_model(paddle.to_tensor(input_ids), return_dict=True).logits.astype("float32").numpy()
+                    )
+                    with tempfile.TemporaryDirectory() as tmpdir:
+                        paddle_model.save_pretrained(tmpdir, save_checkpoint_format="flex_checkpoint")
+                        saved_keys = set()
+                        for filename in os.listdir(tmpdir):
+                            if filename.endswith(".safetensors"):
+                                with safe_open(os.path.join(tmpdir, filename), framework="np") as handle:
+                                    saved_keys |= set(handle.keys())
+                        hf_model = HFGraniteMoeHybridForCausalLM.from_pretrained(tmpdir, torch_dtype=torch.float32)
+                        hf_model.eval()
+                        with torch.no_grad():
+                            hf_logits = hf_model(torch.tensor(input_ids), return_dict=False)[0].float().numpy()
+                    self.assertEqual(saved_keys, set(hf_model.state_dict().keys()))
+                    np.testing.assert_allclose(hf_logits, paddle_logits, rtol=1e-4, atol=1e-4)
 
 
 class GraniteMoeHybridPipelineTest(unittest.TestCase):

@@ -142,6 +142,8 @@ class GraniteMoeHybridConfig(PretrainedConfig):
             raise ValueError("GraniteMoeHybridForCausalLM supports attention-only Granite configurations.")
         if num_local_experts:
             raise ValueError("GraniteMoeHybridForCausalLM does not support MoE configurations.")
+        if mlp_bias:
+            raise ValueError("GraniteMoeHybrid does not support mlp_bias=True.")
         self.layer_types = layer_types
 
         # RoPE
