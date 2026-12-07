@@ -84,11 +84,21 @@ class TelechatEmbedding(nn.Layer):
     def weight(self) -> paddle.Tensor:
         return self.word_embeddings.weight
 
-    def forward(self, input_ids: paddle.Tensor) -> paddle.Tensor:
-        hidden_states = self.word_embeddings(input_ids).astype(self.word_embeddings.weight.dtype)
+    def embed(
+        self,
+        input_ids: Optional[paddle.Tensor] = None,
+        inputs_embeds: Optional[paddle.Tensor] = None,
+    ) -> paddle.Tensor:
+        if (input_ids is None) == (inputs_embeds is None):
+            raise ValueError("You must specify exactly one of input_ids or inputs_embeds")
+        hidden_states = self.word_embeddings(input_ids) if inputs_embeds is None else inputs_embeds
+        hidden_states = hidden_states.astype(self.word_embeddings.weight.dtype)
         if self.embed_layernorm is not None:
             hidden_states = self.embed_layernorm(hidden_states)
         return hidden_states
+
+    def forward(self, input_ids: paddle.Tensor) -> paddle.Tensor:
+        return self.embed(input_ids=input_ids)
 
 
 class TelechatRotaryEmbedding(nn.Layer):
@@ -189,10 +199,10 @@ class TelechatAttention(nn.Layer):
     def forward(
         self,
         hidden_states: paddle.Tensor,
+        position_embeddings: Tuple[paddle.Tensor, paddle.Tensor],
         attention_mask: Optional[paddle.Tensor] = None,
         attn_mask_startend_row_indices: Optional[paddle.Tensor] = None,
         position_ids: Optional[paddle.Tensor] = None,
-        position_embeddings: Optional[Tuple[paddle.Tensor, paddle.Tensor]] = None,
         past_key_values: Optional[Cache] = None,
         use_cache: bool = False,
     ) -> Tuple[paddle.Tensor, Optional[paddle.Tensor]]:
@@ -281,10 +291,10 @@ class TelechatDecoderLayer(nn.Layer):
     def forward(
         self,
         hidden_states: paddle.Tensor,
+        position_embeddings: Tuple[paddle.Tensor, paddle.Tensor],
         attention_mask: Optional[paddle.Tensor] = None,
         attn_mask_startend_row_indices: Optional[paddle.Tensor] = None,
         position_ids: Optional[paddle.Tensor] = None,
-        position_embeddings: Optional[Tuple[paddle.Tensor, paddle.Tensor]] = None,
         past_key_values: Optional[Cache] = None,
         use_cache: bool = False,
     ) -> paddle.Tensor:
@@ -409,12 +419,6 @@ class TelechatPretrainedModel(PretrainedModel):
             statements.append("lm_head.weight -> lm_head.weight")
         return {"aoa_statements": statements}
 
-    def _init_weights(self, layer):
-        if isinstance(layer, (nn.Linear, nn.Embedding)):
-            layer.weight.set_value(paddle.normal(0.0, self.config.initializer_range, layer.weight.shape))
-            if getattr(layer, "bias", None) is not None:
-                layer.bias.set_value(paddle.zeros_like(layer.bias))
-
 
 @register_base_model
 class TelechatModel(TelechatPretrainedModel):
@@ -460,12 +464,9 @@ class TelechatModel(TelechatPretrainedModel):
             raise ValueError("You must specify exactly one of input_ids or inputs_embeds")
         if inputs_embeds is None:
             batch_size, seq_length = input_ids.shape
-            inputs_embeds = self.embed_tokens(input_ids)
         else:
             batch_size, seq_length = inputs_embeds.shape[:2]
-            inputs_embeds = inputs_embeds.astype(self.embed_tokens.weight.dtype)
-            if self.embed_tokens.embed_layernorm is not None:
-                inputs_embeds = self.embed_tokens.embed_layernorm(inputs_embeds)
+        inputs_embeds = self.embed_tokens.embed(input_ids=input_ids, inputs_embeds=inputs_embeds)
 
         if self.config.sequence_parallel:
             inputs_embeds = inputs_embeds.reshape([-1, inputs_embeds.shape[-1]])
@@ -564,12 +565,12 @@ class TelechatModel(TelechatPretrainedModel):
         return recompute(
             layer_module,
             hidden_states,
-            attention_mask,
-            attn_mask_startend_row_indices,
-            position_ids,
-            position_embeddings,
-            past_key_values,
-            use_cache,
+            position_embeddings=position_embeddings,
+            attention_mask=attention_mask,
+            attn_mask_startend_row_indices=attn_mask_startend_row_indices,
+            position_ids=position_ids,
+            past_key_values=past_key_values,
+            use_cache=use_cache,
             use_reentrant=self.config.recompute_use_reentrant,
         )
 
@@ -644,25 +645,6 @@ class TelechatForCausalLM(TelechatPretrainedModel):
             past_key_values=outputs.past_key_values,
             hidden_states=outputs.hidden_states,
         )
-
-    def prepare_inputs_for_generation(
-        self, input_ids, past_key_values=None, attention_mask=None, inputs_embeds=None, **kwargs
-    ):
-        if past_key_values is not None:
-            input_ids = input_ids[:, -1:]
-        model_inputs = (
-            {"inputs_embeds": inputs_embeds}
-            if inputs_embeds is not None and past_key_values is None
-            else {"input_ids": input_ids}
-        )
-        model_inputs.update(
-            {
-                "past_key_values": past_key_values,
-                "use_cache": kwargs.get("use_cache"),
-                "attention_mask": attention_mask,
-            }
-        )
-        return model_inputs
 
 
 class TelechatForCausalLMPipe(GeneralModelForCausalLMPipe):

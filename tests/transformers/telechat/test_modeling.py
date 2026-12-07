@@ -740,6 +740,106 @@ class TelechatModelTest(unittest.TestCase):
                 continue
             self.assertTrue(target.startswith("model."), target)
 
+    def test_generation_inherits_public_prepare_inputs(self):
+        self.assertNotIn("prepare_inputs_for_generation", TelechatForCausalLM.__dict__)
+
+    def test_empty_cache_matches_no_cache(self):
+        model = TelechatForCausalLM(self.config)
+        model.eval()
+        from paddleformers.transformers.cache_utils import DynamicCache
+
+        empty_cache = DynamicCache(config=self.config)
+        with_cache = model(self.input_ids, past_key_values=empty_cache, use_cache=True, return_dict=True).logits
+        without_cache = model(self.input_ids, use_cache=False, return_dict=True).logits
+        self.assertTrue(bool(paddle.allclose(with_cache, without_cache, atol=1e-5)))
+
+    def test_left_padded_generation_matches_single_samples(self):
+        config = _config(
+            vocab_size=64, hidden_size=64, ffn_hidden_size=128, n_layer=2, n_head=4, pad_token_id=3, eos_token_id=63
+        )
+        model = TelechatForCausalLM(config)
+        model.eval()
+        sample0 = paddle.to_tensor([[1, 10, 20, 30]], dtype="int64")
+        sample1 = paddle.to_tensor([[1, 40]], dtype="int64")
+        left_padded = paddle.to_tensor([[3, 3, 1, 10, 20, 30], [3, 3, 3, 3, 1, 40]], dtype="int64")
+        attention_mask = paddle.to_tensor([[0, 0, 1, 1, 1, 1], [0, 0, 0, 0, 1, 1]], dtype="int64")
+
+        expected0 = model.generate(sample0, max_new_tokens=3, decode_strategy="greedy_search", use_cache=True)
+        expected1 = model.generate(sample1, max_new_tokens=3, decode_strategy="greedy_search", use_cache=True)
+        batched = model.generate(
+            left_padded,
+            attention_mask=attention_mask,
+            max_new_tokens=3,
+            decode_strategy="greedy_search",
+            use_cache=True,
+        )
+        expected0 = expected0[0] if isinstance(expected0, tuple) else expected0
+        expected1 = expected1[0] if isinstance(expected1, tuple) else expected1
+        batched = batched[0] if isinstance(batched, tuple) else batched
+        self.assertTrue(bool(paddle.equal_all(batched[0:1], expected0)))
+        self.assertTrue(bool(paddle.equal_all(batched[1:2], expected1)))
+
+    def test_explicit_position_ids_generation_matches_default(self):
+        model = TelechatForCausalLM(self.config)
+        model.eval()
+        prompt = self.input_ids[:, :3]
+        default = model.generate(prompt, max_new_tokens=2, decode_strategy="greedy_search", use_cache=True)
+        explicit = model.generate(
+            prompt,
+            position_ids=paddle.arange(3, dtype="int64").unsqueeze(0).expand([2, 3]),
+            max_new_tokens=2,
+            decode_strategy="greedy_search",
+            use_cache=True,
+        )
+        default = default[0] if isinstance(default, tuple) else default
+        explicit = explicit[0] if isinstance(explicit, tuple) else explicit
+        self.assertTrue(bool(paddle.equal_all(default, explicit)))
+
+    def test_inputs_embeds_forward_matches_input_ids(self):
+        model = TelechatForCausalLM(self.config)
+        model.eval()
+        prompt = self.input_ids[:, :3]
+        embeds = model.get_input_embeddings()(prompt)
+        out_ids = model(prompt, use_cache=False, return_dict=True).logits
+        out_embeds = model(inputs_embeds=embeds, use_cache=False, return_dict=True).logits
+        self.assertTrue(bool(paddle.allclose(out_ids, out_embeds, atol=1e-6)))
+
+    def test_public_prepare_inputs_for_generation(self):
+        model = TelechatForCausalLM(self.config)
+        model.eval()
+        prompt = self.input_ids[:, :3]
+        attention_mask = paddle.ones_like(prompt, dtype="int64")
+
+        prefill = model(prompt, use_cache=True, return_dict=True)
+        next_token = paddle.to_tensor([[5], [6]], dtype="int64")
+        full_ids = paddle.concat([prompt, next_token], axis=1)
+        full_mask = paddle.concat([attention_mask, paddle.ones([2, 1], dtype="int64")], axis=1)
+
+        model_inputs = model.prepare_inputs_for_generation(
+            full_ids,
+            past_key_values=prefill.past_key_values,
+            attention_mask=full_mask,
+            use_cache=True,
+        )
+        self.assertEqual(list(model_inputs["input_ids"].shape), [2, 1])
+        self.assertEqual(model_inputs["use_cache"], True)
+        self.assertEqual(list(model_inputs["position_ids"].shape), [2, 1])
+        self.assertTrue(bool(paddle.equal_all(model_inputs["position_ids"], paddle.full([2, 1], 3, dtype="int64"))))
+
+        empty_cache_inputs = model.prepare_inputs_for_generation(prompt, attention_mask=attention_mask, use_cache=True)
+        self.assertEqual(list(empty_cache_inputs["input_ids"].shape), [2, 3])
+        expected_position_ids = attention_mask.long().cumsum(-1) - 1
+        self.assertTrue(bool(paddle.equal_all(empty_cache_inputs["position_ids"], expected_position_ids)))
+
+    def test_init_weights_reuses_public_pretrained_initialization(self):
+        from paddleformers.transformers.model_utils import PretrainedModel
+        from paddleformers.transformers.telechat.modeling import TelechatPretrainedModel
+
+        self.assertIs(TelechatPretrainedModel._init_weights, PretrainedModel._init_weights)
+        model = TelechatForCausalLM(self.config)
+        for name, param in model.named_parameters():
+            self.assertTrue(bool(paddle.all(paddle.isfinite(param))), name)
+
     def test_generate(self):
         model = TelechatForCausalLM(self.config)
         model.eval()
@@ -1057,6 +1157,83 @@ class TelechatConversionTest(unittest.TestCase):
                         atol=1e-5,
                         rtol=1e-5,
                     )
+
+
+class _CharTokenizer:
+    """Deterministic tokenizer used to verify exact chat-template text."""
+
+    eos_token = "<_end>"
+    eos_token_id = 2
+    bos_token_id = 1
+    pad_token_id = 3
+
+    def encode(self, text, add_special_tokens=False):
+        return [1000 + ord(char) for char in text]
+
+    def decode(self, ids):
+        return "".join(chr(int(i) - 1000) for i in ids)
+
+    def convert_tokens_to_ids(self, token):
+        return {"eos_token": self.eos_token_id, "bos_token": self.bos_token_id}.get(token, 0)
+
+
+class TelechatTemplateTest(unittest.TestCase):
+    def setUp(self):
+        from paddleformers.datasets.template.template import TEMPLATES
+
+        self.template = TEMPLATES["telechat"]
+        self.tokenizer = _CharTokenizer()
+
+    def _decode_pair(self, messages, system=None):
+        prompt_ids, response_ids = self.template.encode_oneturn(self.tokenizer, messages, system=system)
+        return self.tokenizer.decode(prompt_ids), self.tokenizer.decode(response_ids)
+
+    def test_single_turn_without_system(self):
+        prompt, response = self._decode_pair(
+            [{"role": "user", "content": "你好"}, {"role": "assistant", "content": "你好！"}]
+        )
+        self.assertEqual(prompt, "<_user>你好<_bot>")
+        self.assertEqual(response, "你好！")
+
+    def test_single_turn_with_system(self):
+        prompt, response = self._decode_pair(
+            [{"role": "user", "content": "你好"}, {"role": "assistant", "content": "你好！"}],
+            system="你是TeleChat助手。",
+        )
+        self.assertEqual(prompt, "<_system>你是TeleChat助手。<_user>你好<_bot>")
+        self.assertEqual(response, "你好！")
+
+    def test_empty_system_does_not_add_system_marker(self):
+        prompt, _ = self._decode_pair(
+            [{"role": "user", "content": "你好"}, {"role": "assistant", "content": "你好！"}], system=""
+        )
+        self.assertEqual(prompt, "<_user>你好<_bot>")
+        self.assertNotIn("<_system>", prompt)
+
+    def test_multiturn_history_and_end_marker(self):
+        prompt, response = self._decode_pair(
+            [
+                {"role": "user", "content": "第一问"},
+                {"role": "assistant", "content": "第一答"},
+                {"role": "user", "content": "第二问"},
+                {"role": "assistant", "content": "第二答"},
+            ]
+        )
+        self.assertEqual(prompt, "<_user>第一问<_bot>第一答<_end><_user>第二问<_bot>")
+        self.assertEqual(response, "第二答")
+
+    def test_prompt_response_boundary_and_label_mask(self):
+        prompt_ids, response_ids = self.template.encode_oneturn(
+            self.tokenizer,
+            [{"role": "user", "content": "问题"}, {"role": "assistant", "content": "答案"}],
+            system="系统",
+        )
+        self.assertTrue(prompt_ids)
+        self.assertTrue(response_ids)
+        self.assertNotEqual(prompt_ids[-1], response_ids[0])
+        labels = [-100] * len(prompt_ids) + response_ids
+        self.assertEqual(labels[: len(prompt_ids)], [-100] * len(prompt_ids))
+        self.assertEqual(labels[len(prompt_ids) :], response_ids)
 
 
 if __name__ == "__main__":
