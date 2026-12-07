@@ -10,7 +10,7 @@
 |GPT-OSS|✓|✓|✓|x|x|
 |Seed-OSS|✓|✓|✓|x|x|
 |Granite|✓|✓|✓|✓|✓|
-|Granite 4 (granitemoehybrid)|✓|✓|✓|x|x|
+|Granite 4 (granitemoehybrid)|✓|✓|x|x|x|
 |Hunyuan Dense V1|✓|✓|✓|x|x|
 |LLaMA3|✓|✓|✓|✓|✓|
 |LLaMA4-Text|✓|✓|✓|x|x|

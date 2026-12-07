@@ -17,6 +17,14 @@ from ..modeling_rope_utils import rope_config_validation, standardize_rope_param
 
 
 class GraniteMoeHybridConfig(PretrainedConfig):
+    """Configuration for Granite 4.0 hybrid models.
+
+    Only attention-only checkpoints are supported. The ``mamba_*`` fields and the MoE
+    fields (``num_local_experts``, ``num_experts_per_tok``, ``output_router_logits``,
+    ``router_aux_loss_coef``) are kept for Hugging Face config compatibility and are
+    not used by this implementation.
+    """
+
     model_type = "granitemoehybrid"
     tokenizer_class = "GPT2Tokenizer"
     attribute_map = {
@@ -55,7 +63,7 @@ class GraniteMoeHybridConfig(PretrainedConfig):
         num_local_experts=0,
         num_experts_per_tok=0,
         output_router_logits=False,
-        router_aux_loss_coef=0.01,
+        router_aux_loss_coef=0.001,
         # Mamba (unused for 350m-base, all attention layers)
         mamba_n_heads=128,
         mamba_n_groups=1,
@@ -68,6 +76,7 @@ class GraniteMoeHybridConfig(PretrainedConfig):
         mamba_proj_bias=False,
         layer_types=None,
         position_embedding_type="rope",
+        rope_parameters=None,
         rope_theta=10000000.0,
         rope_scaling=None,
         **kwargs,
@@ -77,6 +86,9 @@ class GraniteMoeHybridConfig(PretrainedConfig):
             if layer_types is not None and layer_types != legacy_layer_types:
                 raise ValueError("layer_types and layers_block_type must be the same when both are provided.")
             layer_types = legacy_layer_types
+
+        if position_embedding_type not in ("rope", None):
+            raise ValueError("position_embedding_type must be 'rope' or None.")
 
         self.vocab_size = vocab_size
         self.max_position_embeddings = max_position_embeddings
@@ -130,21 +142,23 @@ class GraniteMoeHybridConfig(PretrainedConfig):
             raise ValueError(f"layer_types must have length {num_hidden_layers}, but got {len(layer_types)}.")
         if any(layer_type != "attention" for layer_type in layer_types):
             raise ValueError("GraniteMoeHybridForCausalLM supports attention-only Granite configurations.")
-        if num_local_experts or num_experts_per_tok:
+        if num_local_experts:
             raise ValueError("GraniteMoeHybridForCausalLM does not support MoE configurations.")
         self.layer_types = layer_types
         self.position_embedding_type = position_embedding_type
 
         # RoPE
         self.rope_theta = rope_theta
-        self.rope_scaling = rope_scaling
+        self.rope_scaling = dict(rope_scaling) if rope_scaling is not None else None
         if self.rope_scaling is not None and "type" in self.rope_scaling:
             self.rope_scaling["rope_type"] = self.rope_scaling["type"]
-        self.rope_parameters = (
-            self.rope_scaling if self.rope_scaling is not None else {"rope_type": "default", "rope_theta": rope_theta}
-        )
-        standardize_rope_params(self, rope_theta=self.rope_theta)
-        rope_config_validation(self)
+        if rope_parameters is None:
+            rope_parameters = self.rope_scaling
+        else:
+            rope_parameters = dict(rope_parameters)
+            if "rope_theta" not in rope_parameters:
+                rope_parameters["rope_theta"] = rope_theta
+        self.rope_parameters = rope_parameters
 
         super().__init__(
             pad_token_id=pad_token_id,
@@ -152,5 +166,9 @@ class GraniteMoeHybridConfig(PretrainedConfig):
             eos_token_id=eos_token_id,
             tie_word_embeddings=tie_word_embeddings,
             position_embedding_type=position_embedding_type,
+            router_aux_loss_coef=router_aux_loss_coef,
             **kwargs,
         )
+
+        standardize_rope_params(self, rope_theta=self.rope_theta)
+        rope_config_validation(self)

@@ -169,17 +169,19 @@ class GraniteMoeHybridModelTester:
     ):
         model = GraniteMoeHybridModel(config)
         model.eval()
-        attn_mask_2d = random_attention_mask([self.batch_size, self.seq_length])
+        attn_mask_2d = paddle.ones([self.batch_size, self.seq_length], dtype="int32")
+        attn_mask_2d[:, 2:4] = 0
         valid = attn_mask_2d.astype("bool")
         result_2d = model(input_ids, attention_mask=attn_mask_2d)[0]
         batch, seq_length = input_ids.shape
         causal_mask = paddle.tril(paddle.ones((batch, seq_length, seq_length), dtype=attn_mask_2d.dtype))
-        attn_mask_3d = causal_mask & attn_mask_2d.unsqueeze(-1)
+        attn_mask_3d = causal_mask & attn_mask_2d.unsqueeze(1)
         result_3d = model(input_ids, attention_mask=attn_mask_3d)[0]
         attn_mask_4d = attn_mask_3d.unsqueeze(1)
         result_4d = model(input_ids, attention_mask=attn_mask_4d)[0]
-        self.parent.assertTrue(paddle.allclose(result_2d[valid], result_3d[valid], rtol=1e-5, atol=1e-5))
-        self.parent.assertTrue(paddle.allclose(result_2d[valid], result_4d[valid], rtol=1e-5, atol=1e-5))
+        self.parent.assertTrue(paddle.allclose(result_2d, result_3d, rtol=1e-5, atol=1e-5))
+        self.parent.assertTrue(paddle.allclose(result_2d, result_4d, rtol=1e-5, atol=1e-5))
+        self.parent.assertTrue(paddle.any(~valid).item())
 
         full_mask = paddle.ones_like(attn_mask_2d, dtype="bool")
         result_full_mask = model(input_ids, attention_mask=full_mask)[0]
@@ -383,6 +385,45 @@ class GraniteMoeHybridConfigTest(unittest.TestCase):
             loaded = GraniteMoeHybridConfig.from_pretrained(tmpdir)
         self.assertEqual(loaded.layer_types, ["attention", "attention"])
 
+    def test_position_embedding_type(self):
+        self.assertEqual(self._config(position_embedding_type="rope").position_embedding_type, "rope")
+        self.assertIsNone(self._config(position_embedding_type=None).position_embedding_type)
+        for value in ("absolute", "RoPE", "learned"):
+            with self.assertRaises(ValueError):
+                self._config(position_embedding_type=value)
+
+    def test_rope_parameters_old_format(self):
+        config = self._config(rope_scaling={"type": "linear", "factor": 2.0}, rope_theta=5000.0)
+        self.assertEqual(config.rope_parameters["rope_type"], "linear")
+        self.assertEqual(config.rope_parameters["rope_theta"], 5000.0)
+        self.assertEqual(config.rope_parameters["factor"], 2.0)
+        self.assertEqual(config.rope_scaling["rope_type"], "linear")
+
+    def test_rope_parameters_new_format(self):
+        rope_parameters = {"rope_type": "default", "rope_theta": 1234.0}
+        config = self._config(rope_parameters=rope_parameters)
+        self.assertEqual(config.rope_parameters["rope_theta"], 1234.0)
+        self.assertEqual(rope_parameters, {"rope_type": "default", "rope_theta": 1234.0})
+
+    def test_rope_parameters_missing_theta(self):
+        config = self._config(rope_parameters={"rope_type": "default"}, rope_theta=4321.0)
+        self.assertEqual(config.rope_parameters["rope_theta"], 4321.0)
+
+    def test_rope_parameters_roundtrip(self):
+        config = self._config(rope_parameters={"rope_type": "default", "rope_theta": 2048.0})
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config.save_pretrained(tmpdir)
+            loaded = GraniteMoeHybridConfig.from_pretrained(tmpdir)
+        self.assertEqual(loaded.rope_parameters["rope_theta"], 2048.0)
+        self.assertEqual(loaded.rope_parameters["rope_type"], "default")
+
+    def test_unused_moe_fields_compatibility(self):
+        config = self._config(num_local_experts=0, num_experts_per_tok=2, router_aux_loss_coef=0.001)
+        self.assertEqual(config.num_local_experts, 0)
+        self.assertEqual(config.router_aux_loss_coef, 0.001)
+        with self.assertRaises(ValueError):
+            self._config(num_local_experts=8)
+
 
 class GraniteMoeHybridPipeAndLossTest(unittest.TestCase):
     def _config(self, **kwargs):
@@ -421,7 +462,7 @@ class GraniteMoeHybridPipeAndLossTest(unittest.TestCase):
         rope_config = self._config(position_embedding_type="rope")
         self.assertIsNotNone(GraniteMoeHybridModel(rope_config).rotary_emb)
 
-        no_rope_config = self._config(position_embedding_type="absolute")
+        no_rope_config = self._config(position_embedding_type=None)
         model = GraniteMoeHybridModel(no_rope_config)
         self.assertIsNone(model.rotary_emb)
 
@@ -489,6 +530,59 @@ class GraniteMoeHybridPipeAndLossTest(unittest.TestCase):
         expected = paddle.nn.functional.embedding(input_ids, model.embed_tokens.weight) * 2.0
         self.assertTrue(paddle.allclose(embedded, expected, rtol=1e-5, atol=1e-5))
 
+    def test_resize_token_embeddings_preserves_multiplier(self):
+        config = self._config(embedding_multiplier=2.0)
+        model = GraniteMoeHybridModel(config)
+        model.resize_token_embeddings(120)
+        self.assertEqual(model.embed_tokens.weight.shape[0], 120)
+        input_ids = ids_tensor([2, 4], 99, dtype=paddle.int64)
+        expected = paddle.nn.functional.embedding(input_ids, model.embed_tokens.weight) * 2.0
+        self.assertTrue(paddle.allclose(model.embed_tokens(input_ids), expected, rtol=1e-5, atol=1e-5))
+
+        model.resize_token_embeddings(80)
+        self.assertEqual(model.embed_tokens.weight.shape[0], 80)
+        input_ids = ids_tensor([2, 4], 80, dtype=paddle.int64)
+        expected = paddle.nn.functional.embedding(input_ids, model.embed_tokens.weight) * 2.0
+        self.assertTrue(paddle.allclose(model.embed_tokens(input_ids), expected, rtol=1e-5, atol=1e-5))
+        self.assertIn("embed_tokens.weight", model.state_dict())
+
+    def test_resize_token_embeddings_with_tied_lm_head(self):
+        config = self._config(embedding_multiplier=2.0, tie_word_embeddings=True)
+        model = GraniteMoeHybridForCausalLM(config)
+        model.resize_token_embeddings(120)
+        self.assertEqual(model.lm_head.weight.shape[0], 120)
+        self.assertTrue(paddle.equal_all(model.lm_head.weight, model.model.embed_tokens.weight).item())
+
+    def test_aoa_config(self):
+        tied_config = self._config()
+        tied_statements = GraniteMoeHybridForCausalLM._gen_aoa_config(tied_config)["aoa_statements"]
+        statements = "\n".join(tied_statements)
+        for name in ("q_proj", "k_proj", "v_proj", "o_proj"):
+            self.assertIn(f"self_attn.{name}.weight^T", statements)
+        self.assertIn("shared_mlp.input_linear.weight^T", statements)
+        self.assertIn("shared_mlp.output_linear.weight^T", statements)
+        self.assertIn("model.embed_tokens.weight -> lm_head.weight", tied_statements)
+        inv_statements = GraniteMoeHybridForCausalLM._gen_inv_aoa_config(tied_config)["aoa_statements"]
+        self.assertNotIn("lm_head", "\n".join(inv_statements))
+
+        untied_config = self._config(tie_word_embeddings=False)
+        untied_statements = GraniteMoeHybridForCausalLM._gen_aoa_config(untied_config)["aoa_statements"]
+        self.assertIn("lm_head.weight -> lm_head.weight", untied_statements)
+
+    def test_save_and_load_consistency(self):
+        config = self._config()
+        model = GraniteMoeHybridForCausalLM(config)
+        model.eval()
+        input_ids = ids_tensor([2, 5], config.vocab_size, dtype=paddle.int64)
+        logits = model(input_ids, return_dict=True).logits
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model.save_pretrained(tmpdir)
+            loaded_model = GraniteMoeHybridForCausalLM.from_pretrained(tmpdir)
+        loaded_model.eval()
+        loaded_logits = loaded_model(input_ids, return_dict=True).logits
+        self.assertTrue(paddle.allclose(logits, loaded_logits, rtol=1e-5, atol=1e-5))
+
     def _embedding_pipe(self, config):
         return EmbeddingPipe(
             config,
@@ -510,7 +604,7 @@ class GraniteMoeHybridPipeAndLossTest(unittest.TestCase):
         self.assertTrue(paddle.allclose(outputs[0], expected, rtol=1e-5, atol=1e-5))
 
     def test_pp_embedding_no_rope_tuple(self):
-        config = self._config(position_embedding_type="absolute")
+        config = self._config(position_embedding_type=None)
         pipe = self._embedding_pipe(config)
         input_ids = ids_tensor([2, 4], config.vocab_size, dtype=paddle.int64)
         attention_mask = paddle.ones([2, 4], dtype="int32")

@@ -201,7 +201,9 @@ import_structure = {
     ],
     "granitemoehybrid.configuration": ["GraniteMoeHybridConfig"],
     "granitemoehybrid.modeling": [
+        "GraniteMoeHybridDecoderLayer",
         "GraniteMoeHybridModel",
+        "GraniteMoeHybridPretrainedModel",
         "GraniteMoeHybridForCausalLM",
         "GraniteMoeHybridForCausalLMPipe",
     ],

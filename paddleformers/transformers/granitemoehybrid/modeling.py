@@ -274,7 +274,7 @@ class GraniteMoeHybridDecoderLayer(nn.Layer):
         position_embeddings: tuple[paddle.Tensor, paddle.Tensor] | None = None,
         past_key_values: Cache | None = None,
         use_cache: bool = False,
-    ) -> tuple[paddle.Tensor]:
+    ) -> paddle.Tensor:
         residual = hidden_states
         hidden_states = self.input_layernorm(hidden_states)
         hidden_states, _ = self.self_attn(
@@ -343,6 +343,21 @@ class GraniteMoeHybridEmbedding(nn.Embedding):
         super().__init__(config.vocab_size, config.hidden_size, padding_idx=None)
         self.embedding_multiplier = config.embedding_multiplier
 
+    @classmethod
+    def from_embedding(cls, embedding: nn.Embedding, embedding_multiplier: float):
+        resized = cls.__new__(cls)
+        nn.Embedding.__init__(
+            resized,
+            num_embeddings=embedding.weight.shape[0],
+            embedding_dim=embedding.weight.shape[1],
+            padding_idx=embedding._padding_idx,
+            sparse=embedding._sparse,
+        )
+        resized.to(dtype=embedding.weight.dtype)
+        resized.weight.set_value(embedding.weight)
+        resized.embedding_multiplier = embedding_multiplier
+        return resized
+
     def forward(self, input_ids):
         return super().forward(input_ids) * self.embedding_multiplier
 
@@ -377,6 +392,12 @@ class GraniteMoeHybridPretrainedModel(PretrainedModel):
     _skip_keys_device_placement = ["past_key_values"]
     _supports_flash_attn = True
     _supports_sdpa = True
+
+    def _get_resized_embeddings(self, old_embeddings: nn.Embedding, new_num_tokens: int | None = None):
+        resized_embeddings = super()._get_resized_embeddings(old_embeddings, new_num_tokens)
+        if isinstance(old_embeddings, GraniteMoeHybridEmbedding) and resized_embeddings is not old_embeddings:
+            return GraniteMoeHybridEmbedding.from_embedding(resized_embeddings, old_embeddings.embedding_multiplier)
+        return resized_embeddings
 
     @classmethod
     def _get_tensor_parallel_mappings(cls, config: GraniteMoeHybridConfig, is_split=True):
@@ -761,11 +782,9 @@ class GraniteMoeHybridForCausalLMPipe(GeneralModelForCausalLMPipe):
 
 
 __all__ = [
+    "GraniteMoeHybridDecoderLayer",
     "GraniteMoeHybridModel",
     "GraniteMoeHybridPretrainedModel",
     "GraniteMoeHybridForCausalLM",
     "GraniteMoeHybridForCausalLMPipe",
-    "GraniteMoeHybridDecoderLayer",
-    "GraniteMoeHybridAttention",
-    "GraniteMoeHybridRotaryEmbedding",
 ]

@@ -277,11 +277,11 @@ class EmbeddingPipe(nn.Layer):
                 .unsqueeze(0)
                 .tile([input_ids.shape[0], 1])
             )
-        if self.config.apply_rope_fusion or self.config.get("position_embedding_type", "rope") != "rope":
+        if self.config.apply_rope_fusion or self.config.get("position_embedding_type", "rope") is None:
             position_embeddings = None
         else:
             position_embeddings = paddle.stack(self.rotary_emb(emb, position_ids))  # cos and sin
-        if self.config.get("position_embedding_type", "rope") != "rope":
+        if self.config.get("position_embedding_type", "rope") is None:
             # position_ids only feed RoPE; dropping them keeps the packed tuple
             # unambiguous for the decoder stage.
             position_ids = None
