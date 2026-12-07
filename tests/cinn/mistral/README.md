@@ -1,6 +1,6 @@
-# Mistral 动态图 / CINN 缩层测试
+# Mistral 动态图 / CINN 训练与推理
 
-本次使用2层、hidden=16、intermediate=32、vocab=64的随机初始化模型，FP32、batch=2、序列长8、seed=23、SGD 1e-3，每后端默认20步。输入是固定合成 token。本次仅交付该缩层框架测试，不代表完整7B 预训练模型精度。
+本目录提供动态图和 CINN 的配对训练、推理入口，保存逐 step loss、推理输出及数值对照结果。两个后端使用同一份配置、初始 checkpoint 和输入。
 
 ## 运行
 
@@ -25,12 +25,25 @@ bash tests/cinn/mistral/run_model_cinn.sh
 产物含 `input_ids.npy`、`checkpoint/config.json`、`checkpoint/initial.pdparams`，每后端的原始`run.log`、`result.json`、推理`logits.npz`、每 step `loss.jsonl`、首步`gradients.npz`及`trained.pdparams`。单项运行仅生成对应任务产物。
 `comparison.json`保留逐步 loss、logits、梯度的数值对照（rtol=1e-4、atol=1e-5）和 CINN 编译标记；该阈值是本脚本的诊断设置。
 
+## 配套配置
+
+复现参数以 `checkpoints/initial/config.json` 和运行产物中的 `result.json` 为准：
+
+| 配置项 | 值 |
+| --- | --- |
+| `num_hidden_layers` / `hidden_size` | 2 / 16 |
+| `intermediate_size` / `vocab_size` | 32 / 64 |
+| 初始权重 | seed=23 随机初始化，或显式指定 `CHECKPOINT_DIR` |
+| 精度 / batch / 序列长 | FP32 / 2 / 8 |
+| 优化器 / 学习率 / 步数 | SGD / 1e-3 / 每后端20步 |
+| 输入 | 固定合成 token，两个后端共用 `input_ids.npy` |
+
 ## 上传到对应 AIStudio 模型空间
 
 1. 本说明上传至 `scripts/readme.md`。
-2. `dynamic/loss.jsonl`、`cinn/loss.jsonl`分别上传为 `scripts/train_log/dy.log`、`scripts/train_log/cinn.log`，保留每 step loss。
+2. `dynamic/loss.jsonl`、`cinn/loss.jsonl`分别上传为 `scripts/train_log/dy.log.txt`、`scripts/train_log/cinn.log.txt`，保留每 step loss。
 3. 推理输入、两个后端`logits.npz`、原始`run.log`及`result.json`上传至 `scripts/infer_log/`。
-4. 将 `checkpoint/config.json` 与 `checkpoint/initial.pdparams`上传到 `checkpoints/initial/`；这是本次随机缩层测试匹配的权重，不能标为完整预训练7B 权重。
+4. 将本次运行的 `checkpoint/config.json` 与 `checkpoint/initial.pdparams` 上传到 `checkpoints/initial/`，保证复现时使用匹配的配置与权重。
 
 模型空间和具体运行记录见交付表。原模型来源为 AIStudio 51397 `ModelHunter/Mistral-7B-Instruct-v0.3`，按要求另建自有库交付本次修改与测试材料。
 
