@@ -55,7 +55,7 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
   <tbody>
     <!-- LLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="18" style="vertical-align: top;">LLM</td>
+      <td rowspan="22" style="vertical-align: top;">LLM</td>
       <td>DeepSeekv3</td>
       <td>deepseek-ai/DeepSeek-V3-Base、deepseek-ai/DeepSeek-V3、deepseek-ai/DeepSeek-V3-0324</td>
       <td>deepseek3</td>
@@ -64,6 +64,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>Cohere</td>
       <td>CohereForAI/aya-expanse-8b、CohereForAI/aya-expanse-32b</td>
       <td>aya</td>
+    </tr>
+    <tr>
+      <td>StableLM</td>
+      <td>stabilityai/stable-code-3b</td>
+      <td>-（基础代码补全模型）</td>
     </tr>
     <tr>
       <td>DeepSeekv3.2</td>
@@ -106,6 +111,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>granite</td>
     </tr>
     <tr>
+      <td>Hunyuan Dense V1</td>
+      <td>tencent/Hunyuan-0.5B-Pretrain、tencent/Hunyuan-0.5B-Instruct</td>
+      <td>hunyuan</td>
+    </tr>
+    <tr>
       <td>Llama-3</td>
       <td>meta-llama/Meta-Llama-3-8B、meta-llama/Meta-Llama-3-8B-Instruct、meta-llama/Meta-Llama-3-70B、meta-llama/Meta-Llama-3-70B-Instruct、meta-llama/Llama-3.1-8B、meta-llama/Llama-3.1-8B-Instruct、meta-llama/Llama-3.1-70B、meta-llama/Llama-3.1-70B-Instruct、meta-llama/Llama-3.1-405B、meta-llama/Llama-3.1-405B-Instruct、meta-llama/Llama-3.2-1B、meta-llama/Llama-3.2-1B-Instruct、meta-llama/Llama-3.2-3B、meta-llama/Llama-3.2-3B-Instruct、meta-llama/Llama-3.3-70B-Instruct</td>
       <td>llama3</td>
@@ -126,8 +136,18 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>minimax</td>
     </tr>
     <tr>
+      <td>OpenELM</td>
+      <td>apple/OpenELM-1_1B-Instruct</td>
+      <td>-</td>
+    </tr>
+    <tr>
       <td>OLMo2</td>
       <td>allenai/OLMo-2-0425-1B、allenai/OLMo-2-0425-1B-SFT、allenai/OLMo-2-0425-1B-DPO、allenai/OLMo-2-0425-1B-Instruct、allenai/OLMo-2-1124-7B、allenai/OLMo-2-1124-7B-SFT、allenai/OLMo-2-1124-7B-DPO、allenai/OLMo-2-1124-7B-Instruct、allenai/OLMo-2-1124-13B、allenai/OLMo-2-1124-13B-SFT、allenai/OLMo-2-1124-13B-DPO、allenai/OLMo-2-1124-13B-Instruct、allenai/OLMo-2-0325-32B、allenai/OLMo-2-0325-32B-SFT、allenai/OLMo-2-0325-32B-DPO、allenai/OLMo-2-0325-32B-Instruct</td>
+      <td>jinja</td>
+    </tr>
+    <tr>
+      <td>OLMo3</td>
+      <td>allenai/OLMo-3-7B-Instruct</td>
       <td>jinja</td>
     </tr>
     <tr>
@@ -157,7 +177,17 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     </tr>
     <!-- VLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="6" style="vertical-align: top;">VLM</td>
+      <td rowspan="9" style="vertical-align: top;">VLM</td>
+      <td>FastVLM</td>
+      <td>KamilaMila/FastVLM-0.5B（Transformers 原生格式）</td>
+      <td>fast_vlm</td>
+    </tr>
+    <tr>
+      <td>LFM2-VL</td>
+      <td>LiquidAI/LFM2.5-VL-450M</td>
+      <td>lfm2_vl</td>
+    </tr>
+    <tr>
       <td>Llama Guard 4</td>
       <td>meta-llama/Llama-Guard-4-12B</td>
       <td>llama4_vl</td>
@@ -166,6 +196,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>🏛️ERNIE-4.5-VL</td>
       <td>baidu/ERNIE-4.5-VL-28B-A3B-Base-PT、baidu/ERNIE-4.5-VL-28B-A3B-PT、baidu/ERNIE-4.5-VL-424B-A47B-Base-PT、baidu/ERNIE-4.5-VL-424B-A47B-PT、baidu/ERNIE-4.5-VL-28B-A3B-Thinking</td>
       <td>ernie_vl、ernie_vl_nothink</td>
+    </tr>
+    <tr>
+      <td>AyaVision</td>
+      <td>CohereLabs/aya-vision-8b</td>
+      <td>aya_vision</td>
     </tr>
     <tr>
       <td>Phi-4-multimodal</td>
@@ -194,6 +229,8 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     </tr>
   </tbody>
 </table>
+
+
 
 * 更多关于模型训练能力的支持细节，请参考：[PaddleFormers 模型能力矩阵](./docs/zh/model_capability.md)
 * 带有🏛️标签的模型是 PaddleFormers 官方维护的模型

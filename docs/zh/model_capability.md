@@ -2,6 +2,7 @@
 |模型|PT / CPT|SFT|SFT-LoRA|DPO|DPO-LoRA|
 |-|-|-|-|-|-|
 |Cohere|✓|✓|✓|✓|✓|
+|StableLM|✓|✓|✓|✓|✓|
 |DeepSeekv3|✓|✓|✓|✓|✓|
 |🏛️ERNIE-4.5|✓|✓|✓|✓|✓|
 |Gemma3|✓|✓|✓|✓|✓|
@@ -9,18 +10,24 @@
 |GPT-OSS|✓|✓|✓|x|x|
 |Seed-OSS|✓|✓|✓|x|x|
 |Granite|✓|✓|✓|✓|✓|
+|Hunyuan Dense V1|✓|✓|✓|x|x|
 |LLaMA3|✓|✓|✓|✓|✓|
 |LLaMA4-Text|✓|✓|✓|x|x|
 |MiniCPM|—|✓|—|—|—|
 |MiniMax-Text-01|✓|✓|✓|x|x|
+|OpenELM|✓|✓|✓|✓|✓|
 |OLMo2|✓|✓|✓|✓|✓|
+|OLMo3|✓|✓|✓|x|✓|
 |Phi4|✓|✓|✓|✓|✓|
 |Qwen2|✓|✓|✓|✓|✓|
 |Qwen3|✓|✓|✓|✓|✓|
 |Qwen3-Next|✓|✓|✓|✓|✓|
+|FastVLM|x|✓|x|x|x|
+|LFM2-VL|x|✓|✓|x|x|
 |Llama Guard 4|x|✓|✓|x|x|
 |🏛️ERNIE-4.5-VL|x|✓|✓|x|x|
 |Phi-4-multimodal|x|✓|✓|x|x|
+|AyaVision|x|✓|✓|x|x|
 |🏛️PaddleOCR-VL|x|✓|✓|x|x|
 |Molmo|x|✓|✓|x|x|
 |Qwen2.5-VL|x|✓|✓|x|x|
@@ -32,6 +39,7 @@ MiniCPM 的训练验证基于 MiniCPM-1B；`✓` 表示已完成训练验证，`
 |模型|TP + SP|PP|EP|CP|DP|FSDP|
 |-|-|-|-|-|-|-|
 |Cohere|✓|✓|-|x|✓|✓|
+|StableLM|✓|✓|-|x|✓|✓|
 |DeepSeekv3|✓|✓|✓|x|✓|✓|
 |🏛️ERNIE-4.5|✓|✓|✓|x|✓|✓|
 |Gemma3|x|✓|-|x|✓|✓|
@@ -39,17 +47,23 @@ MiniCPM 的训练验证基于 MiniCPM-1B；`✓` 表示已完成训练验证，`
 |GPT-OSS|✓|✓|x|x|✓|✓|
 |Seed-OSS|✓|✓|-|x|✓|✓|
 |Granite|✓|✓|-|x|✓|✓|
+|Hunyuan Dense V1|✓|✓|-|x|✓|✓|
 |LLaMA3|✓|✓|-|x|✓|✓|
 |LLaMA4-Text|x|x|x|x|✓|✓|
 |MiniMax-Text-01|x|x|x|x|✓|✓|
+|OpenELM|x|✓|-|x|✓|✓|
 |OLMo2|✓|✓|-|x|✓|✓|
+|OLMo3|✓|✓|-|x|✓|x|
 |Phi4|✓|✓|-|x|✓|✓|
 |Qwen2|✓|✓|x|x|✓|✓|
 |Qwen3|✓|✓|✓|✓|✓|✓|
 |Qwen3-Next|✓|✓|✓|x|✓|✓|
+|FastVLM|✓|x|-|x|x|x|
+|LFM2-VL|x|x|-|x|x|x|
 |Llama Guard 4|x|x|-|x|x|x|
 |🏛️ERNIE-4.5-VL|✓|✓|✓|x|✓|✓|
 |Phi-4-multimodal|x|x|-|x|✓|✓|
+|AyaVision|x|x|-|x|✓|✓|
 |🏛️PaddleOCR-VL|x|x|-|x|✓|✓|
 |Molmo|x|x|x|x|✓|✓|
 |Qwen2.5-VL|✓|x|-|x|✓|✓|
