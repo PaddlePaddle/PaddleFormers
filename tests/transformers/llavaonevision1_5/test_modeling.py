@@ -15,6 +15,7 @@
 import tempfile
 import unittest
 
+import numpy as np
 import paddle
 
 from paddleformers.transformers import (
@@ -145,15 +146,32 @@ class LLaVAOneVision1_5TextModelTest(unittest.TestCase):
         self.assertIsInstance(model, LLaVAOneVision1_5Model)
 
     def test_auto_model_for_conditional_generation_from_pretrained(self):
-        model = LLaVAOneVision1_5ForConditionalGeneration(self.config)
+        model = LLaVAOneVision1_5ForConditionalGeneration(self.config).eval()
+        input_ids = paddle.to_tensor(
+            [[1, self.config.vision_start_token_id, self.config.image_token_id, 2, 3]], dtype="int64"
+        )
+        pixel_values = paddle.randn([4, 3 * 14 * 14], dtype="float32")
+        image_grid_thw = paddle.to_tensor([[1, 2, 2]], dtype="int64")
+        with paddle.no_grad():
+            expected = model(
+                input_ids=input_ids, pixel_values=pixel_values, image_grid_thw=image_grid_thw
+            ).logits.numpy()
         with tempfile.TemporaryDirectory() as tmp_dir:
-            model.save_pretrained(tmp_dir, save_to_hf=False, save_checkpoint_format="")
+            model.save_pretrained(tmp_dir, safe_serialization=True)
             reloaded = AutoModelForConditionalGeneration.from_pretrained(
                 tmp_dir,
-                convert_from_hf=False,
-                load_checkpoint_format="",
+                load_checkpoint_format="flex_checkpoint",
             )
         self.assertIsInstance(reloaded, LLaVAOneVision1_5ForConditionalGeneration)
+        reloaded.eval()
+        self.assertEqual(set(model.state_dict()), set(reloaded.state_dict()))
+        for name, value in model.state_dict().items():
+            np.testing.assert_array_equal(value.numpy(), reloaded.state_dict()[name].numpy(), err_msg=name)
+        with paddle.no_grad():
+            actual = reloaded(
+                input_ids=input_ids, pixel_values=pixel_values, image_grid_thw=image_grid_thw
+            ).logits.numpy()
+        np.testing.assert_array_equal(expected, actual)
 
 
 if __name__ == "__main__":

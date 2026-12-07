@@ -31,6 +31,7 @@ import paddle
 import paddle.distributed as dist
 from paddle.distributed import fleet, in_auto_parallel_align_mode
 
+from ..utils.config_check import _raise_config_conflict
 from ..utils.env import PREFIX_CHECKPOINT_DIR
 from ..utils.import_utils import is_paddlefleet_available
 from ..utils.log import logger
@@ -441,6 +442,11 @@ class TrainingArguments:
             If set to True, replicas will be stored locally on each node/machine.
             Defaults to False.
 
+        online_merge_ema (`bool`, *optional*, defaults to `True`):
+            Whether to enable online merge EMA during training. Default is `True`.
+
+        flex_ckpt_comm_method (str, None):
+            Communication method used in FlexCheckpoint reshard. One of "broadcast" and "parallel_broadcast". Default is None.
     """
 
     output_dir: str = field(
@@ -483,10 +489,10 @@ class TrainingArguments:
         metadata={"help": "Number of predictions steps to accumulate before moving the tensors to the CPU."},
     )
 
-    learning_rate: float = field(default=5e-5, metadata={"help": "The initial learning rate for AdamW."})
-    weight_decay: float = field(default=0.0, metadata={"help": "Weight decay for AdamW if we apply some."})
+    learning_rate: float = field(default=1e-5, metadata={"help": "The initial learning rate for AdamW."})
+    weight_decay: float = field(default=0.1, metadata={"help": "Weight decay for AdamW if we apply some."})
     adam_beta1: float = field(default=0.9, metadata={"help": "Beta1 for AdamW optimizer"})
-    adam_beta2: float = field(default=0.999, metadata={"help": "Beta2 for AdamW optimizer"})
+    adam_beta2: float = field(default=0.95, metadata={"help": "Beta2 for AdamW optimizer"})
     adam_epsilon: float = field(default=1e-8, metadata={"help": "Epsilon for AdamW optimizer."})
     max_grad_norm: float = field(default=1.0, metadata={"help": "Max gradient norm."})
 
@@ -508,7 +514,7 @@ class TrainingArguments:
     power: float = field(default=1.0, metadata={"help": "The power factor in the polynomial scheduler."})
     min_lr: float = field(default=0.0, metadata={"help": "The minimum learning rate in cosine scheduler."})
     moe_router_bias_update_rate: float = field(
-        default=0.0,
+        default=1.0e-3,
         metadata={
             "help": """The expert bias is updated based on the number of assigned tokens to each expert
         in a global batch, where the bias is increased for the experts with less assigned tokens
@@ -543,7 +549,7 @@ class TrainingArguments:
         metadata={"help": "The logging strategy to use."},
     )
     logging_first_step: bool = field(default=False, metadata={"help": "Log the first global_step"})
-    logging_steps: int = field(default=500, metadata={"help": "Log every X updates steps."})
+    logging_steps: int = field(default=5, metadata={"help": "Log every X updates steps."})
 
     save_strategy: IntervalStrategy = field(
         default=IntervalStrategy.STEPS,
@@ -685,6 +691,19 @@ class TrainingArguments:
         },
     )
 
+    dsa_indexer_loss_coeff: float = field(
+        default=0.0,
+        metadata={"help": "Loss coefficient for the DSA indexer; controls the weight of the indexer loss term."},
+    )
+
+    sharding_comm_group_call_opt: bool = field(
+        default=False,
+        metadata={
+            "help": (
+                "Whether to enable the group-call communication optimization for sharding broadcast and reduce operations. This only takes effect when using the Muon optimizer."
+            )
+        },
+    )
     sharding_offload_opt_buffersize_GB: int = field(
         default=-1,
         metadata={
@@ -722,6 +741,35 @@ class TrainingArguments:
     sharded_model_from_ema: bool = field(
         default=False,
         metadata={"help": "Whether to load sharded model from EMA."},
+    )
+
+    reshard_bucketed_broadcast_max_chunk_gb: float = field(
+        default=2.0,
+        metadata={
+            "help": (
+                "Max size (in GB, 1024**3 bytes) of a broadcast chunk kept resident on GPU at once "
+                "during checkpoint reshard. Values below the 128MiB bucket size are floored "
+                "to it. Default 2.0. NOTE: this only caps the AGGREGATION of multiple buckets into one chunk; "
+                "it does not split a single tensor/bucket. A tensor larger than this cap is still transmitted "
+                "whole (one bucket), so peak is not reduced for such tensors."
+            )
+        },
+    )
+
+    reshard_master_weight_device_gather: bool = field(
+        default=False,
+        metadata={
+            "help": (
+                "When rebuilding bf16 parameters from fp32 master weights on checkpoint resume, gather the "
+                "2D (whole-parameter-per-rank) Muon master weights entirely in device memory and write them "
+                "straight into their bf16 parameters, instead of staging every byte through host memory. "
+                "Only the 2D branch qualifies: each 2D parameter is owned whole by one rank, so a broadcast "
+                "bucket slice is already a complete parameter. 1D master weights are element-wise slices "
+                "that ShardingV2 must redistribute and concatenate on host first, so they keep the host "
+                "path regardless of this flag. Costs a little device memory (this rank's own contribution "
+                "stays resident until it is packed). Default False (host path)."
+            )
+        },
     )
 
     tensor_model_parallel_size: int = field(
@@ -773,6 +821,10 @@ class TrainingArguments:
                 "data parallel, sharding stage1, tensor parallel and pipeline parallel strategy. "
             )
         },
+    )
+    cp_balance_mode: str = field(
+        default="dualchunk_allgather",
+        metadata={"help": "CP scatter/gather layout mode: 'dualchunk_allgather' or 'contiguous_allgather'."},
     )
     expert_model_parallel_size: int = field(
         default=-1,
@@ -963,7 +1015,7 @@ class TrainingArguments:
     device: Optional[str] = field(default="gpu", metadata={"help": "select cpu, gpu, xpu, npu devices."})
 
     disable_tqdm: Optional[bool] = field(
-        default=None, metadata={"help": "Whether or not to disable the tqdm progress bars."}
+        default=True, metadata={"help": "Whether or not to disable the tqdm progress bars."}
     )
 
     remove_unused_columns: Optional[bool] = field(
@@ -1052,6 +1104,17 @@ class TrainingArguments:
     use_async_save: Optional[bool] = field(
         default=False,
         metadata={"help": "Whether to use async_save instead of paddle.save."},
+    )
+    use_flex_async_save: Optional[bool] = field(
+        default=False,
+        metadata={
+            "help": (
+                "Enable async checkpoint saving for flex_checkpoint format. "
+                "Requires save_checkpoint_format='flex_checkpoint' and tensorwise_offload_optimizer=True. "
+                "Optimizer state is saved via zero-copy from CPU pinned memory in a background thread, "
+                "with the wait point deferred to before the next optimizer.step()."
+            )
+        },
     )
     ordered_save_group_size: int = field(
         default=0,
@@ -1209,7 +1272,7 @@ class TrainingArguments:
         default=True,
         metadata={"help": "Load model from HuggingFace safetensors."},
     )
-    save_to_hf: Optional[bool] = field(
+    save_safetensors: Optional[bool] = field(
         default=True,
         metadata={"help": "Save model to HuggingFace safetensors."},
     )
@@ -1354,11 +1417,11 @@ class TrainingArguments:
         default=False, metadata={"help": "Whether to use asynchronous reduce-scatter for sharding parallelism (SP)."}
     )
     overlap_p2p_comm: bool = field(
-        default=False,
-        metadata={"help": "Whether to overlap point-to-point (P2P) communication with computation. Defaults to True."},
+        default=True,
+        metadata={"help": "Whether to overlap point-to-point (P2P) communication with computation."},
     )
-    batch_p2p_comm: bool = field(
-        default=True, metadata={"help": "Whether to batch point-to-point (P2P) communication requests."}
+    batch_p2p_comm: Optional[bool] = field(
+        default=None, metadata={"help": "Whether to batch point-to-point (P2P) communication requests."}
     )
     variable_seq_lengths: bool = field(
         default=False,
@@ -1638,8 +1701,32 @@ class TrainingArguments:
         metadata={
             "help": (
                 "Coefficient type for Newton-Schulz iteration in Muon optimizer. "
-                "Options: 'simple', 'quintic', 'polar_express', 'aol'. "
-                "Default: 'simple'. Only used when optim=muon."
+                "Options: 'simple', 'quintic', 'polar_express', 'aol', 'deepseekv4', 'custom'. "
+                "Ignored when muon_ns_coeffs is provided. "
+                "Default: 'quintic'. Only used when optim=muon."
+            )
+        },
+    )
+    muon_ns_coeffs: Optional[List[List[float]]] = field(
+        default=None,
+        metadata={
+            "help": (
+                "Custom Newton-Schulz coefficient list for Muon optimizer. "
+                "Each element is a list/tuple of [a, b, c]. "
+                "Example: [[3.4445, -4.7750, 2.0315], [2.5, -2.0, 0.8]]. "
+                "Default: None. Only used when optim=muon, muon_ns_coeff_type='custom'."
+            )
+        },
+    )
+    muon_use_symmetric_gemm: bool = field(
+        default=False,
+        metadata={
+            "help": (
+                "Whether to compute the two symmetric matmuls of each Newton-Schulz step with "
+                "quack's SYRK-style gemm_symmetric kernel, which only evaluates the lower triangle "
+                "and mirrors it back. Requires bfloat16/float16 Newton-Schulz matmuls, an importable "
+                "quack, and compute capability 9.x/10.x/11.x. "
+                "Default: False. Only used when optim=muon."
             )
         },
     )
@@ -1667,16 +1754,30 @@ class TrainingArguments:
         },
     )
 
+    online_merge_ema: bool = field(
+        default=True, metadata={"help": "Whether to perform online merge of the EMA parameters during training. "}
+    )
+
+    flex_ckpt_comm_method: Optional[str] = field(
+        default=None,
+        metadata={
+            "help": "Communication method for FlexCheckpoint reshard. Options: 'auto', 'broadcast', 'parallel_broadcast'. Default: 'auto'."
+        },
+    )
+
     def __post_init__(self):
         world_size = paddle.distributed.get_world_size()
         if in_auto_parallel_align_mode():
             # self.max_grad_norm = 0.0
             # The current auto_hybrid_pp has aligned the handling of ClipGradByGlobalNorm with the original dygraph semi-auto parallel and dynamic manual-parallel modes and can correctly handle grad_clip, so it is no longer necessary to set max_grad_norm=0.0.
             if self.max_grad_norm != 0.0:
-                warnings.warn(
-                    "max_grad_norm is not 0.0,We will execute ClipGradByGlobalNorm,if you want to disable it,please set max_grad_norm=0.0"
+                _raise_config_conflict(
+                    name="max_grad_norm",
+                    current=self.max_grad_norm,
+                    expected=0.0,
+                    reason="auto_parallel_align_mode is enabled",
+                    extra="disable auto_parallel_align_mode",
                 )
-            self.max_grad_norm = 0.0
             os.environ["FLAGS_max_inplace_grad_add"] = "65536"
             os.environ["FLAGS_embedding_deterministic"] = "1"
             os.environ["FLAGS_cudnn_deterministic"] = "1"
@@ -1751,7 +1852,7 @@ class TrainingArguments:
             self.output_signal_dir = os.path.expanduser(self.output_signal_dir)
 
         if self.disable_tqdm is None:
-            self.disable_tqdm = False  # logger.getEffectiveLevel() > logging.WARN
+            self.disable_tqdm = True
 
         # XPU Device Data Loading Strategy:
         # - XPU does not support concurrent access from multiple threads on the same device.
@@ -1775,10 +1876,13 @@ class TrainingArguments:
             self.do_eval = True
 
         if self.do_eval and self.evaluation_strategy == IntervalStrategy.NO:
-            logger.warning(
-                "evaluation_strategy reset to IntervalStrategy.STEPS for do_eval is True. you can also set evaluation_strategy='epoch'."
+            _raise_config_conflict(
+                name="evaluation_strategy",
+                current=self.evaluation_strategy,
+                expected=IntervalStrategy.STEPS,
+                reason="do_eval=True",
+                extra="set evaluation_strategy='epoch' or disable do_eval",
             )
-            self.evaluation_strategy = IntervalStrategy.STEPS
 
         # eval_steps has to be defined and non-zero, fallbacks to logging_steps if the latter is non-zero
         if self.evaluation_strategy == IntervalStrategy.STEPS and (self.eval_steps is None or self.eval_steps == 0):
@@ -1852,6 +1956,17 @@ class TrainingArguments:
                 f"Optimizer offload is not supported under data parallel. Please use sharding by setting --sharding stage1 --sharding_parallel_size {self.sharding_parallel_size * self.data_parallel_size}."
             )
 
+        if self.use_flex_async_save:
+            if self.save_checkpoint_format != "flex_checkpoint":
+                raise ValueError("use_flex_async_save requires save_checkpoint_format='flex_checkpoint'")
+            if not self.tensorwise_offload_optimizer:
+                raise ValueError(
+                    "use_flex_async_save requires tensorwise_offload_optimizer=True "
+                    "(optimizer state must reside in CPU pinned memory)"
+                )
+            if self.use_async_save:
+                raise ValueError("use_flex_async_save and use_async_save are mutually exclusive")
+
         if self.to_static:
             assert world_size == 1 or self.enable_auto_parallel, (
                 "It's not supported for training in static mode except the following cases : "
@@ -1867,8 +1982,13 @@ class TrainingArguments:
 
         if self.amp_master_grad:
             if not (self.bf16 or self.fp16):
-                logger.warning("set amp_master_grad to false since amp is disabled.")
-                self.amp_master_grad = False
+                _raise_config_conflict(
+                    name="amp_master_grad",
+                    current=self.amp_master_grad,
+                    expected=False,
+                    reason="amp is disabled (bf16=False and fp16=False)",
+                    extra="enable fp16 or bf16",
+                )
 
         if self.optim == OptimizerNames.MUON:
             assert self.use_hybrid_parallel, "Muon optimizer only supports use_hybrid_parallel=True"
@@ -1883,6 +2003,9 @@ class TrainingArguments:
                     raise ValueError(
                         "pipeline parallel is not compatible for sharding stage2 or stage3, please using sharding stage1"
                     )
+
+            if self.batch_p2p_comm is None:
+                self.batch_p2p_comm = not self.overlap_p2p_comm
 
             # TODO use paddle.distributed.is_initialized() after paddle 2.4rc
             if not paddle.distributed.parallel.parallel_helper._is_parallel_ctx_initialized():
@@ -1979,12 +2102,13 @@ class TrainingArguments:
 
                     if self.do_eval:
                         if self.per_device_train_batch_size != self.per_device_eval_batch_size:
-                            logger.warning(
-                                "In pipeline model, the evaluation also shares same setting with training. "
-                                "We will enforce that per_device_eval_batch_size=per_device_train_batch_size."
+                            _raise_config_conflict(
+                                name="per_device_eval_batch_size",
+                                current=self.per_device_eval_batch_size,
+                                expected=self.per_device_train_batch_size,
+                                reason="pipeline model with do_eval=True",
+                                extra="align per_device_eval_batch_size with per_device_train_batch_size",
                             )
-
-                            self.per_device_eval_batch_size = self.per_device_train_batch_size
 
                 if self.tensor_model_parallel_size > 1:
                     strategy.tensor_parallel_configs = {"tensor_init_seed": self.seed}
@@ -2207,6 +2331,12 @@ class TrainingArguments:
                                 self.sharding_offload_opt_buffersize_GB
                             )
 
+                        if self.sharding_comm_group_call_opt:
+                            assert (
+                                self.optim == OptimizerNames.MUON
+                            ), "sharding_comm_group_call_opt only supports Muon optimizer."
+                            strategy.hybrid_configs["sharding_configs"].comm_group_call_opt = True
+
                         if self.split_param:
                             strategy.hybrid_configs["sharding_configs"].split_param = True
                             assert self.amp_master_grad, "Currently sharding stage1 v2 only support amp_master_grad"
@@ -2401,11 +2531,13 @@ class TrainingArguments:
 
                 if self.do_eval:
                     if self.per_device_train_batch_size != self.per_device_eval_batch_size:
-                        logger.warning(
-                            "In pipeline model, the evaluation also shares same setting with training. "
-                            "We will enforce that per_device_eval_batch_size=per_device_train_batch_size."
+                        _raise_config_conflict(
+                            name="per_device_eval_batch_size",
+                            current=self.per_device_eval_batch_size,
+                            expected=self.per_device_train_batch_size,
+                            reason="pipeline model with do_eval=True (auto_parallel)",
+                            extra="align per_device_eval_batch_size with per_device_train_batch_size",
                         )
-                        self.per_device_eval_batch_size = self.per_device_train_batch_size
 
             elif self.gradient_accumulation_steps > 1:
                 gradient_merge = strategy.gradient_merge
@@ -2801,11 +2933,11 @@ class TrainingArguments:
                 self.expert_model_parallel_size = -1
                 self.expert_tensor_model_parallel_size = -1
 
-        # NOTE(Waynezee): when moe_grouped_gemm is true and sharding_parallel_size = 1,  checkpoint will fail to save
-        if hasattr(self, "moe_grouped_gemm") and self.moe_grouped_gemm and self.world_size > 1:
+        # NOTE(Waynezee): when moe_expert_fusion is true and sharding_parallel_size = 1,  checkpoint will fail to save
+        if hasattr(self, "moe_expert_fusion") and self.moe_expert_fusion and self.world_size > 1:
             assert (
                 self.sharding_parallel_size > 1
-            ), "Checkpoint will fail to save when moe_grouped_gemm is true and sharding_parallel_size = 1, please set moe_grouped_gemm to false"
+            ), "Checkpoint will fail to save when moe_expert_fusion is true and sharding_parallel_size = 1, please set moe_expert_fusion to false"
 
         if self.hybrid_parallel_topo_order is None:
             self.hybrid_parallel_topo_order = "sharding_first"

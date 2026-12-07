@@ -14,12 +14,14 @@
 
 import atexit
 import copy
+import ctypes
 import functools
 import hashlib
 import json
 import multiprocessing
 import os
 import random
+import re
 import time
 from abc import ABC, abstractmethod
 from collections import OrderedDict, defaultdict
@@ -55,7 +57,7 @@ from paddle.incubate.tensor.manipulation import (
     async_offload_with_offset,
     create_async_load,
 )
-from paddle.optimizer.fusion_utils import FusionStorageHelper, _share_tensor_ipc_meta
+from paddle.optimizer.fusion_utils import FusionStorageHelper
 
 from paddleformers.trainer.trainer_callback import TrainerCallback
 from paddleformers.trainer.utils.sharding_io import GroupGetter
@@ -124,6 +126,7 @@ class ZCCTaskType(Enum):
     OFFLOAD = 2
     FINISH = 3
     SET_EMA_STATE_DICT = 5
+    LOAD_EMA_FROM_SHARED_MEM = 6
 
 
 class ZCCWorkerStatus(Enum):
@@ -200,8 +203,55 @@ def sharded_state_dict_compatibility(func, *, return_sharded_state_dict=False):
     return wrapper
 
 
+class MuonPerParamStagingBuffer:
+    """Staging buffer for Muon params that ZCC would otherwise share one-by-one.
+
+    ``_share_tensor_ipc_meta()`` describes the *enclosing* device allocation, not the
+    tensor's offset inside it. Several Muon params (e.g. the fp32 mHC
+    ``mapping_proj.weight`` / ``hc_head_fn``) live in a single allocation, so sharing
+    them individually makes every one of them resolve to the same region in the ZCC
+    worker, and each is dumped with the content of whichever param sits at the
+    allocation base.
+
+    Copy those params into a flat buffer that ZCC owns instead, and address them by
+    element offset -- exactly how the sharding comm buffers are already addressed.
+    The params involved are tiny (a few MB per rank), so the extra device-to-device
+    copy per save is negligible.
+    """
+
+    def __init__(self):
+        self.buffers = {}  # dtype -> flat device tensor
+        self.entries = defaultdict(list)  # dtype -> [(param, start, numel)]
+        self.numels = defaultdict(int)  # dtype -> total numel
+
+    def reserve(self, param):
+        """Book a slot for `param` and return its (start, end) element offsets."""
+        dtype = param.dtype
+        start = self.numels[dtype]
+        numel = param._numel()
+        self.numels[dtype] = start + numel
+        self.entries[dtype].append((param, start, numel))
+        return start, start + numel
+
+    def build(self):
+        for dtype, numel in self.numels.items():
+            self.buffers[dtype] = paddle.zeros([numel], dtype=dtype)
+        self.sync()
+
+    def ipc_meta(self, dtype):
+        return self.buffers[dtype].get_tensor()._share_cuda()
+
+    @imperative_base.no_grad()
+    def sync(self):
+        """Refresh the staged copy from the live params. Must run before offloading."""
+        for dtype, entries in self.entries.items():
+            buffer = self.buffers[dtype]
+            for param, start, numel in entries:
+                buffer[start : start + numel] = param.detach().reshape([numel])
+
+
 @sharded_state_dict_compatibility
-def get_fused_param_mappings(optimizer, manipulated_state_dict):
+def get_fused_param_mappings(optimizer, manipulated_state_dict, staging_holder=None):
     param_mappings = {}
     ipc_meta_mappings = {}
     index = 0
@@ -224,32 +274,11 @@ def get_fused_param_mappings(optimizer, manipulated_state_dict):
         index += 1
 
     if is_muon:
-        sharding_rank = optimizer._sharding_rank
-        local_2d_params = list(optimizer._rank2params_2d.get(sharding_rank, []))
-        if optimizer._moe_sharding_world_size > 1:
-            local_2d_moe = list(optimizer._rank2params_2d_moe.get(optimizer._moe_sharding_rank, []))
-        else:
-            local_2d_moe = list(optimizer._rank2params_2d_moe.get(0, []))
-        local_2d_params.extend(local_2d_moe)
+        local_2d_params = []
+        for param in optimizer._local_2d:
+            local_2d_params.extend(param)
 
         local_2d_name_to_param = {p.name: p for p in local_2d_params}
-
-        for k, v in manipulated_state_dict.items():
-            if k in param_mappings:
-                continue
-            if v.name in local_2d_name_to_param:
-                param = local_2d_name_to_param[v.name]
-                ipc_meta = _share_tensor_ipc_meta(param)
-                ipc_meta_mappings[str(index)] = ipc_meta
-                param_meta = {
-                    "buffer_index": str(index),
-                    "shape": list(param.shape),
-                    "name": param.name,
-                    "start": 0,
-                    "end": param._numel(),
-                }
-                param_mappings[k] = param_meta
-                index += 1
 
         # Third Muon block: map remaining params (e.g. stop_gradient parameters) via
         # optimizer._parameter_list. Note that persistable registered buffers are NOT in
@@ -261,22 +290,40 @@ def get_fused_param_mappings(optimizer, manipulated_state_dict):
                 if p.name not in all_param_by_name:
                     all_param_by_name[p.name] = p
 
-        for k, v in manipulated_state_dict.items():
-            if k in param_mappings:
-                continue
-            if v.name in all_param_by_name:
-                param = all_param_by_name[v.name]
-                ipc_meta = _share_tensor_ipc_meta(param)
-                ipc_meta_mappings[str(index)] = ipc_meta
-                param_meta = {
-                    "buffer_index": str(index),
+        # These params are not backed by a ZCC-visible fused buffer, so they are staged
+        # into one buffer per dtype instead of being shared one CUDA IPC handle each --
+        # see MuonPerParamStagingBuffer for why per-param sharing corrupts them.
+        staging = MuonPerParamStagingBuffer()
+        dtype_to_buffer_index = {}
+        for name_to_param in (local_2d_name_to_param, all_param_by_name):
+            for k, v in manipulated_state_dict.items():
+                if k in param_mappings:
+                    continue
+                if v.name not in name_to_param:
+                    continue
+                param = name_to_param[v.name]
+                if param.dtype not in dtype_to_buffer_index:
+                    dtype_to_buffer_index[param.dtype] = str(index)
+                    index += 1
+                start, end = staging.reserve(param)
+                param_mappings[k] = {
+                    "buffer_index": dtype_to_buffer_index[param.dtype],
                     "shape": list(param.shape),
                     "name": param.name,
-                    "start": 0,
-                    "end": param._numel(),
+                    "start": start,
+                    "end": end,
                 }
-                param_mappings[k] = param_meta
-                index += 1
+        if dtype_to_buffer_index:
+            staging.build()
+            for dtype, buffer_index in dtype_to_buffer_index.items():
+                ipc_meta_mappings[buffer_index] = staging.ipc_meta(dtype)
+            if staging_holder is not None:
+                staging_holder.append(staging)
+            logger.info(
+                f"[ZCC Manager] Staged {sum(len(e) for e in staging.entries.values())} Muon params into "
+                f"{len(dtype_to_buffer_index)} buffer(s): "
+                f"{{str(d): n for d, n in staging.numels.items()}} elements"
+            )
 
     for k, v in manipulated_state_dict.items():
         if k not in param_mappings:
@@ -297,6 +344,14 @@ def get_fused_param_mappings(optimizer, manipulated_state_dict):
     return param_mappings, ipc_meta_mappings
 
 
+def pin2cpu_zero_copy_fp32(t):
+    lt = t.get_tensor()
+    arr = np.ctypeslib.as_array(ctypes.cast(lt._ptr(), ctypes.POINTER(ctypes.c_float)), shape=(t._numel(),))
+    alias = core.eager.Tensor(value=arr, place=core.CPUPlace(), zero_copy=True)
+    alias._keep_alive = (t, arr)
+    return alias
+
+
 class ZeroCostCheckpointEMAProcessor:
     """
     生活在 ZCC Worker 里面的 EMA 处理模块.
@@ -306,7 +361,7 @@ class ZeroCostCheckpointEMAProcessor:
     def __init__(self, optimizer_fusion_storage_helper, param_fusion_storage_helper, ema_coef):
         self.optimizer_fusion_storage_helper = optimizer_fusion_storage_helper
         self.param_fusion_storage_helper = param_fusion_storage_helper
-        self.ema_coef = ema_coef
+        self.ema_coef = None if ema_coef is None else float(ema_coef)
         (
             self.ema_buffer,
             self.ema_buffer_model_params,
@@ -359,11 +414,19 @@ class ZeroCostCheckpointEMAProcessor:
         # do update: ema = alpha * ema + (1-alpha) * model
         logger.info(f"[ZCC EMA] accumulating, buffer type:{self.ema_buffer.place} {self.ema_buffer.dtype}")
         with device_guard("cpu"):
-            cpu_master_weights = self.optimizer_fusion_storage_helper.cpu_buffer._slice(
-                self.master_min_offset, self.master_max_offset
-            ).cpu()
+            cpu_buffer = self.optimizer_fusion_storage_helper.cpu_buffer
+            if (
+                cpu_buffer.place.is_cuda_pinned_place()
+                and cpu_buffer.dtype == paddle.float32
+                and cpu_buffer.is_contiguous()
+            ):
+                cpu_master_weights = pin2cpu_zero_copy_fp32(cpu_buffer)._slice(
+                    self.master_min_offset, self.master_max_offset
+                )
+            else:
+                cpu_master_weights = cpu_buffer._slice(self.master_min_offset, self.master_max_offset).cpu()
             if zcc_ema_loss_threshold is None or loss < zcc_ema_loss_threshold:
-                self.ema_buffer = self.ema_coef * self.ema_buffer + (1 - self.ema_coef) * cpu_master_weights
+                self.ema_buffer.lerp_(cpu_master_weights, 1 - self.ema_coef)
                 for index, ema_buf in self.ema_buffer_model_params.items():
                     _, cpu_buf = self.param_fusion_storage_helper.inited_buffers[index]
                     updated_ema = self.ema_coef * ema_buf + (1 - self.ema_coef) * cpu_buf
@@ -386,19 +449,19 @@ class ZeroCostCheckpointEMAProcessor:
                 shape = tensor_meta["shape"]
                 name = tensor_meta["name"]
                 buffer_index = tensor_meta["buffer_index"]
+                if buffer_index not in self.ema_buffer_model_params:
+                    continue  # non fp32 has no `self.ema_buffer_model_params`
                 if buffer_index.startswith("unshard_"):
                     # unshard_ type tensors use the entire buffer directly
-                    tensor = self.ema_buffer_model_params[buffer_index].clone()
+                    tensor = self.ema_buffer_model_params[buffer_index]
                     tensor.get_tensor()._set_dims(shape)
                     tensor.name = name
                     ema_state_dict[k] = tensor
                     continue
-                if buffer_index not in self.ema_buffer_model_params:
-                    continue  # non fp32 has no `self.ema_buffer_model_params`
                 start = tensor_meta["start"]
                 end = tensor_meta["end"]
                 cpu_buffer = self.ema_buffer_model_params[buffer_index]
-                tensor = cpu_buffer._slice(start, end).clone()  # slice 出来的 tensor 在执行`paddle.save`会异常慢，此处必须clone
+                tensor = cpu_buffer._slice(start, end)
                 tensor.get_tensor()._set_dims(shape)
                 tensor.name = name
                 ema_state_dict[k] = tensor
@@ -406,7 +469,7 @@ class ZeroCostCheckpointEMAProcessor:
             for k, meta in self.optimizer_fusion_storage_helper.master_weights_meta.items():
                 s = meta["start"] - self.master_min_offset
                 e = meta["end"] - self.master_min_offset
-                t = self.ema_buffer._slice(s, e).clone()
+                t = self.ema_buffer._slice(s, e)
                 t.get_tensor()._set_dims(meta["shape"])
                 t.name = meta["name"]
                 ema_state_dict_master_weights[k] = t
@@ -416,6 +479,8 @@ class ZeroCostCheckpointEMAProcessor:
     def load_ema_state_dict(self, state_dict):
         for k, tensor_meta in self.param_fusion_storage_helper.model_weights_metas.items():
             logger.info(f"[ZCC EMA] load model weight key={k}")
+            if tensor_meta["buffer_index"] not in self.ema_buffer_model_params:
+                continue  # non fp32 has no `self.ema_buffer_model_params`
             if tensor_meta["buffer_index"].startswith("unshard_"):
                 # unshard_ type tensors use the entire buffer directly
                 if k in state_dict:
@@ -423,8 +488,6 @@ class ZeroCostCheckpointEMAProcessor:
                 continue
             start = tensor_meta["start"]
             end = tensor_meta["end"]
-            if tensor_meta["buffer_index"] not in self.ema_buffer_model_params:
-                continue  # non fp32 has no `self.ema_buffer_model_params`
             if k in state_dict:
                 cpu_buffer = self.ema_buffer_model_params[tensor_meta["buffer_index"]]
                 tensor = state_dict[k].flatten()
@@ -437,6 +500,36 @@ class ZeroCostCheckpointEMAProcessor:
             e = meta["end"] - self.master_min_offset
             if k in ema_master:  # state-dict is filtered
                 self.ema_buffer[s:e] = ema_master[k].flatten()
+
+
+class OptFusionStorageHelper(FusionStorageHelper):
+    """
+    A zero-copy variant of FusionStorageHelper whose `state_dict` returns
+    zero-copy views of its cpu_buffer (in pinned memory) instead of independent
+    copies.
+
+    Note: the caller MUST fully consume or persist the returned state_dict (e.g.
+    finish `paddle.save`) before starting the next `sync_param`, otherwise it
+    may silently corrupt the content in state_dict.
+    """
+
+    @imperative_base.no_grad()
+    def restore_tensor_from_meta(self, tensor_meta):
+        shape = tensor_meta["shape"]
+        name = tensor_meta["name"]
+        start = tensor_meta["start"]
+        end = tensor_meta["end"]
+        if (
+            self.cpu_buffer.place.is_cuda_pinned_place()
+            and self.cpu_buffer.dtype == paddle.float32
+            and self.cpu_buffer.is_contiguous()
+        ):
+            tensor = pin2cpu_zero_copy_fp32(self.cpu_buffer)._slice(start, end)
+        else:
+            tensor = self.cpu_buffer._slice(start, end)
+        tensor.get_tensor()._set_dims(shape)
+        tensor.name = name
+        return tensor
 
 
 class ParamFusionStorageHelper:
@@ -473,7 +566,10 @@ class ParamFusionStorageHelper:
             assert isinstance(v, dict), "model_weights_metas must be a dict"
             buffer_index = v["buffer_index"]
             if buffer_index not in self.inited_buffers.keys():
-                buffer_tuple = self.init_buffer(buffer_ipc_metas[buffer_index])
+                buffer_tuple = self.init_buffer(
+                    buffer_ipc_metas[buffer_index],
+                    flatten=not buffer_index.startswith("unshard_"),
+                )
                 self.inited_buffers[buffer_index] = buffer_tuple
             if buffer_index.startswith("unshard_"):
                 self.model_weights_metas[k] = v
@@ -485,13 +581,33 @@ class ParamFusionStorageHelper:
             v["logical_end"] = self.all_param_numel
             self.model_weights_metas[k] = v
 
-    def init_buffer(self, meta):
+    def init_buffer(self, meta, flatten=False):
         if paddle.is_compiled_with_xpu():
             cuda_buffer = paddle.to_tensor(paddle.base.core.LoDTensor._new_shared_xpu(meta))
         else:
             cuda_buffer = paddle.to_tensor(paddle.base.core.LoDTensor._new_shared_cuda(meta))
         cpu_buffer = cuda_buffer.cpu()
+        if flatten and len(cuda_buffer.shape) > 1:
+            # Every consumer below addresses this buffer by *element* offset --
+            # async_offload_with_offset() only accepts 1-D and _slice() counts
+            # elements -- so re-view any multi-dimensional buffer flat. The logical
+            # shape is carried in meta["shape"] and restored by
+            # restore_tensor_from_meta().
+            numel = int(np.prod(cuda_buffer.shape))
+            cuda_buffer.get_tensor()._set_dims([numel])
+            cpu_buffer.get_tensor()._set_dims([numel])
         return (cuda_buffer, cpu_buffer)
+
+    @imperative_base.no_grad()
+    def sync_unshard_buffers(self):
+        synced_buffer_indices = set()
+        for tensor_meta in self.model_weights_metas.values():
+            buffer_index = tensor_meta["buffer_index"]
+            if not buffer_index.startswith("unshard_") or buffer_index in synced_buffer_indices:
+                continue
+            cuda_buffer, cpu_buffer = self.inited_buffers[buffer_index]
+            cpu_buffer.set_value(cuda_buffer.cpu())
+            synced_buffer_indices.add(buffer_index)
 
     @imperative_base.no_grad()
     def sync_partial_param(self, numel_to_sync):
@@ -537,6 +653,7 @@ class ParamFusionStorageHelper:
 
     def wait_all(self):
         if len(self.tasks) == 0:
+            self.sync_unshard_buffers()
             return
         last_task = self.tasks.pop(-1)
         while len(self.tasks) > 0:
@@ -546,6 +663,7 @@ class ParamFusionStorageHelper:
             else:
                 task.cuda_wait()
         last_task.cpu_wait()
+        self.sync_unshard_buffers()
         self.current_offloaded_numel = 0
 
     def state_dict(self):
@@ -585,6 +703,11 @@ class ZeroCostCheckpointCallback(TrainerCallback):
     on_optimizer_begin: call sync_offload_status, unset set manager.current_worker
         maybe optimizer reload
         maybe optimizer offload
+
+    NOTE: the offload handshake is additionally synced at the beginning of the next step
+    (`Trainer._inner_training_loop` -> `manager.maybe_sync_offload_status`), because
+    `on_step_begin` callbacks may already mutate the GPU buffers that the worker is
+    still reading over CUDA IPC.
     """
 
     def __init__(self, args, zcc_manager, timer, sharding_io):
@@ -598,6 +721,13 @@ class ZeroCostCheckpointCallback(TrainerCallback):
         self.model_meta = None
         self.sharding_io = sharding_io
         self.zcc_ema_interval = args.zcc_ema_interval
+        self.muon_param_staging = None
+
+    def sync_muon_param_staging(self):
+        """Snapshot the staged Muon params. Must run after the optimizer step of the
+        step being saved and before the worker starts offloading."""
+        if self.muon_param_staging is not None:
+            self.muon_param_staging.sync()
 
     def on_substep_end(self, args, state, control, **kwargs):
         self.manager.zcc_pipeline_hook(0)  # only works in non-pp model
@@ -613,16 +743,23 @@ class ZeroCostCheckpointCallback(TrainerCallback):
         if not control.should_save:
             if args.zcc_save_ema_coef is not None and state.global_step % self.zcc_ema_interval == 0:
                 self.maybe_update_zcc_worker(args, model, optimizer, state.global_step)
+                # `maybe_update_zcc_worker` only reaches `update_zcc_workers` (which assigns
+                # `manager.global_step`) on the very first save of a run, because the
+                # `fused_buffer_version == cache_version` guard short-circuits afterwards.
+                # Refresh it here so `sync_offload_status` compares against the step that is
+                # actually being offloaded instead of a permanently frozen value.
+                self.manager.global_step = state.global_step
                 self.manager.get_idle_worker_for_saving(((None, None), (None, state, None)))  # prepare for dumping
         else:
             self.runtime_timer.start("checkpoint saving time")
             self.maybe_update_zcc_worker(args, model, optimizer, state.global_step)
+            self.manager.global_step = state.global_step  # see comment above
             checkpoint_folder = f"{PREFIX_CHECKPOINT_DIR}-{state.global_step}"
             save_infos = self._get_save_infos_based_on_steps(state, args, checkpoint_folder)
             non_cached_objects = (lr_scheduler.state_dict(), state, self.get_rng_states(args))
             self.manager.get_idle_worker_for_saving((save_infos, non_cached_objects))
             self.runtime_timer.stop()
-            if not isinstance(model, PipelineLayer):
+            if not (args.pipeline_model_parallel_size > 1 and isinstance(model, PipelineLayer)):
                 self.manager.zcc_pipeline_hook(0)
 
     def get_rng_states(self, args):
@@ -671,10 +808,15 @@ class ZeroCostCheckpointCallback(TrainerCallback):
     def maybe_update_zcc_worker(self, args, model, optimizer, global_step):
         inner_opt = _unwrap_opt_for_fused_states(optimizer)
         if inner_opt.fused_buffer_version == self.manager.cache_version:
+            self.sync_muon_param_staging()
             return
         logger.info("ZCC checkpoint workers need upgrade.")
         self._cache_meta_for_sharded_save(model, optimizer)
-        param_mappings, ipc_meta_mappings = get_fused_param_mappings(optimizer, self.manipulated_state_dict)
+        staging_holder = []
+        param_mappings, ipc_meta_mappings = get_fused_param_mappings(
+            optimizer, self.manipulated_state_dict, staging_holder=staging_holder
+        )
+        self.muon_param_staging = staging_holder[0] if staging_holder else None
         self.optimizer_states_meta = (
             inner_opt.fused_states_accumulators_meta,
             inner_opt.fused_states_master_weights_meta,
@@ -697,11 +839,8 @@ class ZeroCostCheckpointCallback(TrainerCallback):
         sharding_rank = optimizer._sharding_rank
 
         local_2d_names = set()
-        for p in optimizer._rank2params_2d.get(sharding_rank, []):
-            local_2d_names.add(p.name)
-        moe_rank = optimizer._moe_sharding_rank if optimizer._moe_sharding_world_size > 1 else 0
-        for p in optimizer._rank2params_2d_moe.get(moe_rank, []):
-            local_2d_names.add(p.name)
+        for param in optimizer._local_2d:
+            local_2d_names.add(param.name)
 
         all_2d_names = set()
         for color_params in optimizer._params_2d_by_color.values():
@@ -815,6 +954,7 @@ class ZeroCostCheckpointManager:
             worker_status = ctx.Value("i", ZCCWorkerStatus.IDLE.value)
             worker_version = ctx.Value("i", 0)
             worker_step = ctx.Value("i", 0)
+            ema_shm_consumed = ctx.Event()
             worker = zcc_worker_class(
                 i,
                 self.device_id,
@@ -831,12 +971,15 @@ class ZeroCostCheckpointManager:
                 fleet.get_hybrid_communicate_group().get_sharding_parallel_rank(),
                 ema_coef,
                 save_hf_steps,
+                ema_shm_consumed,
             )
             p = ctx.Process(target=worker_loop, args=(worker,))
             p.start()
             self.workers.append(worker)
             self.processes.append(p)
         self.ready_to_save = False
+        self.ema_shared_metas = None
+        self._ema_tensor_refs = None
         atexit.register(self.terminate_workers)
 
     def set_ema_state_dict(self, path):
@@ -845,6 +988,22 @@ class ZeroCostCheckpointManager:
             assert worker.status.value == ZCCWorkerStatus.IDLE.value, "[ZCC manager] worker should be idle, when "
             worker.task_queue.put((ZCCTaskType.SET_EMA_STATE_DICT, path))
         logger.info("[ZCC manager] done setting EMA state dict")
+
+    def set_ema_shared_memory(self, ema_shared_metas, tensor_refs=None, shm_filenames=None):
+        """Store EMA reshard results (shared memory metas) to be sent to workers after first UPDATE.
+        tensor_refs: keep alive until workers consume the shared memory to prevent GC.
+        shm_filenames: list of specific shm file paths for leak detection.
+        """
+        logger.info("[EMA Reshard] Shared memory metas received from main process")
+        self.ema_shared_metas = ema_shared_metas
+        self._ema_tensor_refs = tensor_refs
+        self._ema_shm_filenames = shm_filenames or []
+
+    @staticmethod
+    def _check_shm_files_released(shm_filenames):
+        """Check if specific shm files have been released (deleted from /dev/shm)."""
+        leaked = [f for f in shm_filenames if os.path.exists(f)]
+        return leaked
 
     def update_zcc_workers(self, new_version, dynamic_objecs, static_object, global_step):
         self.report_error_worker()
@@ -870,6 +1029,35 @@ class ZeroCostCheckpointManager:
                 f"global_step={worker.global_step.value} "
             )
         logger.info("[ZCC manager] update all zcc workers done")
+
+        # Send EMA shared memory data to workers if pending (from reshard)
+        if self.ema_shared_metas is not None:
+            for worker in self.workers:
+                worker.ema_shm_consumed.clear()
+            for worker in self.workers:
+                worker.task_queue.put((ZCCTaskType.LOAD_EMA_FROM_SHARED_MEM, self.ema_shared_metas))
+            logger.info("[EMA Reshard] Shared memory metas sent to workers, waiting for consumption...")
+            for worker in self.workers:
+                logger.info(f"[EMA Reshard] Waiting worker{worker.worker_id} to consume shared memory...")
+                worker.ema_shm_consumed.wait()
+                logger.info(f"[EMA Reshard] Worker{worker.worker_id} consumed shared memory.")
+            # Now safe to release shared memory tensor references
+            num_refs = len(self._ema_tensor_refs) if self._ema_tensor_refs else 0
+            num_files = len(self._ema_shm_filenames)
+            logger.info(f"[EMA Reshard] Releasing {num_refs} tensor refs ({num_files} tracked shm files)...")
+            self.ema_shared_metas = None
+            self._ema_tensor_refs = None
+            # Verify specific shm files are gone
+            leaked = self._check_shm_files_released(self._ema_shm_filenames)
+            if leaked:
+                logger.warning(
+                    f"[EMA Reshard] LEAK DETECTED: {len(leaked)}/{num_files} shm files still exist! "
+                    f"Examples: {leaked[:5]}"
+                )
+            else:
+                logger.info(f"[EMA Reshard] All {num_files} shm files released successfully, no leak")
+            self._ema_shm_filenames = []
+
         self.ready_to_save = True
 
     def get_idle_worker_for_saving(self, save_infos_and_non_cached_objects=None):
@@ -899,6 +1087,28 @@ class ZeroCostCheckpointManager:
         logger.info(
             f"[ZCC manager] after putting task for prepare, dumping={save_infos_and_non_cached_objects is not None}"
         )
+
+    def maybe_sync_offload_status(self):
+        """Idempotent variant of `sync_offload_status`, safe to call at the beginning of a step.
+
+        The ZCC worker is a separate process that reads the trainer's fused GPU buffers
+        through CUDA IPC on its own stream, so there is no CUDA stream ordering between
+        the trainer's compute stream and the worker's copy stream. The only ordering is
+        this handshake. It therefore has to be reached before *any* mutation of those
+        buffers in the next step, which happens earlier than `on_optimizer_begin`
+        (e.g. FP8 expert-weight quantization / `clear_param_storage` in `on_step_begin`).
+        """
+        if self.current_worker is None:
+            return
+        if self.current_pipeline_hook_step != self.pipeline_hooks_steps:
+            # The offload is still being sliced across pipeline hooks (PP > 1, or
+            # gradient_accumulation_steps > 1). The remaining chunks are only dispatched
+            # during this step's forward/backward, so waiting here would deadlock. Those
+            # configurations keep synchronizing at `on_optimizer_begin` as before.
+            return
+        logger.info("[ZCC manager] Start syncing checkpoints (step begin)")
+        self.sync_offload_status()
+        logger.info("[ZCC manager] Synced checkpoints (step begin).")
 
     def sync_offload_status(self):
         self.report_error_worker()
@@ -978,6 +1188,7 @@ class ZeroCostCheckpointWorker:
         sd_rank,
         ema_coef=None,
         save_hf_steps=-1,
+        ema_shm_consumed=None,
     ):
         super().__init__()
         self.worker_id = worker_id
@@ -995,6 +1206,7 @@ class ZeroCostCheckpointWorker:
         self.pp_rank = pp_rank
         self.sd_rank = sd_rank
         self.save_hf_steps = save_hf_steps
+        self.ema_shm_consumed = ema_shm_consumed
 
         # for dynamic objects saving
         self.optimizer_fusion_storage_helper = None
@@ -1236,7 +1448,8 @@ class ZeroCostCheckpointWorker:
 
         self._dump_args_and_state(output_dir)
 
-        if self.save_hf_steps > 0 and self.ema_coef is not None and saved_signal_type == "tmp":
+        is_hf_step = self.save_hf_steps > 0 and self.global_step.value % self.save_hf_steps == 0
+        if is_hf_step and self.ema_coef is not None and saved_signal_type == "tmp":
             saved_signal_prefix = "save_signal_TMP"
         else:
             saved_signal_prefix = "saved_signal"
@@ -1281,6 +1494,9 @@ class ZeroCostCheckpointWorker:
                             logger.info(f"[ZCC EMA] load state dict from {ema_ckpt_path}")
                             with device_guard("cpu"):
                                 state_dict = paddle.load(ema_ckpt_path)
+                                # Reverse unified name mapping: saved with unified names, but
+                                # load_ema_state_dict expects original param names
+                                state_dict = self._reverse_unified_name_for_ema(state_dict)
                                 if self.use_expert_parallel and self.dp_rank > 0:
                                     state_dict = self._filter_moe_no_sync_optimizer_params(
                                         self.model_meta_content, state_dict
@@ -1299,6 +1515,10 @@ class ZeroCostCheckpointWorker:
                         logger.info(f"[ZCC Worker{self.worker_id}] used time {used_time:.3f} sec")
                 elif task_type == ZCCTaskType.SET_EMA_STATE_DICT:
                     ema_ckpt_path = task_body  # mark ema state dict path
+                elif task_type == ZCCTaskType.LOAD_EMA_FROM_SHARED_MEM:
+                    with device_guard("cpu"):
+                        self._load_ema_from_shared_memory(task_body)
+                    self.ema_shm_consumed.set()
                 else:
                     raise ValueError(f"[ZCC Worker{self.worker_id}] Unknown task type: {task_type}")
         except Exception as e:
@@ -1315,7 +1535,7 @@ class ZeroCostCheckpointWorker:
             buffer_ipc_meta,
         ) = optimizer_states_meta
         if self.optimizer_fusion_storage_helper is None:
-            self.optimizer_fusion_storage_helper = FusionStorageHelper(
+            self.optimizer_fusion_storage_helper = OptFusionStorageHelper(
                 accumulators_meta,
                 master_weights_meta,
                 merged_model_params_meta,
@@ -1343,6 +1563,58 @@ class ZeroCostCheckpointWorker:
         logger.info(
             f"[ZCC Worker{self.worker_id}] All numel: {self.all_numel}, Offload chunks: {self.offload_chunks}, Chunk size: {self.chunk_size_in_numel}]"
         )
+
+    def _load_ema_from_shared_memory(self, ema_shared_metas):
+        """Default no-op. Overridden in ZeroCostCheckpointWorkerFcBased."""
+        logger.warning("[ZCC Worker] _load_ema_from_shared_memory not implemented for this worker type")
+
+    def _reverse_unified_name_for_ema(self, state_dict):
+        """Reverse unified name mapping for EMA state dict loaded from file.
+        FC-based saves use unified names in a flat dict (master_weights use .w_0 suffix,
+        model_params keep their unified name without .w_0). This method reverses the names
+        back to original param names and reconstructs the
+        {"master_weights": {...}, param_key: tensor, ...} structure expected by load_ema_state_dict.
+        For non-FC workers (no unified_name_mapping), returns state_dict unchanged.
+        """
+        if not hasattr(self, "unified_name_mapping") or self.unified_name_mapping is None:
+            return state_dict
+
+        # If state_dict already has "master_weights" key, it's old format - return unchanged
+        if "master_weights" in state_dict:
+            return state_dict
+
+        # New FC format: flat dict with .w_0 suffix keys being master_weights,
+        # other keys are model_params.
+        # Need to: 1) rename unified -> static  2) re-pad master_weights to buffer slot size
+        inv_mapping = {v: k for k, v in self.unified_name_mapping.items()}
+        master_weights = {}
+        model_params = {}
+        for k, v in state_dict.items():
+            if k.endswith(".w_0"):
+                original_key = inv_mapping[k]
+                master_weights[original_key] = v
+            else:
+                model_params[k] = v
+
+        # Re-pad master_weights to match current buffer slot size
+        mw_meta = self.optimizer_fusion_storage_helper.master_weights_meta
+        for k, v in list(master_weights.items()):
+            if k not in mw_meta:
+                continue
+            meta = mw_meta[k]
+            buffer_size = meta["end"] - meta["start"]
+            flat = v.flatten()
+            numel = flat._numel()
+            if numel < buffer_size:
+                padded = paddle.zeros([buffer_size], dtype=v.dtype)
+                padded[:numel] = flat
+                master_weights[k] = padded
+            else:
+                master_weights[k] = flat
+
+        new_state_dict = dict(model_params)
+        new_state_dict["master_weights"] = master_weights
+        return new_state_dict
 
 
 class EMABuffer(ABC):
@@ -1411,7 +1683,8 @@ class EMABuffer(ABC):
                 del ema_tensor
 
             if self.offload:
-                v_pin = v.pin_memory()
+                src = v.detach() if isinstance(v, paddle.base.framework.EagerParamBase) else v
+                v_pin = src.pin_memory()
                 v_pin.name = v.name
                 v = v_pin
             ema_state_dict[k] = v
@@ -1472,6 +1745,9 @@ class EMABufferFcBased(EMABuffer):
     def _ema_path(self, base_path):
         return os.path.join(base_path, "ema_state", f"{dist.get_rank()}_0.distcp")
 
+    def _ema_dir(self, base_path):
+        return os.path.join(base_path, "ema_state")
+
     def _check_consistent_dist_strategy(self, resume_from_checkpoint):
         return self.dist_info_collector_and_validator.check_same_strategy(resume_from_checkpoint)
 
@@ -1483,16 +1759,216 @@ class EMABufferFcBased(EMABuffer):
         assert self.optimizer is not None, "expected optimizer is not None"
         return self.optimizer.state_dict()["master_weights"]
 
+    # ==================== Save ====================
+
     def save(self, global_step):
-        model_meta_content = self._get_model_meta()
         base_path = os.path.join(self.args.output_dir, f"{PREFIX_CHECKPOINT_DIR}-{global_step}")
         os.makedirs(base_path, exist_ok=True)
+
+        # Save model_meta.json (parallelism strategy info for reshard detection)
+        model_meta_content = self._get_model_meta()
         model_meta_path = os.path.join(base_path, MODEL_META_NAME)
         if self.device_id == 0:
             with open(model_meta_path, "w") as f:
                 json.dump(model_meta_content, f)
 
-        super().save(global_step)
+        # Save EMA state in FC distributed format (supports reshard on load)
+        ema_save_dir = self._ema_dir(base_path)
+        os.makedirs(ema_save_dir, exist_ok=True)
+
+        ema_sharded_sd = self._build_ema_save_sharded_state_dict()
+        logger.info(
+            f"[NonZCC EMA] Saving {len(ema_sharded_sd)} EMA tensors via dist.save_state_dict to {ema_save_dir}"
+        )
+        dist.save_state_dict(ema_sharded_sd, ema_save_dir)
+        logger.info(f"[NonZCC EMA] Save EMA state (FC format) to {ema_save_dir} done")
+
+    def _build_ema_save_sharded_state_dict(self):
+        """Build sharded state dict from EMA buffer for dist.save_state_dict.
+
+        Converts:
+          master_weights[static_name] (padded 1D or 2D) -> unified_name.w_0 (unpadded, ShardedWeight)
+          model_params[struct_name] (original shape) -> struct_name (ShardedWeight)
+        """
+        model_sharded_sd = self.model.sharded_state_dict()
+        opt_sharded_sd = self.optimizer.sharded_state_dict(model_sharded_sd)
+
+        # Build static_name -> struct_name mapping
+        struct_to_static = {k: v.name for k, v in self.model.state_dict().items()}
+
+        ema_sharded = {}
+
+        # --- master_weights portion ---
+        for unified_key, sw in opt_sharded_sd.items():
+            if not unified_key.endswith(".w_0"):
+                continue
+            struct_name = unified_key[:-4]  # e.g. "linear_0.w_0" -> "linear_0"
+            static_name = struct_to_static.get(struct_name)
+
+            if static_name is None or static_name not in self.master_weights:
+                continue
+
+            ema_tensor = self.master_weights[static_name]
+
+            # Remove padding: slice out actual data
+            if sw.is_flattened and sw.flattened_range is not None:
+                flat = ema_tensor.flatten()
+                actual_numel = sw.flattened_range.stop - sw.flattened_range.start
+                if actual_numel > 0 and actual_numel <= flat._numel():
+                    local_data = flat[:actual_numel]
+                else:
+                    local_data = flat
+            else:
+                # 2D param (e.g. Muon): reshape to local_shape
+                local_data = ema_tensor.reshape(sw.local_shape)
+
+            # Handle grouped_gemm_experts: 3D -> 2D
+            if getattr(sw, "grouped_gemm_param", False) and local_data.ndim == 3:
+                local_data = local_data.reshape((-1, local_data.shape[-1]))
+
+            ema_sharded[unified_key] = ShardedWeight(
+                key=sw.key,
+                local_tensor=local_data,
+                local_shape=sw.local_shape,
+                global_shape=sw.global_shape,
+                global_offset=sw.global_offset,
+                is_flattened=sw.is_flattened,
+                flattened_range=sw.flattened_range,
+            )
+
+        # --- model_params portion (float32 only) ---
+        for struct_name, sw in model_sharded_sd.items():
+            if sw.local_tensor.dtype != paddle.float32:
+                continue
+
+            ema_tensor = self.model_params[struct_name]
+            local_data = ema_tensor.reshape(sw.local_shape)
+
+            ema_sharded[struct_name] = ShardedWeight(
+                key=sw.key,
+                local_tensor=local_data,
+                local_shape=sw.local_shape,
+                global_shape=sw.global_shape,
+                global_offset=sw.global_offset,
+                is_flattened=getattr(sw, "is_flattened", False),
+                flattened_range=getattr(sw, "flattened_range", None),
+            )
+
+        return ema_sharded
+
+    # ==================== Load ====================
+
+    def _load(self, resume_from_checkpoint):
+        """Override base _load to support FC format with automatic reshard."""
+        ema_dir = self._ema_dir(resume_from_checkpoint)
+
+        if self._is_fc_distributed_format(ema_dir):
+            # New FC format (has .metadata) -> dist.load_state_dict (auto reshard)
+            self._load_fc_format(ema_dir)
+        else:
+            # Old format -> original logic (same strategy only)
+            super()._load(resume_from_checkpoint)
+
+    def _is_fc_distributed_format(self, ema_dir):
+        """Check if ema_state/ directory contains .metadata file (FC distributed format)."""
+        if not os.path.isdir(ema_dir):
+            return False
+        return any(f.endswith(".metadata") for f in os.listdir(ema_dir))
+
+    def _load_fc_format(self, ema_dir):
+        """Load EMA state via dist.load_state_dict (supports automatic reshard)."""
+        model_sharded_sd = self.model.sharded_state_dict()
+        opt_sharded_sd = self.optimizer.sharded_state_dict(model_sharded_sd)
+
+        # Build load target with empty placeholder tensors
+        ema_target = {}
+
+        # master_weights
+        for k, sw in opt_sharded_sd.items():
+            if k.endswith(".w_0"):
+                local_tensor = paddle.zeros(sw.local_tensor.shape, dtype=paddle.float32)
+                ema_target[k] = ShardedWeight(
+                    key=sw.key,
+                    local_tensor=local_tensor,
+                    local_shape=sw.local_shape,
+                    global_shape=sw.global_shape,
+                    global_offset=sw.global_offset,
+                    is_flattened=sw.is_flattened,
+                    flattened_range=sw.flattened_range,
+                )
+
+        # model_params (float32)
+        for k, sw in model_sharded_sd.items():
+            if sw.local_tensor.dtype == paddle.float32:
+                local_tensor = paddle.zeros(sw.local_shape, dtype=paddle.float32)
+                ema_target[k] = ShardedWeight(
+                    key=sw.key,
+                    local_tensor=local_tensor,
+                    local_shape=sw.local_shape,
+                    global_shape=sw.global_shape,
+                    global_offset=sw.global_offset,
+                    is_flattened=getattr(sw, "is_flattened", False),
+                    flattened_range=getattr(sw, "flattened_range", None),
+                )
+
+        logger.info(f"[NonZCC EMA] Loading {len(ema_target)} EMA tensors via dist.load_state_dict from {ema_dir}")
+        dist.load_state_dict(ema_target, ema_dir, aoa_config=self.args.aoa_config)
+        logger.info("[NonZCC EMA] dist.load_state_dict completed")
+
+        # Convert FC format -> buffer format (re-pad + rename)
+        self._fc_to_buffer_format(ema_target)
+
+    def _fc_to_buffer_format(self, ema_target):
+        """Convert dist.load_state_dict results to EMABuffer's master_weights/model_params.
+
+        FC format (unified_name, unpadded) -> buffer format (static_name, padded to optimizer slot).
+        """
+        struct_to_static = {k: v.name for k, v in self.model.state_dict().items()}
+        opt_master_weights = self.optimizer.state_dict()["master_weights"]
+
+        self.master_weights = {}
+        self.model_params = {}
+
+        for unified_key, sw in ema_target.items():
+            loaded_tensor = sw.local_tensor
+
+            if unified_key.endswith(".w_0"):
+                # master_weight: unified_name.w_0 -> static_name, re-pad
+                struct_name = unified_key[:-4]
+                static_name = struct_to_static[struct_name]
+
+                opt_tensor = opt_master_weights[static_name]
+                if opt_tensor.ndim == 1:
+                    # Flattened buffer format: re-pad to buffer slot size
+                    flat = loaded_tensor.flatten()
+                    expected_numel = opt_tensor._numel()
+                    if flat._numel() < expected_numel:
+                        padded = paddle.zeros([expected_numel], dtype=loaded_tensor.dtype)
+                        padded[: flat._numel()] = flat
+                        result_tensor = padded
+                    else:
+                        result_tensor = flat
+                else:
+                    # 2D param (Muon etc.): reshape to optimizer's shape
+                    result_tensor = loaded_tensor.reshape(opt_tensor.shape)
+
+                result_tensor.name = opt_tensor.name
+
+                gpu_tensor = result_tensor
+                result_tensor = result_tensor.cpu()
+                gpu_tensor._clear()
+                self.master_weights[static_name] = result_tensor
+            else:
+                # model_params: struct_name unchanged
+                result_tensor = loaded_tensor.cpu()
+                self.model_params[unified_key] = result_tensor
+
+            loaded_tensor._clear()
+
+        logger.info(
+            f"[NonZCC EMA] Converted to buffer format: "
+            f"{len(self.master_weights)} master_weights, {len(self.model_params)} model_params"
+        )
 
 
 class NonZCCEMACallback(TrainerCallback):
@@ -1702,6 +2178,30 @@ class DistInfoCollectorValidator:
         return True, None
 
 
+def _zcc_lookup_local_shape(ckpt_meta, key, numel):
+    """Return the per-rank local_shape recorded in ckpt_meta for `key` whose
+    element count matches `numel`, else None. Used to reshape grouped-GEMM
+    optimizer tensors to the N-D shape their metadata declares, so the saved
+    bytes and the recorded metadata stay consistent (fixes allgather SonicMoE
+    experts whose sharded descriptor is N-D [E, io, 2, I_local] while the muon
+    fused buffer is flattened 2-D)."""
+    sdm = getattr(ckpt_meta, "state_dict_metadata", None)
+    if not sdm or key not in sdm:
+        return None
+    entry = sdm[key]
+    cands = entry if isinstance(entry, (list, tuple)) else [entry]
+    for m in cands:
+        ls = getattr(m, "local_shape", None)
+        if ls is None:
+            continue
+        n = 1
+        for s in ls:
+            n *= int(s)
+        if n == int(numel):
+            return list(ls)
+    return None
+
+
 def saved_ckptmeta(state_dict, ckpt_file_name, process_group=None, replicate_saved_into_local=False):
     with paddle.base.dygraph.guard():
         assert isinstance(state_dict, dict), "The state_dict should be a dictionary."
@@ -1731,6 +2231,9 @@ def saved_ckptmeta(state_dict, ckpt_file_name, process_group=None, replicate_sav
             global_shape = val.global_shape
             is_flattened = val.is_flattened
             flattened_range = val.flattened_range
+
+            if (flattened_range is not None) and (flattened_range.stop - flattened_range.start <= 0):
+                continue
 
             local_tensor_dtype = str(local_tensor.dtype).split(".")[1]
             if flattened_range is not None:
@@ -1865,13 +2368,9 @@ class ZeroCostCheckpointCallbackFcBased(ZeroCostCheckpointCallback):
     def _muon_manipulate_sharded_state_dict(self, model, optimizer):
         sharded_state_dict = dict(sorted(model.sharded_state_dict().items()))
         sharding_rank = optimizer._sharding_rank
-
         local_2d_names = set()
-        for p in optimizer._rank2params_2d.get(sharding_rank, []):
-            local_2d_names.add(p.name)
-        moe_rank = optimizer._moe_sharding_rank if optimizer._moe_sharding_world_size > 1 else 0
-        for p in optimizer._rank2params_2d_moe.get(moe_rank, []):
-            local_2d_names.add(p.name)
+        for param in optimizer._local_2d:
+            local_2d_names.add(param.name)
 
         all_2d_names = set()
         for color_params in optimizer._params_2d_by_color.values():
@@ -1885,11 +2384,29 @@ class ZeroCostCheckpointCallbackFcBased(ZeroCostCheckpointCallback):
             if static_name in local_2d_names:
                 filtered[k] = sw
             elif static_name in all_2d_names:
-                continue
+                # A 2D parameter owned by another rank is bit-identical on this rank --
+                # _broadcast_2d_params() broadcasts them after every optimizer step -- so
+                # keep it as a local replica when replicate_saved_into_local is on.
+                # Without it these keys are single-replica in the metadata, and
+                # check_resumable_locally is a global AND, so one such key drags the whole
+                # model_state off the local fast path and forces a reshard on resume.
+                #
+                # This stays cheap only because the master-weight deletion below removes
+                # every bf16 trainable 2D parameter again; the fp32 ones (no master weight)
+                # are the only ones that reach the file. Do not move or relax that loop.
+                #
+                # Correctness note: replicas are only safe because these params are staged
+                # into MuonPerParamStagingBuffer with real element offsets. Before that,
+                # each was CUDA-IPC-shared on its own and _share_tensor_ipc_meta() reported
+                # offset 0 for all of them, so every param sharing a device allocation was
+                # dumped with the content of whichever one sat at the allocation base.
+                if not self.args.replicate_saved_into_local:
+                    continue
+                filtered[k] = sw
             elif static_name in all_1d_names:
                 filtered[k] = sw
             else:
-                if sharding_rank == 0:
+                if sharding_rank == 0 or self.args.replicate_saved_into_local:
                     filtered[k] = sw
 
         inner_opt = optimizer._inner_opt
@@ -1951,8 +2468,16 @@ class ZeroCostCheckpointCallbackFcBased(ZeroCostCheckpointCallback):
             replicate_saved_into_local=self.args.replicate_saved_into_local,
         )
 
+        grouped_gemm_params = set()
+        model_sharded_state_dict = model.sharded_state_dict()
+        for k, v in model_sharded_state_dict.items():
+            if getattr(v, "grouped_gemm_param", False):
+                grouped_gemm_params.add(k)
+
+        self.grouped_gemm_params = grouped_gemm_params if _is_muon_sharding_optimizer(optimizer) else set()
+
         # opt state dict ckpt meta and filter
-        opt_state_dict_tmp = optimizer.sharded_state_dict(model.sharded_state_dict())
+        opt_state_dict_tmp = optimizer.sharded_state_dict(model_sharded_state_dict)
 
         opt_state_dict = {}
         master_weights = {}
@@ -1968,6 +2493,37 @@ class ZeroCostCheckpointCallbackFcBased(ZeroCostCheckpointCallback):
         self.master_weight_ckpt_meta, self.master_weights_filter = saved_ckptmeta(
             master_weights, self.ckpt_data_name, replicate_saved_into_local=self.args.replicate_saved_into_local
         )
+
+        # EMA metadata: master_weights portion (same .w_0 suffix as optimizer master_weights)
+        # Distinguished from optimizer by being saved to ema_state/ directory
+        # NOTE: saved_ckptmeta() runs all_gather_object over the whole world, so it must be
+        # entered by every rank. Gating it on a rank-local "do I own any master weight?"
+        # deadlocks as soon as the ownership is skewed (e.g. Phase 2 freezes the backbone and
+        # only the couple of sharding ranks holding the Indexer master weights have a non-empty
+        # dict). Always call it, then fall back to None when the *global* result is empty.
+        ema_master_weights_sharded = master_weights
+        self.ema_master_weight_ckpt_meta, self.ema_master_weights_filter = saved_ckptmeta(
+            ema_master_weights_sharded,
+            self.ckpt_data_name,
+            replicate_saved_into_local=True,
+        )
+        if not self.ema_master_weight_ckpt_meta.state_dict_metadata:
+            self.ema_master_weight_ckpt_meta = None
+            self.ema_master_weights_filter = {}
+
+        # EMA metadata: model_params portion (float32 items from manipulated_state_dict)
+        # Same collective constraint as above: unconditional call, global emptiness decides None.
+        ema_model_params_sharded = {
+            k: v for k, v in self.manipulated_state_dict.items() if v.local_tensor.dtype == paddle.float32
+        }
+        self.ema_model_params_ckpt_meta, self.ema_model_state_filter = saved_ckptmeta(
+            ema_model_params_sharded,
+            self.ckpt_data_name,
+            replicate_saved_into_local=True,
+        )
+        if not self.ema_model_params_ckpt_meta.state_dict_metadata:
+            self.ema_model_params_ckpt_meta = None
+            self.ema_model_state_filter = {}
 
         # gen unified name mapping for optimzier
         self.unified_name_mapping, self.param_slice_info = self._gen_unified_name(
@@ -2070,6 +2626,12 @@ class ZeroCostCheckpointCallbackFcBased(ZeroCostCheckpointCallback):
 
         dynamic_objecs["unified_name_mapping"] = self.unified_name_mapping
         dynamic_objecs["param_slice_info"] = self.param_slice_info
+        dynamic_objecs["grouped_gemm_params"] = self.grouped_gemm_params
+
+        dynamic_objecs["ema_master_weight_ckpt_meta"] = self.ema_master_weight_ckpt_meta
+        dynamic_objecs["ema_master_weights_filter"] = self.ema_master_weights_filter
+        dynamic_objecs["ema_model_params_ckpt_meta"] = self.ema_model_params_ckpt_meta
+        dynamic_objecs["ema_model_state_filter"] = self.ema_model_state_filter
 
         return dynamic_objecs
 
@@ -2077,11 +2639,16 @@ class ZeroCostCheckpointCallbackFcBased(ZeroCostCheckpointCallback):
         inner_opt = _unwrap_opt_for_fused_states(optimizer)
 
         if inner_opt.fused_buffer_version == self.manager.cache_version:
+            self.sync_muon_param_staging()
             return
 
         logger.info("ZCC checkpoint workers need upgrade.")
         self._cache_meta_for_sharded_save(model, optimizer)
-        param_mappings, ipc_meta_mappings = get_fused_param_mappings(optimizer, self.manipulated_state_dict)
+        staging_holder = []
+        param_mappings, ipc_meta_mappings = get_fused_param_mappings(
+            optimizer, self.manipulated_state_dict, staging_holder=staging_holder
+        )
+        self.muon_param_staging = staging_holder[0] if staging_holder else None
         self.optimizer_states_meta = (
             inner_opt.fused_states_accumulators_meta,
             inner_opt.fused_states_master_weights_meta,
@@ -2110,9 +2677,15 @@ class ZeroCostCheckpointWorkerFcBased(ZeroCostCheckpointWorker):
         self.opt_state_filter = dynamic_objecs["opt_state_filter"]
         self.master_weight_ckpt_meta = dynamic_objecs["master_weight_ckpt_meta"]
         self.master_weights_filter = dynamic_objecs["master_weights_filter"]
+        self.grouped_gemm_params = dynamic_objecs["grouped_gemm_params"]
 
         self.unified_name_mapping = dynamic_objecs["unified_name_mapping"]
         self.param_slice_info = dynamic_objecs["param_slice_info"]
+
+        self.ema_master_weight_ckpt_meta = dynamic_objecs.get("ema_master_weight_ckpt_meta")
+        self.ema_master_weights_filter = dynamic_objecs.get("ema_master_weights_filter", {})
+        self.ema_model_params_ckpt_meta = dynamic_objecs.get("ema_model_params_ckpt_meta")
+        self.ema_model_state_filter = dynamic_objecs.get("ema_model_state_filter", {})
 
         optimizer_states_meta = dynamic_objecs["optimizer_states_meta"]
         model_states_meta = dynamic_objecs["model_states_meta"]
@@ -2154,14 +2727,21 @@ class ZeroCostCheckpointWorkerFcBased(ZeroCostCheckpointWorker):
     def _slice_padded_tensor(static_dict, param_slice_info):
         new_static_dict = {}
         for k, v in static_dict.items():
-            if k in param_slice_info:
+            if k in param_slice_info and v._numel() > 1:
                 logger.info(f"[ZCC worker] Slice padded tensor of {k}")
                 flattened_range = param_slice_info[k]
+                flattened_end = flattened_range.stop
+                flattened_start = flattened_range.start
+                if flattened_end - flattened_start <= 0:
+                    logger.info(
+                        f"[ZCC worker] Empty padded tensor slice | tensor={k} | range=({flattened_start}, {flattened_end}), will be skipped."
+                    )
+                    continue
                 new_static_dict[k] = paddle.slice(
                     v,
                     axes=[0],
                     starts=[0],
-                    ends=[flattened_range.stop - flattened_range.start],
+                    ends=[flattened_end - flattened_start],
                 )
             else:
                 new_static_dict[k] = v
@@ -2216,6 +2796,30 @@ class ZeroCostCheckpointWorkerFcBased(ZeroCostCheckpointWorker):
             master_weights = self._filter_state_dict(master_weights, self.master_weights_filter)
             logger.info("[ZCC worker] master weights dict filter by master_weights_filter complete.")
 
+            def _extract_struct_name(key):
+                match = re.match(r"^(.*)\.(moment1_0|moment2_0|w_0)$", key)
+                return match.group(1) if match else None
+
+            if self.grouped_gemm_params and len(self.grouped_gemm_params) > 0:
+                for k, v in opt_state_dict.items():
+                    struct_name = _extract_struct_name(k)
+                    if struct_name is not None and struct_name in self.grouped_gemm_params:
+                        origin_shape = v.shape
+                        tgt = _zcc_lookup_local_shape(self.opt_ckpt_meta, k, int(v.numel()))
+                        opt_state_dict[k] = v.reshape(tgt) if tgt else v.reshape((-1, v.shape[-1]))
+                        logger.info(
+                            f"[ZCC worker] {k} with shape {origin_shape} is reshaped to {opt_state_dict[k].shape}."
+                        )
+                for k, v in master_weights.items():
+                    struct_name = _extract_struct_name(k)
+                    if struct_name is not None and struct_name in self.grouped_gemm_params:
+                        origin_shape = v.shape
+                        tgt = _zcc_lookup_local_shape(self.master_weight_ckpt_meta, k, int(v.numel()))
+                        master_weights[k] = v.reshape(tgt) if tgt else v.reshape((-1, v.shape[-1]))
+                        logger.info(
+                            f"[ZCC worker] {k} with shape {origin_shape} is reshaped to {master_weights[k].shape}."
+                        )
+
             logger.debug(f"opt states length is {len(opt_state_dict)}")
             logger.debug(f"master weights length is {len(master_weights)}")
             paddle.save(opt_state_dict, self.opt_state_path)
@@ -2229,15 +2833,152 @@ class ZeroCostCheckpointWorkerFcBased(ZeroCostCheckpointWorker):
         data_file_name, meta_file_name = self.distcp_file_name
         if (self.dp_rank <= 0 or self.use_expert_parallel) and self.ema_coef is not None:
             self.ema_name_path = os.path.join(output_dir, EMA_STATE_DIC, data_file_name)
+            self.ema_meta_path = os.path.join(output_dir, EMA_STATE_DIC, meta_file_name)
             ema_state_dict = self.zcc_ema_processor.ema_state_dict()
 
             if self.dp_rank > 0:
                 ema_state_dict = self._filter_moe_no_sync_optimizer_params(self.model_meta_content, ema_state_dict)
-            logger.debug(f"ema states length is {len(ema_state_dict)}")
-            paddle.save(ema_state_dict, self.ema_name_path)
+
+            # Separate master_weights and model_params
+            master_weights = ema_state_dict.pop("master_weights", {})
+            model_params = ema_state_dict  # remaining items are model_params
+
+            # Separate params not in unified_name_mapping (e.g. routed_scaling_factor_param)
+            # These are saved directly without FC metadata processing
+            unmapped_model_params = {k: v for k, v in model_params.items() if k not in self.unified_name_mapping}
+            model_params = {k: v for k, v in model_params.items() if k in self.unified_name_mapping}
+            unmapped_master_weights = {k: v for k, v in master_weights.items() if k not in self.unified_name_mapping}
+            master_weights = {k: v for k, v in master_weights.items() if k in self.unified_name_mapping}
+            if unmapped_model_params or unmapped_master_weights:
+                logger.info(
+                    f"[ZCC worker] EMA: {len(unmapped_model_params)} model_params and "
+                    f"{len(unmapped_master_weights)} master_weights not in unified_name_mapping, "
+                    f"saving directly without FC metadata."
+                )
+
+            # Apply unified name mapping
+            master_weights = self._replace_pname_with_unified(master_weights)
+            model_params = self._replace_pname_with_unified(model_params)
+
+            # Slice padded tensors for master_weights
+            master_weights = self._slice_padded_tensor(master_weights, self.param_slice_info)
+
+            # Handle grouped_gemm_params reshape for master_weights
+            if self.grouped_gemm_params and len(self.grouped_gemm_params) > 0:
+                for k, v in list(master_weights.items()):
+                    struct_name = re.match(r"^(.*)\.(w_0)$", k)
+                    struct_name = struct_name.group(1) if struct_name else None
+                    if struct_name is not None and struct_name in self.grouped_gemm_params:
+                        origin_shape = v.shape
+                        tgt = _zcc_lookup_local_shape(self.ema_master_weight_ckpt_meta, k, int(v.numel()))
+                        master_weights[k] = v.reshape(tgt) if tgt else v.reshape((-1, v.shape[-1]))
+                        logger.info(
+                            f"[ZCC worker] EMA master_weight {k} with shape {origin_shape} "
+                            f"is reshaped to {master_weights[k].shape}."
+                        )
+
+            # Apply filters
+            if self.dp_rank > 0:  # ep
+                # For ep, the master_weights filter is already applied via _filter_moe_no_sync_optimizer_params
+                pass
+            else:
+                master_weights = self._filter_state_dict(master_weights, self.ema_master_weights_filter)
+                model_params = self._filter_state_dict(model_params, self.ema_model_state_filter)
+
+            # Merge into a single dict for saving
+            ema_save_dict = {}
+            ema_save_dict.update(master_weights)
+            ema_save_dict.update(model_params)
+            # Add unmapped params (not covered by FC metadata, saved as-is)
+            ema_save_dict.update(unmapped_master_weights)
+            ema_save_dict.update(unmapped_model_params)
+
+            logger.debug(f"ema states length is {len(ema_save_dict)}")
+            paddle.save(ema_save_dict, self.ema_name_path)
+
+            # Save metadata
+            if self.device_id == 0:
+                ema_ckpt_meta = self._merge_ema_ckpt_meta()
+                if ema_ckpt_meta is not None:
+                    paddle.save(ema_ckpt_meta, self.ema_meta_path)
+
         logger.info("[ZCC worker] Finish ema states saved.")
+
+    def _merge_ema_ckpt_meta(self):
+        """Merge EMA master_weight and model_params ckpt metadata."""
+        if self.ema_master_weight_ckpt_meta is None and self.ema_model_params_ckpt_meta is None:
+            return None
+
+        merged = Metadata()
+        merged.state_dict_metadata = {}
+        merged.storage_metadata = {}
+        merged.flat_mapping = {}
+
+        for meta in [self.ema_master_weight_ckpt_meta, self.ema_model_params_ckpt_meta]:
+            if meta is None:
+                continue
+            if hasattr(meta, "state_dict_metadata") and meta.state_dict_metadata:
+                merged.state_dict_metadata.update(meta.state_dict_metadata)
+            if hasattr(meta, "storage_metadata") and meta.storage_metadata:
+                merged.storage_metadata.update(meta.storage_metadata)
+            if hasattr(meta, "flat_mapping") and meta.flat_mapping:
+                merged.flat_mapping.update(meta.flat_mapping)
+
+        return merged
 
     def _dump_states(self, output_dir):
         self._save_model_state(output_dir)
         self._save_opt_state(output_dir)
         self._save_ema_state(output_dir)
+
+    def _load_ema_from_shared_memory(self, ema_shared_metas):
+        """Load EMA state from shared memory after reshard in main process."""
+        assert self.zcc_ema_processor is not None, "zcc_ema_processor not initialized."
+
+        logger.info("[ZCC Worker] Loading EMA state from shared memory...")
+
+        inv_name_mapping = {v: k for k, v in self.unified_name_mapping.items()}
+
+        master_weights = {}
+        model_params = {}
+
+        for unified_key, info in ema_shared_metas.items():
+            meta = info["shared_meta"]
+            shape = info["shape"]
+
+            shared_lod = paddle.base.core.LoDTensor._new_shared_filename(meta)
+            tensor = paddle.to_tensor(shared_lod).reshape(shape)
+
+            if unified_key.endswith(".w_0"):
+                # master_weight key: reverse lookup using .w_0 key directly
+                original_key = inv_name_mapping[unified_key]
+                master_weights[original_key] = tensor
+            else:
+                # model_params key: map back to original param name
+                model_params[unified_key] = tensor
+
+        # Re-pad master_weights to match current buffer slot size
+        # FC reshard produces unpadded tensors, but load_ema_state_dict expects padded buffer slots
+        mw_meta = self.optimizer_fusion_storage_helper.master_weights_meta
+        for k, v in list(master_weights.items()):
+            if k not in mw_meta:
+                continue
+            meta = mw_meta[k]
+            buffer_size = meta["end"] - meta["start"]
+            flat = v.flatten()
+            numel = flat._numel()
+            if numel < buffer_size:
+                padded = paddle.zeros([buffer_size], dtype=v.dtype)
+                padded[:numel] = flat
+                master_weights[k] = padded
+            else:
+                master_weights[k] = flat
+
+        state_dict = dict(model_params)
+        state_dict["master_weights"] = master_weights
+
+        if self.use_expert_parallel and self.dp_rank > 0:
+            state_dict = self._filter_moe_no_sync_optimizer_params(self.model_meta_content, state_dict)
+
+        self.zcc_ema_processor.load_ema_state_dict(state_dict)
+        logger.info("[ZCC Worker] EMA loaded from shared memory successfully")

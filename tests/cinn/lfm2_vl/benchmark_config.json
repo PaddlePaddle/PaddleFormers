@@ -1,0 +1,48 @@
+{
+  "model_type": "lfm2_vl",
+  "architectures": [
+    "Lfm2VlForConditionalGeneration"
+  ],
+  "image_token_id": 396,
+  "tie_word_embeddings": true,
+  "downsample_factor": 2,
+  "projector_hidden_size": 2560,
+  "projector_bias": true,
+  "text_config": {
+    "model_type": "lfm2",
+    "vocab_size": 65536,
+    "hidden_size": 1024,
+    "intermediate_size": 6656,
+    "num_hidden_layers": 3,
+    "num_attention_heads": 16,
+    "num_key_value_heads": 8,
+    "layer_types": [
+      "conv",
+      "conv",
+      "full_attention"
+    ],
+    "conv_L_cache": 3,
+    "conv_bias": false,
+    "block_multiple_of": 256,
+    "block_auto_adjust_ff_dim": true,
+    "block_ffn_dim_multiplier": 1,
+    "norm_eps": 0.00001,
+    "rope_theta": 1000000,
+    "max_position_embeddings": 128000,
+    "eos_token_id": 7,
+    "pad_token_id": 0,
+    "use_cache": false,
+    "_attn_implementation": "eager"
+  },
+  "vision_config": {
+    "hidden_size": 768,
+    "intermediate_size": 3072,
+    "num_hidden_layers": 1,
+    "num_attention_heads": 12,
+    "patch_size": 16,
+    "num_patches": 256,
+    "hidden_act": "gelu_pytorch_tanh",
+    "layer_norm_eps": 0.000001,
+    "_attn_implementation": "eager"
+  }
+}

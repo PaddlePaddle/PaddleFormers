@@ -96,6 +96,7 @@ from .utils.reshard import SHARDING_STRATEGY_V1, split_opt_state
 from .utils.sharding_io import GroupGetter, to_device
 
 __all__ = [
+    "FleetTrainingLogs",
     "TrainOutput",
     "PredictionOutput",
     "EvalPrediction",
@@ -109,6 +110,26 @@ __all__ = [
     "set_hyrbid_parallel_seed",
     "log_trainer_start",
 ]
+
+
+class FleetTrainingLogs:
+    def __init__(self, trainer):
+        self.trainer = trainer
+
+    def update(self, **kwargs):
+        for key, value in kwargs.items():
+            if hasattr(value, "item"):
+                value = value.item()
+            self.trainer.global_training_logs[key] = value
+
+    def is_moe_balance_logs_enabled(self):
+        config = getattr(self.trainer.model, "config", None)
+        if not getattr(config, "moe_logging", False):
+            return False
+
+        interval = self.trainer.args.global_logging_interval
+        remainder = (self.trainer.state.global_step + 1) % (interval * interval)
+        return 0 <= remainder < interval
 
 
 def mock_offload_optimizer():
@@ -522,12 +543,14 @@ class ShardingOption(ExplicitEnum):
     OP for sharding optimizer state
     GRAD for sharding gradients
     FULL_SHARD for sharding optimizer gradient and parameter
+    FSDP for sharding optimizer gradient and parameter via paddle.distributed.fsdp.fully_shard
     OFFLOAD means offload to cpu.
     """
 
     SHARD_OP = "stage1"
     SHARD_GRAD_OP = "stage2"
     FULL_SHARD = "stage3"
+    FSDP = "fsdp"
     # NO_SHARD = "no"
     OFFLOAD = "offload"
 
@@ -1519,8 +1542,11 @@ def init_optimizer(optimizer, model_sharded_state_dict, state_dict_metadata):
         for buffer in optimizer._comm_buffer_list:
             for param_name, grad_view in buffer._sharding_param_grad_view.items():
                 struct_name = static_to_struct_mapping[param_name]
-                if not any(struct_name + state_name in state_dict_metadata for state_name in optimizer_state_names):
-                    continue
+                if os.getenv("HACK_CONVERT_CKPT", "0").lower() not in ["true", "1"]:
+                    if not any(
+                        struct_name + state_name in state_dict_metadata for state_name in optimizer_state_names
+                    ):
+                        continue
                 param_buffer = grad_view._param_buffer
                 param_begin = grad_view._param_begin
                 param_end = grad_view._param_end
@@ -1537,19 +1563,16 @@ def init_optimizer(optimizer, model_sharded_state_dict, state_dict_metadata):
         parameter_list = []
 
         # --- 1D params: build shard-sized slice params from FusedCommBuffer ---
-        # (same logic as V2 branch above, using _comm_buffer_list)
-        # IMPORTANT: set slice_param.name = "slice@" + param_name so that the
-        # accumulator key matches what muon_sharding's sharded_state_dict expects via
-        # _split_state_name (it strips the "_moment1_0" suffix to get static_name,
-        # which must match param_slice_info keys = original param names after
-        # removing the "slice@" prefix added back in sharded_state_dict).
         for buffer in optimizer._comm_buffer_list:
             for param_name, grad_view in buffer._sharding_param_grad_view.items():
                 if param_name not in static_to_struct_mapping:
                     continue
                 struct_name = static_to_struct_mapping[param_name]
-                if not any(struct_name + state_name in state_dict_metadata for state_name in optimizer_state_names):
-                    continue
+                if os.getenv("HACK_CONVERT_CKPT", "0").lower() not in ["true", "1"]:
+                    if not any(
+                        struct_name + state_name in state_dict_metadata for state_name in optimizer_state_names
+                    ):
+                        continue
                 param_buffer = grad_view._param_buffer
                 param_begin = grad_view._param_begin
                 param_end = grad_view._param_end
@@ -1559,31 +1582,27 @@ def init_optimizer(optimizer, model_sharded_state_dict, state_dict_metadata):
                     slice_param.name = param_name
                     parameter_list.append(slice_param)
 
-        # --- 2D non-MoE params: local rank's full tensors (Muon) ---
-        local_2d = optimizer._rank2params_2d.get(optimizer._sharding_rank, [])
-        for param in local_2d:
-            param_name = param.name
-            if param_name not in static_to_struct_mapping:
-                continue
-            struct_name = static_to_struct_mapping[param_name]
-            if not any(struct_name + state_name in state_dict_metadata for state_name in optimizer_state_names):
-                continue
-            parameter_list.append(param)
+        # -- 2D params: build full-sized 2D params from _params_2d_by_color ---
+        for color_key, _ in optimizer._params_2d_by_color.items():
+            assert (
+                color_key in optimizer._rank2params_2d_by_color
+            ), f"color_key '{color_key}' not in optimizer._rank2params_2d_by_color."
+            rank2params_2d_by_color = optimizer._rank2params_2d_by_color[color_key]
 
-        # --- 2D MoE expert params: local rank's full tensors (Muon) ---
-        if optimizer._moe_sharding_world_size > 1:
-            moe_rank = optimizer._moe_sharding_rank
-        else:
-            moe_rank = 0
-        local_2d_moe = optimizer._rank2params_2d_moe.get(moe_rank, [])
-        for param in local_2d_moe:
-            param_name = param.name
-            if param_name not in static_to_struct_mapping:
-                continue
-            struct_name = static_to_struct_mapping[param_name]
-            if not any(struct_name + state_name in state_dict_metadata for state_name in optimizer_state_names):
-                continue
-            parameter_list.append(param)
+            group_info = optimizer._color_to_group_info[color_key]
+            sharding_rank = group_info["rank"] if group_info["rank"] >= 0 else 0
+            local_2d = rank2params_2d_by_color[sharding_rank]
+            for param in local_2d:
+                param_name = param.name
+                if param_name not in static_to_struct_mapping:
+                    continue
+                struct_name = static_to_struct_mapping[param_name]
+                if os.getenv("HACK_CONVERT_CKPT", "0").lower() not in ["true", "1"]:
+                    if not any(
+                        struct_name + state_name in state_dict_metadata for state_name in optimizer_state_names
+                    ):
+                        continue
+                parameter_list.append(param)
 
         optimizer._create_accumulators(paddle.base.framework.default_main_program().global_block(), parameter_list)
         return
@@ -1780,6 +1799,18 @@ class HFFormatFullParamSaver:
         return total_saved_size
 
 
+def get_lr_ratio_fn(optimizer):
+    opt = optimizer
+    visited = set()
+    while opt is not None and id(opt) not in visited:
+        visited.add(id(opt))
+        candidate = getattr(opt, "_lr_ratio", None)
+        if callable(candidate):
+            return candidate
+        opt = getattr(opt, "_inner_opt", None) or getattr(opt, "_optim", None)
+    return None
+
+
 def _is_muon_sharding_optimizer(optimizer):
     opt = optimizer
     while opt is not None:
@@ -1806,11 +1837,35 @@ def _get_muon_2d_param_names(muon_opt):
     return names
 
 
+def _restore_master_weights_2d_on_device(master_weights, group, param_sink):
+    """Restore 2D Muon master weights without ever touching host memory.
+
+    ``sharding_v1.restore`` only calls ``drop_rank()``, and the NodeModelState
+    round trip around it (pack_keys -> merge_from -> drop_rank -> unpack_keys)
+    maps a parameter name back to itself. The one thing it really does is force
+    every value to host via the ``.cpu()`` calls in pack_keys, which is exactly
+    what we are trying to avoid here, so bypass the container and gather
+    directly.
+
+    Only 2D parameters qualify: each is owned whole by one rank, so a bucket
+    slice is a complete parameter and can be written straight into its bf16
+    parameter. 1D parameters are element-wise slices that ShardingV2 has to
+    redistribute and concatenate first, and that machinery is host-resident, so
+    they stay on the original path.
+
+    Returns None when the switch is off, so the caller falls back to the host
+    path without duplicating the decision.
+    """
+    if not reshard_util.use_device_gather():
+        return None
+    return reshard_util.all_gather_on_device(master_weights, group, param_sink=param_sink)
+
+
 def _restore_master_weights_single(master_weights, model, optimizer, group, structure_name_map, restore_func):
     nms = reshard_util.NodeModelState(group=group)
     nms_tmp = reshard_util.NodeModelState(group=group)
     nms_tmp.add_master_weights(master_weights)
-    nms_tmp.pack_keys(structure_name_map)
+    nms_tmp.pack_keys(structure_name_map, paddle.device.get_device())
     nms.merge_from(nms_tmp, max(group.rank, 0))
     del nms_tmp
     nms = restore_func(nms, model, optimizer)
@@ -1819,16 +1874,17 @@ def _restore_master_weights_single(master_weights, model, optimizer, group, stru
 
 
 def recover_params_from_master_weight(ema_state_dict, model, optimizer, group):
-    master_weights = ema_state_dict["master_weights"]
+    master_weights = ema_state_dict.get("master_weights", {})
     tmp = OrderedDict()
     (master_weights, tmp) = (tmp, master_weights)
-    # cast to bf16 and move to cpu
+    # cast to bf16
     for (k, v) in tmp.items():
         name = v.name
-        master_weights[k] = paddle.cast(to_device(v), paddle.bfloat16).cpu()
+        master_weights[k] = paddle.cast(to_device(v), paddle.bfloat16)
         master_weights[k].name = name
 
-    structure_name_map = {k: v.name for (k, v) in model.state_dict().items()}
+    model_state_dict = model.state_dict()
+    structure_name_map = {k: v.name for (k, v) in model_state_dict.items()}
 
     muon_opt = _unwrap_muon_sharding_optimizer(optimizer)
     if muon_opt is not None:
@@ -1844,16 +1900,15 @@ def recover_params_from_master_weight(ema_state_dict, model, optimizer, group):
                 mw_1d[k] = v
 
         all_master_weights = OrderedDict()
-        if mw_2d:
-            restored_2d = _restore_master_weights_single(
-                mw_2d, model, optimizer, group, structure_name_map, reshard_util.sharding_v1.restore
-            )
-            all_master_weights.update(restored_2d)
-        if mw_1d:
-            restored_1d = _restore_master_weights_single(
-                mw_1d, model, optimizer, group, structure_name_map, reshard_util.sharding_v2.restore
-            )
-            all_master_weights.update(restored_1d)
+        restored_2d = _restore_master_weights_single(
+            mw_2d, model, optimizer, group, structure_name_map, reshard_util.sharding_v1.restore
+        )
+        all_master_weights.update(restored_2d)
+
+        restored_1d = _restore_master_weights_single(
+            mw_1d, model, optimizer, group, structure_name_map, reshard_util.sharding_v2.restore
+        )
+        all_master_weights.update(restored_1d)
 
         master_weights = all_master_weights
     else:
@@ -1868,7 +1923,6 @@ def recover_params_from_master_weight(ema_state_dict, model, optimizer, group):
             master_weights, model, optimizer, group, structure_name_map, restore_func
         )
 
-    model_state_dict = model.state_dict()
     ema_param_state_dict = OrderedDict()
     for key, param in model_state_dict.items():
         if param.name in master_weights and param.dtype == paddle.bfloat16:
@@ -1878,11 +1932,7 @@ def recover_params_from_master_weight(ema_state_dict, model, optimizer, group):
             assert (
                 param.shape == master_weights[param.name].shape
             ), f"got {param.shape} vs {master_weights[param.name].shape}"
-            master_weight = paddle.reshape(master_weights[param.name], param.shape)
-            ema_param_state_dict[key] = paddle.cast(to_device(master_weight), paddle.bfloat16)
-
-    for k, v in master_weights.items():
-        v._clear()
+            ema_param_state_dict[key] = to_device(master_weights[param.name])
 
     del master_weights
     return ema_param_state_dict
@@ -1900,12 +1950,14 @@ class EMAStateAssembler:
         optimizer,
         start_step,
         memory_growth_threshold=8 * (2**30),
+        post_save_hook=None,
     ):
         self.output_dir = Path(output_dir)
         self.save_checkpoint_format = save_checkpoint_format
         self.save_hf_steps = save_hf_steps
         self.save_steps = save_steps
         self.memory_growth_threshold = memory_growth_threshold
+        self.post_save_hook = post_save_hook
         if save_hf_steps > 0 and save_hf_steps % save_steps != 0:
             raise ValueError("[EMAStateAssembler] save_hf_steps must be a multiple of save_steps.")
 
@@ -1915,7 +1967,7 @@ class EMAStateAssembler:
         self.optimizer_name_suffix = optimizer_name_suffix
         self.model = model
         self.optimizer = optimizer
-        self.model_sharded_state_dict = self.model.sharded_state_dict()
+        self.is_gpt_model = GPTModel is not None and isinstance(self.model, GPTModel)
         n_routed_experts = self.model.config.n_routed_experts
 
         hcg = paddle.distributed.fleet.get_hybrid_communicate_group()
@@ -1951,85 +2003,85 @@ class EMAStateAssembler:
             self.expert_id_offset = (n_routed_experts // moe_group.nranks) * moe_group.rank
 
         self._set_latest_processed_checkpoint_step(start_step)
-        self.expected_next_save_ckpt_step = self.latest_processed_checkpoint_step + save_steps
+        self.expected_next_save_ckpt_step = self.latest_processed_checkpoint_step + save_hf_steps
+        self.pending_hf_step = None
 
-    def run(self):
-        if self.save_hf_steps < 0:
-            logger.info("[EMAStateAssembler] save_hf_steps is negative. Skipping.")
+    def run(self, global_step=None):
+        if self.save_hf_steps <= 0:
+            logger.info("[EMAStateAssembler] save_hf_steps is not positive. Skipping.")
+            return
+
+        # global_step is None means it's last step
+        if global_step is not None and not self._begin_EMAHFProcess(global_step):
             return
 
         next_step, next_ckpt_dir = self._find_checkpoint(mode="next")
         if next_step is None:
             next_step = -1
-        next_steps = []
-        dist.all_gather_object(next_steps, next_step)
+        local_handled = next_step != -1 and next_ckpt_dir is not None and self._is_already_handled(next_ckpt_dir)
+        gathered = []
+        dist.all_gather_object(gathered, (next_step, local_handled))
+        next_steps = [step for step, _ in gathered]
         if -1 in next_steps:
-            # At this point, some trainers no longer have any checkpoints to process. Each trainer checks whether it has any checkpoints left to process.
-            if next_step != -1 and next_ckpt_dir is not None:
-                # There are still checkpoints available locally for processing.
-                if self._is_already_handled(next_ckpt_dir):
-                    # Already processed, skip. It may enter here during the first warm start.
-                    self.latest_processed_checkpoint_step = next_step
-                    self._update_expected_next_save_ckpt_step()
-                    logger.info(
-                        f"[EMAStateAssembler] [Rank {self.rank}] Checkpoint at step {next_step} has "
-                        "already been handled. Skipping."
-                    )
-                    return
-                # Not yet processed, check if EMA state needs to be merged.
-                is_hf_save_step = next_step % self.save_hf_steps == 0
-                if not is_hf_save_step:
-                    self._handle_naive_checkpoint(next_step, next_ckpt_dir)
-                    return
             logger.info(
                 f"[EMAStateAssembler][Rank {self.rank}] No unprocessed checkpoint found in {self.output_dir} "
                 f"in current training step. Latest processed checkpoint step is {self.latest_processed_checkpoint_step}. Skipping."
             )
             return
 
-        # At this point, each trainer has a checkpoint to process, but the step counts are not consistent.
-        if len(set(next_steps)) != 1:
-            # If the checkpoint does not need to be used for merging EMA state, then try to process it.
-            is_hf_save_step = next_step % self.save_hf_steps == 0
-            if not is_hf_save_step and next_ckpt_dir is not None:
-                if self._is_already_handled(next_ckpt_dir):
-                    self.latest_processed_checkpoint_step = next_step
-                    self._update_expected_next_save_ckpt_step()
-                    logger.info(
-                        f"[EMAStateAssembler] [Rank {self.rank}] Checkpoint at step {next_step} has "
-                        "already been handled. Skipping."
-                    )
-                    return
-                self._handle_naive_checkpoint(next_step, next_ckpt_dir)
-                return
+        # The two branches below only exist for recovery. Ranks normally reach this point in
+        # lockstep: same global_step, same checkpoint dir, hence the same next_step and the same
+        # signal state. A machine interruption can break that -- ranks end up on different steps,
+        # or a checkpoint is left with only part of the ranks' signals written. Such a checkpoint
+        # can never be merged again, since merging needs every rank to take part, so it is given
+        # up on and all ranks realign onto the newest checkpoint.
 
+        if len(set(next_steps)) != 1:
+            target_step = max(next_steps)
+            # Only the lagging ranks move: they signal the checkpoint they skip so it stays loadable,
+            # then line up with the leading ranks, which already sit right before target_step. Every
+            # rank finds target_step on the next call.
+            if next_step < target_step:
+                self._handle_naive_checkpoint(next_step, next_ckpt_dir)
+                self.latest_processed_checkpoint_step = next_step
+                self._update_expected_next_save_ckpt_step()
             logger.warning(
-                f"[EMAStateAssembler][Rank {self.rank}] Multiple checkpoints detected. "
-                f"Selected checkpoint path: {next_ckpt_dir}. Skipping processing for this checkpoint."
+                f"[EMAStateAssembler][Rank {self.rank}] Inconsistent checkpoint steps {next_steps}. "
+                f"All ranks will process step {target_step} next."
             )
             return
-        # If the checkpoint has already been processed, skip it.
-        if self._is_already_handled(next_ckpt_dir):
+
+        if any(handled for _, handled in gathered):
+            # Ranks that already hold saved_signal have no TMP left; calling into
+            # _handle_naive_checkpoint there would only emit a misleading warning.
+            if not local_handled:
+                self._handle_naive_checkpoint(next_step, next_ckpt_dir)
             self.latest_processed_checkpoint_step = next_step
             self._update_expected_next_save_ckpt_step()
-            logger.info(
-                f"[EMAStateAssembler] [Rank {self.rank}] Checkpoint at step {next_step} has "
-                "already been handled. Skipping."
+            self._close_EMAHFProcess(next_step)
+            logger.warning(
+                f"[EMAStateAssembler][Rank {self.rank}] Checkpoint at step {next_step} was partially "
+                "handled before; completed its signal and skipped the EMA merge."
             )
             return
 
-        is_hf_save_step = next_step % self.save_hf_steps == 0
-
-        if is_hf_save_step:
-            self._handle_checkpoint_with_ema(next_step, next_ckpt_dir)
-        else:
-            self._handle_naive_checkpoint(next_step, next_ckpt_dir)
+        if self._handle_checkpoint_with_ema(next_step, next_ckpt_dir):
+            self._close_EMAHFProcess(next_step)
 
     def _update_expected_next_save_ckpt_step(self):
-        self.expected_next_save_ckpt_step = self.latest_processed_checkpoint_step + self.save_steps
+        self.expected_next_save_ckpt_step = self.latest_processed_checkpoint_step + self.save_hf_steps
         logger.info(
             f"[EMAStateAssembler] [Rank {self.rank}] Update the expected next save ckpt step to {self.expected_next_save_ckpt_step}!"
         )
+
+    def _begin_EMAHFProcess(self, global_step):
+        if global_step % self.save_hf_steps == 0:
+            self.pending_hf_step = global_step
+        return self.pending_hf_step is not None
+
+    def _close_EMAHFProcess(self, consumed_step):
+        if self.pending_hf_step is not None and consumed_step >= self.pending_hf_step:
+            self.pending_hf_step = None
 
     def _set_latest_processed_checkpoint_step(self, start_step):
 
@@ -2052,7 +2104,7 @@ class EMAStateAssembler:
                             target_step = step
                             target_ckpt_path = item
                     elif mode == "next":
-                        if step > self.latest_processed_checkpoint_step:
+                        if step > self.latest_processed_checkpoint_step and step % self.save_hf_steps == 0:
                             if (target_step is None) or (step < target_step):
                                 target_step = step
                                 target_ckpt_path = item
@@ -2091,7 +2143,8 @@ class EMAStateAssembler:
         self.latest_processed_checkpoint_step = step
         self._update_expected_next_save_ckpt_step()
 
-    def _handle_checkpoint_with_ema(self, step: int, checkpoint_dir: Path):
+    def _handle_checkpoint_with_ema(self, step: int, checkpoint_dir: Path) -> bool:
+        """Return True when this checkpoint is done being processed, False when still waiting."""
         if self._check_all_ranks_saved(checkpoint_dir):
             logger.info(
                 f"[EMAStateAssembler] [Rank {self.rank}] All ranks ready. Proceeding with EMA state assembly for step {step}."
@@ -2102,16 +2155,18 @@ class EMAStateAssembler:
                 logger.warning(
                     f"[EMAStateAssembler] [Rank {self.rank}] EMA state file not found at {ema_state_path}, skipping and updating signal. "
                 )
-                return
+                return True
             ema_sharded_state_dict = self._build_ema_sharded_state_dict(self._load_ema_state_dict(ema_state_path))
             self._mark_as_handled(checkpoint_dir, step)
             self._save_full_ema_states(step, ema_sharded_state_dict)
             del ema_sharded_state_dict
             logger.info(f"[EMAStateAssembler] [Rank {self.rank}] Finished merging EMA states and updated signal.")
+            return True
         else:
             logger.info(
                 f"[EMAStateAssembler] [Rank {self.rank}] Waiting for other ranks to finish saving checkpoint at step {step}."
             )
+            return False
 
     def _handle_naive_checkpoint(self, step: int, checkpoint_dir: Path):
         logger.info(f"[EMAStateAssembler] [Rank {self.rank}] Processing a no need merge EMA checkpoint.")
@@ -2140,22 +2195,47 @@ class EMAStateAssembler:
 
         logger.info(f"[EMAStateAssembler] [Rank {self.rank}] Loading EMA state from {ema_state_path}.")
         ema_state_dict = paddle.load(str(ema_state_path))
+        if "master_weights" not in ema_state_dict:
+            # FC format: flat dict with .w_0 suffix keys → rename back + re-pad to old format
+            model_state_dict = self.model.state_dict()
+            struct_name_to_static_name = {k: v.name for k, v in model_state_dict.items()}
+            opt_master_weights = self.optimizer.state_dict().get("master_weights", {})
+            master_weights = {}
+            model_params = {}
+            for k, v in ema_state_dict.items():
+                if k.endswith(".w_0"):
+                    struct_name = k[:-4]
+                    tensor_name = struct_name_to_static_name[self._rename(struct_name, False)]
+                    if tensor_name in opt_master_weights:
+                        opt_tensor = opt_master_weights[tensor_name]
+                        if opt_tensor.ndim == 1:
+                            # Flattened format (sharding_v2) → flatten + re-pad
+                            flat = v.flatten()
+                            expected_numel = opt_tensor._numel()
+                            if flat._numel() < expected_numel:
+                                padded = paddle.zeros([expected_numel], dtype=v.dtype)
+                                padded[: flat._numel()] = flat
+                                padded.name = tensor_name
+                                master_weights[tensor_name] = padded
+                                flat._clear()
+                            else:
+                                flat.name = tensor_name
+                                master_weights[tensor_name] = flat
+                        else:
+                            # Non-flattened (Muon etc.) → reshape to optimizer's shape
+                            reshaped = v.reshape(opt_tensor.shape)
+                            reshaped.name = tensor_name
+                            master_weights[tensor_name] = reshaped
+                    else:
+                        master_weights[tensor_name] = v
+                else:
+                    model_params[k] = v
+            ema_state_dict = {}
+            ema_state_dict["master_weights"] = master_weights
+            ema_state_dict.update(model_params)
         return ema_state_dict
 
-    def _build_ema_sharded_state_dict(self, ema_state_dict):
-        group_getter = GroupGetter(self.model)
-        ema_state_dict_grouped = split_opt_state(ema_state_dict, group_getter)
-        ema_params_recovered = {}
-        for gid in group_getter.get_group_ids():
-            sub_ema_state_dict = ema_state_dict_grouped[gid]
-            group = group_getter.get_group_by_id(gid)
-            recovered = recover_params_from_master_weight(sub_ema_state_dict, self.model, self.optimizer, group)
-            ema_params_recovered.update(recovered)
-
-        ema_sharded_state_dict = {}
-
-        is_gpt_model = GPTModel is not None and isinstance(self.model, GPTModel)
-
+    def _rename(self, key, add_mode=True):
         def _remove_layer_suffix(s):
             return re.sub(r"_layer_\d+$", "", s)
 
@@ -2170,23 +2250,59 @@ class EMAStateAssembler:
 
             return re.sub(r"(?<=experts\.)\d+", replace, s)
 
-        def _rename(key, add_mode=True):
-            if ".experts." in key:
-                assert (
-                    self.expert_id_offset != -1
-                ), f"Your n_routed_experts is {self.model.config.n_routed_experts}, but you have param name:{key}, please check!"
-                if not is_gpt_model:
-                    key = _update_expert_number(key, self.expert_id_offset, add_mode)
-            elif "_layer_" in key:
-                key = _remove_layer_suffix(key)
-            return key
+        if ".experts." in key:
+            assert (
+                self.expert_id_offset != -1
+            ), f"Your n_routed_experts is {self.model.config.n_routed_experts}, but you have param name:{key}, please check!"
+            if not self.is_gpt_model:
+                key = _update_expert_number(key, self.expert_id_offset, add_mode)
+        elif "_layer_" in key:
+            key = _remove_layer_suffix(key)
+        return key
 
-        for k, v in self.model_sharded_state_dict.items():
+    def _build_ema_sharded_state_dict(self, ema_state_dict):
+        group_getter = GroupGetter(self.model)
+        ema_state_dict_grouped = split_opt_state(ema_state_dict, group_getter)
+        ema_params_recovered = {}
+        for gid in group_getter.get_group_ids():
+            sub_ema_state_dict = ema_state_dict_grouped.get(gid, {})
+            group = group_getter.get_group_by_id(gid)
+            recovered = recover_params_from_master_weight(sub_ema_state_dict, self.model, self.optimizer, group)
+            ema_params_recovered.update(recovered)
+
+        ema_sharded_state_dict = {}
+
+        model_sharded_state_dict = self.model.sharded_state_dict()
+
+        for k, v in model_sharded_state_dict.items():
             if v.local_tensor.dtype == paddle.bfloat16:
-                ema_tensor = ema_params_recovered[_rename(k, False)]
+                ema_key = self._rename(k, False)
+                if ema_key not in ema_params_recovered:
+                    # A bf16 parameter is reconstructed from its fp32 optimizer master weight.
+                    # Frozen parameters are not in the optimizer, so they have no master weight
+                    # and nothing to recover from (Phase 2 freezes the whole backbone and trains
+                    # only the Indexer). Their value never changes, so the frozen fallback at the
+                    # end of this function copies the parameter itself.
+                    #
+                    # A *trainable* parameter missing here is a real bug: the frozen fallback
+                    # only refills stop_gradient=True entries, so continuing would leave it out
+                    # of the EMA state and the EMA HF checkpoint silently. Raise instead of
+                    # assert so `python -O` cannot strip the check.
+                    if not v.local_tensor.stop_gradient:
+                        raise RuntimeError(
+                            f"{k} is trainable but has no EMA master weight to recover from; "
+                            "the EMA state is incomplete."
+                        )
+                    continue
+                ema_tensor = ema_params_recovered[ema_key]
                 expected_shape = v.local_shape
                 # Handle grouped_gemm_experts: reshape 3D [num_experts, hidden, intermediate] to 2D [num_experts*hidden, intermediate]
-                if "grouped_gemm_experts" in k:
+                group_gemm_param_name_pattern = [
+                    "grouped_gemm_experts",
+                    "experts.up_gate_proj.weight",
+                    "experts.down_proj.weight",
+                ]
+                if any(pattern in k for pattern in group_gemm_param_name_pattern):
                     ema_tensor = paddle.reshape(ema_tensor, expected_shape)
                 ema_sharded_state_dict[k] = create_sharded_weight_with_new_local(k, ema_tensor, v)
 
@@ -2213,13 +2329,19 @@ class EMAStateAssembler:
             extra_params = ema_state_dict
 
         for k, v in extra_params.items():
-            assert k in self.model_sharded_state_dict, f"[EMAStateAssembler] {k} not in model_sharded_state_dict"
-            ref_tensor = self.model_sharded_state_dict[k]
+            assert k in model_sharded_state_dict, f"[EMAStateAssembler] {k} not in model_sharded_state_dict"
+            ref_tensor = model_sharded_state_dict[k]
             expected_shape = ref_tensor.local_shape
             if "grouped_gemm_experts" in k:
                 v = paddle.reshape(v, expected_shape)
             ema_sharded_state_dict[k] = create_sharded_weight_with_new_local(k, v, ref_tensor)
 
+        for k, v in model_sharded_state_dict.items():
+            if v.local_tensor.stop_gradient and k not in ema_sharded_state_dict:
+                ema_sharded_state_dict[k] = v
+
+        if hasattr(self.model, "_hf_flatten_sharded_state_dict"):
+            ema_sharded_state_dict = self.model._hf_flatten_sharded_state_dict(ema_sharded_state_dict)
         return ema_sharded_state_dict
 
     def _save_full_ema_states(self, step, ema_sharded_state_dict):
@@ -2239,6 +2361,9 @@ class EMAStateAssembler:
             memory_growth_threshold=self.memory_growth_threshold,
         )
         saver.save_checkpoint(str(save_path))
+
+        if self.post_save_hook is not None:
+            self.post_save_hook(str(save_path))
 
 
 def select_flex_ckpt_comm_method():
@@ -2277,19 +2402,8 @@ def select_flex_ckpt_comm_method():
         hcg = dist.fleet.get_hybrid_communicate_group()
         try:
             pp_group = hcg.get_pipe_parallel_group()
-            if pp_group is None or pp_group.nranks <= 1:
-                logger.info(
-                    "Automatically selected 'broadcast' communication method for FlexCheckpoint reshard "
-                    "because the current pipeline_parallel_group is empty"
-                )
-                comm_method = _BROADCAST
         except Exception:
-            logger.info(
-                "Automatically selected 'broadcast' communication method for FlexCheckpoint reshard "
-                "because failed to get pipeline_parallel_group"
-            )
-            comm_method = _BROADCAST
-
+            pp_group = None
         try:
             moe_group = hcg.get_expert_parallel_group()
             if moe_group is None or moe_group.nranks <= 1:
@@ -2321,7 +2435,8 @@ def select_flex_ckpt_comm_method():
             comm_method = _BROADCAST
 
         if comm_method == _PARALLEL_BROADCAST:
-            total_size = pp_group.nranks * moe_group.nranks * moe_sharding_group.nranks
+            pp_size = pp_group.nranks if pp_group is not None else 1
+            total_size = pp_size * moe_group.nranks * moe_sharding_group.nranks
             if total_size != world_size:
                 logger.info(
                     "Automatically selected 'broadcast' communication method for FlexCheckpoint reshard "

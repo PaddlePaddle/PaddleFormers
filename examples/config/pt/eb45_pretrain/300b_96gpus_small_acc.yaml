@@ -18,6 +18,7 @@ tokenizer_name_or_path: examples/experiments/ernie_pretrain/ernie/src/tokenizers
 moe_router_bias_update_rate: 0.001
 moe_with_send_router_loss: False
 moe_group: ep
+moe_token_dispatcher_type: deepep
 use_moe: true
 
 # train
@@ -110,7 +111,6 @@ ernie_model_config:
         recompute_fwd_gate_up: [6, 7, 8, 11, 12, 13, 16, 17, 18]
         dequant_input: true
         offline_quant_expert_weight: true
-        clear_origin_weight_when_offline_quant: true
     fp8_fused_ops_configs:
         stack_quant: true
         swiglu_probs_bwd: true
@@ -119,3 +119,6 @@ ernie_model_config:
         transpose_split_quant: true
 
     moe_gate: top2_fused
+
+save_safetensors: false
+batch_p2p_comm: true

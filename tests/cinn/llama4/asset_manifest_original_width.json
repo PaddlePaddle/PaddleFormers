@@ -1,0 +1,48 @@
+{
+  "model": "Llama-4 Scout text path",
+  "variant": "original-width two-layer FP32 reduced-depth checkpoint",
+  "source_revision": "42b16215eda35756e69bab310dc207e2c73d3c9a",
+  "text_layers": 2,
+  "hidden_size": 5120,
+  "vocab_size": 202048,
+  "checkpoint_dtype": "float32",
+  "compute_dtype": "float32",
+  "files": [
+    {
+      "kind": "weight",
+      "file": "initial.pdparams",
+      "bytes": 25892723785,
+      "sha256": "2aef2370274b6ce34c8a9213ffe57aa8dd4245c1f8b84340a1fb327ab33d8ddd"
+    },
+    {
+      "kind": "weight",
+      "file": "inference.pdparams",
+      "bytes": 25892723785,
+      "sha256": "2aef2370274b6ce34c8a9213ffe57aa8dd4245c1f8b84340a1fb327ab33d8ddd"
+    },
+    {
+      "kind": "asset",
+      "file": "assets/config.json",
+      "bytes": 1678,
+      "sha256": "c64683e4d710a541ea0b01cdfaade674d05e6dafe288e4722fd143b1b6b94218"
+    },
+    {
+      "kind": "asset",
+      "file": "assets/tokenizer.json",
+      "bytes": 27948578,
+      "sha256": "172c9eb4beafc72601690da3ccfcede5c2e6806a8d5ec1fca33e22acea8023a4"
+    },
+    {
+      "kind": "asset",
+      "file": "assets/tokenizer_config.json",
+      "bytes": 236930,
+      "sha256": "3e93489d1fb91cf32499b92d000626d1870716147ab16dcf23f221333de8d755"
+    },
+    {
+      "kind": "asset",
+      "file": "data/gsm8k_24.jsonl",
+      "bytes": 13854,
+      "sha256": "5133d8683c45e32d90e5ba83836e61216abeaaabf6ef630b770a59b575ae7be2"
+    }
+  ]
+}
