@@ -17,18 +17,18 @@ from typing import Callable, Optional, cast
 
 import paddle
 from paddle import nn
+from paddle.distributed.fleet.meta_parallel import VocabParallelEmbedding
 from paddle.distributed.fleet.recompute.recompute import recompute
 from paddle.distributed.fleet.utils.sequence_parallel_utils import ScatterOp
 from paddle.nn.functional.flash_attention import flashmask_attention
 
 from ...nn.attention.interface import ALL_ATTENTION_FUNCTIONS
 from ...nn.criterion.interface import CriterionLayer
-from ...nn.embedding import Embedding as GeneralEmbedding
 from ...nn.linear import Linear as GeneralLinear
 from ...nn.lm_head import LMHead as GeneralLMHead
 from ...nn.mlp import MLP
 from ...nn.norm import Norm as GeneralNorm
-from ...nn.pp_model import EmbeddingPipe, GeneralModelForCausalLMPipe, LMHeadPipe
+from ...nn.pp_model import GeneralModelForCausalLMPipe, LMHeadPipe
 from ...utils.log import logger
 from ..cache_utils import Cache, DynamicCache
 from ..masking_utils import create_causal_mask_and_row_indices
@@ -338,6 +338,30 @@ class GraniteMoeHybridRotaryEmbedding(nn.Layer):
         return cos.to(dtype=x.dtype), sin.to(dtype=x.dtype)
 
 
+class GraniteMoeHybridEmbedding(nn.Embedding):
+    def __init__(self, config: GraniteMoeHybridConfig):
+        super().__init__(config.vocab_size, config.hidden_size, padding_idx=None)
+        self.embedding_multiplier = config.embedding_multiplier
+
+    def forward(self, input_ids):
+        return super().forward(input_ids) * self.embedding_multiplier
+
+
+class GraniteMoeHybridVocabParallelEmbedding(VocabParallelEmbedding):
+    def __init__(self, config: GraniteMoeHybridConfig):
+        super().__init__(config.vocab_size, config.hidden_size)
+        self.embedding_multiplier = config.embedding_multiplier
+
+    def forward(self, input_ids):
+        return super().forward(input_ids) * self.embedding_multiplier
+
+
+def _create_granite_embedding(config: GraniteMoeHybridConfig):
+    if config.tensor_model_parallel_size > 1:
+        return GraniteMoeHybridVocabParallelEmbedding(config)
+    return GraniteMoeHybridEmbedding(config)
+
+
 class GraniteMoeHybridPretrainedModel(PretrainedModel):
     config_class = GraniteMoeHybridConfig
     base_model_prefix = "model"
@@ -460,13 +484,7 @@ class GraniteMoeHybridModel(GraniteMoeHybridPretrainedModel):
         self.vocab_size = config.vocab_size
         self.hidden_size = config.hidden_size
 
-        self.embed_tokens = GeneralEmbedding.create(
-            config=config,
-            num_embeddings=self.vocab_size,
-            embedding_dim=self.hidden_size,
-            # Paddle masks padding_idx to zeros during forward, so keep it unset.
-            padding_idx=None,
-        )
+        self.embed_tokens = _create_granite_embedding(config)
         self.layers = nn.LayerList(
             [GraniteMoeHybridDecoderLayer(config, layer_idx) for layer_idx in range(config.num_hidden_layers)]
         )
@@ -535,8 +553,9 @@ class GraniteMoeHybridModel(GraniteMoeHybridPretrainedModel):
             raise ValueError("You must specify exactly one of input_ids or inputs_embeds")
         if inputs_embeds is None:
             inputs_embeds = self.embed_tokens(input_ids).astype(self.embed_tokens.weight.dtype)
+        else:
+            inputs_embeds = inputs_embeds * self.embedding_multiplier
         inputs_embeds = cast(paddle.Tensor, inputs_embeds)
-        inputs_embeds = inputs_embeds * self.embedding_multiplier
         bsz, seq_length, _ = inputs_embeds.shape
 
         if use_cache and past_key_values is None:
@@ -704,33 +723,6 @@ class GraniteMoeHybridForCausalLM(GraniteMoeHybridPretrainedModel):
         )
 
 
-def _scaled_embedding(config: GraniteMoeHybridConfig):
-    embed_tokens = GeneralEmbedding.create(
-        config=config,
-        num_embeddings=config.vocab_size,
-        embedding_dim=config.hidden_size,
-        padding_idx=None,
-    )
-    forward = embed_tokens.forward
-
-    def scaled_forward(input_ids: paddle.Tensor):
-        return forward(input_ids) * config.embedding_multiplier
-
-    embed_tokens.forward = scaled_forward
-    embed_tokens._granite_scales_embeddings = True
-    return embed_tokens
-
-
-class GraniteMoeHybridEmbeddingPipe(EmbeddingPipe):
-    def forward(self, args):
-        outputs = super().forward(args)
-        if getattr(self.embed_tokens, "_granite_scales_embeddings", False):
-            return outputs
-        if isinstance(outputs, tuple):
-            return (outputs[0] * self.config.embedding_multiplier,) + outputs[1:]
-        return outputs * self.config.embedding_multiplier
-
-
 class GraniteMoeHybridLMHeadPipe(LMHeadPipe):
     def forward(self, args):
         logits = super().forward(args)
@@ -752,8 +744,7 @@ class GraniteMoeHybridForCausalLMPipe(GeneralModelForCausalLMPipe):
     config_class = GraniteMoeHybridConfig
     _decoder_layer_cls = GraniteMoeHybridDecoderLayer
     _rotary_emb_cls = GraniteMoeHybridRotaryEmbedding
-    _embed_cls = _scaled_embedding
-    _embedding_pipe_cls = GraniteMoeHybridEmbeddingPipe
+    _embed_cls = _create_granite_embedding
     _lmhead_pipe_cls = GraniteMoeHybridLMHeadPipe
     _get_tensor_parallel_mappings = GraniteMoeHybridModel._get_tensor_parallel_mappings
     _init_weights = GraniteMoeHybridModel._init_weights
@@ -764,10 +755,8 @@ class GraniteMoeHybridForCausalLMPipe(GeneralModelForCausalLMPipe):
     _gen_inv_aoa_config = GraniteMoeHybridForCausalLM._gen_inv_aoa_config
 
     def __init__(self, config: GraniteMoeHybridConfig, **kwargs):
-        if getattr(config, "position_embedding_type", "rope") != "rope":
-            # EmbeddingPipe has no per-model rotary switch; reuse this flag so it
-            # skips precomputing position embeddings when rope is disabled.
-            config.apply_rope_fusion = True
+        if config.get("apply_rope_fusion", False):
+            raise ValueError("GraniteMoeHybridForCausalLMPipe does not support apply_rope_fusion.")
         super().__init__(config, **kwargs)
 
 

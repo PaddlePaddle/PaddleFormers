@@ -18,13 +18,16 @@ import unittest
 
 import paddle
 
+from paddleformers.nn.pp_model import EmbeddingPipe, parse_args
 from paddleformers.transformers import (
     GraniteMoeHybridConfig,
     GraniteMoeHybridForCausalLM,
     GraniteMoeHybridModel,
 )
 from paddleformers.transformers.granitemoehybrid.modeling import (
+    GraniteMoeHybridEmbedding,
     GraniteMoeHybridLMHeadPipe,
+    GraniteMoeHybridRotaryEmbedding,
 )
 from tests.testing_utils import gpu_device_initializer
 from tests.transformers.test_configuration_common import ConfigTester
@@ -167,6 +170,7 @@ class GraniteMoeHybridModelTester:
         model = GraniteMoeHybridModel(config)
         model.eval()
         attn_mask_2d = random_attention_mask([self.batch_size, self.seq_length])
+        valid = attn_mask_2d.astype("bool")
         result_2d = model(input_ids, attention_mask=attn_mask_2d)[0]
         batch, seq_length = input_ids.shape
         causal_mask = paddle.tril(paddle.ones((batch, seq_length, seq_length), dtype=attn_mask_2d.dtype))
@@ -174,10 +178,13 @@ class GraniteMoeHybridModelTester:
         result_3d = model(input_ids, attention_mask=attn_mask_3d)[0]
         attn_mask_4d = attn_mask_3d.unsqueeze(1)
         result_4d = model(input_ids, attention_mask=attn_mask_4d)[0]
-        result_no_attention_mask = model(input_ids, attention_mask=None)[0]
-        self.parent.assertTrue((result_2d[attn_mask_2d] == result_3d[attn_mask_2d]).all())
-        self.parent.assertTrue((result_2d[attn_mask_2d] == result_4d[attn_mask_2d]).all())
-        self.parent.assertTrue((result_2d[attn_mask_2d] == result_no_attention_mask[attn_mask_2d]).all())
+        self.parent.assertTrue(paddle.allclose(result_2d[valid], result_3d[valid], rtol=1e-5, atol=1e-5))
+        self.parent.assertTrue(paddle.allclose(result_2d[valid], result_4d[valid], rtol=1e-5, atol=1e-5))
+
+        full_mask = paddle.ones_like(attn_mask_2d, dtype="bool")
+        result_full_mask = model(input_ids, attention_mask=full_mask)[0]
+        result_no_mask = model(input_ids, attention_mask=None)[0]
+        self.parent.assertTrue(paddle.allclose(result_full_mask, result_no_mask, rtol=1e-5, atol=1e-5))
 
     def create_and_check_lm_model(self, config, input_ids, input_mask, sequence_labels, token_labels, choice_labels):
         model = GraniteMoeHybridForCausalLM(config)
@@ -422,32 +429,98 @@ class GraniteMoeHybridPipeAndLossTest(unittest.TestCase):
         outputs = model(input_ids, return_dict=True)
         self.assertEqual(outputs.last_hidden_state.shape, [2, 4, no_rope_config.hidden_size])
 
-    def test_loss_with_fused_head(self):
-        config = self._config(use_fused_head_and_loss_fn=True, logits_scaling=2.0)
-        model = GraniteMoeHybridForCausalLM(config)
-        model.eval()
-        input_ids = ids_tensor([2, 5], config.vocab_size, dtype=paddle.int64)
-        outputs = model(input_ids, labels=input_ids.clone(), return_dict=True)
-        self.assertIsInstance(outputs.logits, tuple)
-        self.assertTrue(paddle.isfinite(outputs.loss))
+    def _assert_loss_matches(self, base_config, other_config, input_ids, labels, loss_mask=None):
+        base_model = GraniteMoeHybridForCausalLM(base_config)
+        other_model = GraniteMoeHybridForCausalLM(other_config)
+        other_model.set_state_dict(base_model.state_dict())
+        base_model.eval()
+        other_model.eval()
+        base_loss = base_model(input_ids, labels=labels, loss_mask=loss_mask, return_dict=True).loss
+        other_loss = other_model(input_ids, labels=labels, loss_mask=loss_mask, return_dict=True).loss
+        self.assertTrue(
+            paddle.allclose(base_loss, other_loss, rtol=1e-5, atol=1e-5),
+            f"loss mismatch: {base_loss.numpy()} vs {other_loss.numpy()}",
+        )
 
-    def test_loss_with_filtered_labels(self):
-        config = self._config(use_filtered_label_loss=True)
-        model = GraniteMoeHybridForCausalLM(config)
-        model.eval()
-        input_ids = ids_tensor([1, 5], config.vocab_size, dtype=paddle.int64)
+    def test_fused_head_loss_matches_plain(self):
+        for tie_word_embeddings in (True, False):
+            with self.subTest(tie_word_embeddings=tie_word_embeddings):
+                base_config = self._config(logits_scaling=2.0, tie_word_embeddings=tie_word_embeddings)
+                fused_config = self._config(
+                    logits_scaling=2.0,
+                    tie_word_embeddings=tie_word_embeddings,
+                    use_fused_head_and_loss_fn=True,
+                )
+                input_ids = ids_tensor([2, 5], base_config.vocab_size, dtype=paddle.int64)
+                labels = input_ids.clone()
+                labels[:, :2] = -100
+                self._assert_loss_matches(base_config, fused_config, input_ids, labels)
+
+    def test_fused_head_loss_with_loss_mask(self):
+        base_config = self._config(logits_scaling=2.0)
+        fused_config = self._config(logits_scaling=2.0, use_fused_head_and_loss_fn=True)
+        input_ids = ids_tensor([2, 5], base_config.vocab_size, dtype=paddle.int64)
+        labels = input_ids.clone()
+        loss_mask = paddle.ones_like(input_ids)
+        loss_mask[:, 2:4] = 0
+        self._assert_loss_matches(base_config, fused_config, input_ids, labels, loss_mask=loss_mask)
+
+    def test_subbatch_loss_matches_plain(self):
+        base_config = self._config()
+        subbatch_config = self._config(loss_subbatch_sequence_length=2)
+        input_ids = ids_tensor([2, 5], base_config.vocab_size, dtype=paddle.int64)
         labels = input_ids.clone()
         labels[:, :2] = -100
-        outputs = model(input_ids, labels=labels, return_dict=True)
-        self.assertTrue(paddle.isfinite(outputs.loss))
+        self._assert_loss_matches(base_config, subbatch_config, input_ids, labels)
 
-    def test_loss_with_subbatch(self):
-        config = self._config(loss_subbatch_sequence_length=2)
-        model = GraniteMoeHybridForCausalLM(config)
-        model.eval()
-        input_ids = ids_tensor([2, 5], config.vocab_size, dtype=paddle.int64)
-        outputs = model(input_ids, labels=input_ids.clone(), return_dict=True)
-        self.assertTrue(paddle.isfinite(outputs.loss))
+    def test_filtered_label_loss_matches_plain(self):
+        base_config = self._config()
+        filtered_config = self._config(use_filtered_label_loss=True)
+        input_ids = ids_tensor([1, 5], base_config.vocab_size, dtype=paddle.int64)
+        labels = input_ids.clone()
+        labels[:, :2] = -100
+        self._assert_loss_matches(base_config, filtered_config, input_ids, labels)
+
+    def test_embedding_multiplier_once(self):
+        config = self._config(embedding_multiplier=2.0)
+        model = GraniteMoeHybridModel(config)
+        input_ids = ids_tensor([2, 4], config.vocab_size, dtype=paddle.int64)
+        embedded = model.embed_tokens(input_ids)
+        expected = paddle.nn.functional.embedding(input_ids, model.embed_tokens.weight) * 2.0
+        self.assertTrue(paddle.allclose(embedded, expected, rtol=1e-5, atol=1e-5))
+
+    def _embedding_pipe(self, config):
+        return EmbeddingPipe(
+            config,
+            embed_cls=GraniteMoeHybridEmbedding,
+            rotary_emb_cls=GraniteMoeHybridRotaryEmbedding,
+        )
+
+    def test_pp_embedding_rope_tuple(self):
+        config = self._config(position_embedding_type="rope")
+        pipe = self._embedding_pipe(config)
+        input_ids = ids_tensor([2, 4], config.vocab_size, dtype=paddle.int64)
+        attention_mask = paddle.ones([2, 4], dtype="int32")
+        position_ids = paddle.arange(4, dtype="int64").unsqueeze(0).tile([2, 1])
+        outputs = pipe((input_ids, attention_mask, position_ids))
+        self.assertEqual(len(outputs), 4)
+        self.assertEqual(outputs[3].shape, [2, 2, 4, config.head_dim])
+        expected = paddle.nn.functional.embedding(input_ids, pipe.embed_tokens.weight)
+        expected = expected * config.embedding_multiplier
+        self.assertTrue(paddle.allclose(outputs[0], expected, rtol=1e-5, atol=1e-5))
+
+    def test_pp_embedding_no_rope_tuple(self):
+        config = self._config(position_embedding_type="absolute")
+        pipe = self._embedding_pipe(config)
+        input_ids = ids_tensor([2, 4], config.vocab_size, dtype=paddle.int64)
+        attention_mask = paddle.ones([2, 4], dtype="int32")
+        position_ids = paddle.arange(4, dtype="int64").unsqueeze(0).tile([2, 1])
+        outputs = pipe((input_ids, attention_mask, position_ids))
+        self.assertEqual(len(outputs), 2)
+        hidden_states, parsed_mask, parsed_position_ids, position_embeddings, _ = parse_args(outputs)
+        self.assertTrue(paddle.equal_all(parsed_mask, attention_mask).item())
+        self.assertIsNone(parsed_position_ids)
+        self.assertIsNone(position_embeddings)
 
 
 class GraniteMoeHybridGenerationD2STest(GenerationD2STestMixin, unittest.TestCase):
