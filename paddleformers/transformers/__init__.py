@@ -16,8 +16,8 @@ import logging
 import sys
 from contextlib import suppress
 from typing import TYPE_CHECKING
-from ..utils.lazy_import import _LazyModule
 
+from ..utils.lazy_import import _LazyModule
 
 # from .auto.modeling import AutoModelForCausalLM
 import_structure = {
@@ -94,6 +94,24 @@ import_structure = {
     "auto.processing": ["AutoProcessor"],
     "paligemma2.image_processor": ["PaliGemmaImageProcessor"],
     "paligemma2.processor": ["PaliGemmaProcessor"],
+    "fast_vlm.configuration": ["FastVlmConfig", "FastVlmVisionConfig"],
+    "llava.processor": ["LlavaProcessor"],
+    "fast_vlm.modeling": [
+        "FastVlmPreTrainedModel",
+        "FastVlmModel",
+        "FastVlmForConditionalGeneration",
+    ],
+    "lfm2.configuration": ["Lfm2Config"],
+    "lfm2_vl.configuration": ["Lfm2VlConfig", "Siglip2VisionConfig"],
+    "lfm2_vl.image_processor": ["Lfm2VlImageProcessor"],
+    "lfm2_vl.processor": ["Lfm2VlProcessor"],
+    "lfm2.modeling": ["Lfm2ForCausalLM", "Lfm2Model", "Lfm2PreTrainedModel", "Lfm2HybridConvCache"],
+    "lfm2_vl.modeling": [
+        "Lfm2VlForConditionalGeneration",
+        "Lfm2VlModel",
+        "Lfm2VlPreTrainedModel",
+        "Siglip2VisionModel",
+    ],
     "auto.tokenizer": ["AutoTokenizer", "TOKENIZER_MAPPING"],
     "auto.video_processing": ["AutoVideoProcessor", "VIDEO_PROCESSOR_MAPPING"],
     "auto.feature_extraction": ["AutoFeatureExtractor"],
@@ -105,6 +123,13 @@ import_structure = {
     ],
     "diff_transformer.tokenizer": ["DiffTransformerTokenizer"],
     "diff_transformer": [],
+    "aya_vision.configuration": ["AyaVisionConfig"],
+    "aya_vision.modeling": ["AyaVisionPreTrainedModel", "AyaVisionModel", "AyaVisionForConditionalGeneration"],
+    "aya_vision.processor": ["AyaVisionProcessor"],
+    "cohere2.configuration": ["Cohere2Config"],
+    "cohere2.modeling": ["Cohere2PreTrainedModel", "Cohere2Model", "Cohere2ForCausalLM"],
+    "siglip_vision_model.configuration": ["SiglipVisionConfig"],
+    "siglip_vision_model.modeling": ["SiglipVisionPretrainedModel", "SiglipVisionModel"],
     "deepseek_v3.configuration": ["DeepseekV3Config"],
     "deepseek_v32.configuration": ["DeepseekV32Config"],
     "deepseek_v32.modeling": [
@@ -196,6 +221,28 @@ import_structure = {
         "GraniteForCausalLM",
         "GraniteForCausalLMPipe",
     ],
+    "cohere.configuration": ["CohereConfig"],
+    "cohere.modeling": [
+        "CohereAttention",
+        "CohereDecoderLayer",
+        "CohereForCausalLM",
+        "CohereForCausalLMPipe",
+        "CohereLayerNorm",
+        "CohereModel",
+        "CoherePretrainedModel",
+        "CohereRotaryEmbedding",
+    ],
+    "seed_oss.configuration": ["SeedOssConfig"],
+    "seed_oss.modeling": [
+        "SeedOssModel",
+        "SeedOssPretrainedModel",
+        "SeedOssForCausalLM",
+        "SeedOssForCausalLMPipe",
+        "SeedOssForSequenceClassification",
+        "SeedOssForTokenClassification",
+        "SeedOssForQuestionAnswering",
+    ],
+    "seed_oss": [],
     "kimi_k25.vision_processor": ["KimiK25VisionProcessor"],
     "kimi_k25.processor": ["KimiK25Processor"],
     "kimi_k25.tokenizer": ["TikTokenTokenizer"],
@@ -247,6 +294,17 @@ import_structure = {
     "llama.modeling": ["LlamaForCausalLM", "LlamaModel", "LlamaForCausalLMPipe", "LlamaRotaryEmbedding"],
     "llama.tokenizer": ["LlamaTokenizer", "Llama3Tokenizer"],
     "llama.tokenizer_fast": ["LlamaTokenizerFast"],
+    "llama4.configuration": ["Llama4Config", "Llama4TextConfig", "Llama4VisionConfig"],
+    "llama4.image_processor": ["Llama4ImageProcessor", "Llama4ImageProcessorKwargs"],
+    "llama4.image_processor_fast": ["Llama4ImageProcessorFast"],
+    "llama4.modeling": [
+        "Llama4ForCausalLM",
+        "Llama4TextDecoderLayer",
+        "Llama4TextModel",
+        "Llama4TextPretrainedModel",
+    ],
+    "llama4.multimodal": ["Llama4ForConditionalGeneration", "Llama4VisionEncoderLayer", "Llama4VisionModel"],
+    "llama4.processor": ["Llama4Processor", "Llama4ProcessorKwargs"],
     "optimization": [
         "LinearDecayWithWarmup",
         "ConstScheduleWithWarmup",
@@ -254,6 +312,15 @@ import_structure = {
         "PolyDecayWithWarmup",
         "CosineAnnealingWithWarmupDecay",
         "LinearAnnealingWithWarmupDecay",
+    ],
+    "hunyuan.configuration": ["HunYuanDenseV1Config"],
+    "hunyuan.modeling": [
+        "HunYuanDenseV1Model",
+        "HunYuanDenseV1PretrainedModel",
+        "HunYuanDenseV1ForCausalLM",
+        "HunYuanDenseV1ForCausalLMPipe",
+        "HunYuanDenseV1ForCausalLMDeprecated",
+        "HunYuanDenseV1ForCausalLMPipeDeprecated",
     ],
     "qwen2.configuration": ["Qwen2Config"],
     "qwen2.modeling": [
@@ -357,7 +424,17 @@ import_structure = {
         "Qwen3NextForCausalLMPipe",
         "Qwen3NextPretrainingCriterion",
     ],
+    "molmo.configuration": ["MolmoConfig"],
+    "molmo.image_processing": ["MolmoImageProcessor"],
+    "molmo.modeling": [
+        "MolmoModel",
+        "MolmoPretrainedModel",
+        "MolmoForCausalLM",
+    ],
+    "molmo.processing": ["MolmoProcessor"],
     "llama": [],
+    "hunyuan": [],
+    "llama4": [],
     "telechat": [],
     "qwen2": [],
     "glm_ocr": [],
@@ -371,17 +448,19 @@ import_structure = {
     "qwen3_vl": [],
     "qwen3_5": [],
     "qwen3_vl_moe": [],
+    "molmo": [],
     "qwen2_moe": [],
     "qwen2_vl": [],
     "qwen3_moe": [],
     "qwen3_next": [],
+    "cohere": [],
     "minicpm3": [],
     "glm4_moe.configuration": ["Glm4MoeConfig"],
     "whisper.processor": ["WhisperFeatureExtractor"],
     "glm4_moe": ["Glm4MoeForCausalLMPipe", "Glm4MoeModel", "Glm4MoeForCausalLM", "Glm4MoeForCausalLMDeprecated"],
     "glm_moe_dsa.configuration": ["GlmMoeDsaConfig"],
     "glm_moe_dsa": ["GlmMoeDsaForCausalLMPipe", "GlmMoeDsaForCausalLM"],
-    "granite": ["GraniteModel", "GranitePretrainedModel", "GraniteForCausalLM"],
+    "granite": [],
     "minimax_m2.configuration": ["MiniMaxM2Config"],
     "minimax_m2": ["MiniMaxM2ForCausalLMPipe", "MiniMaxM2ForCausalLM"],
     "minicpm.configuration": ["MiniCPMConfig"],
@@ -402,6 +481,8 @@ import_structure = {
     "minicpm4_1": [],
     "deepseek_v4.configuration": ["DeepseekV4Config"],
     "deepseek_v4": ["DeepseekV4ForCausalLMPipe", "DeepseekV4ForCausalLM"],
+    "minimax.configuration": ["MiniMaxConfig"],
+    "minimax": ["MiniMaxModel", "MiniMaxForCausalLM"],
     "glm4v_moe.image_processor": ["Glm4vImageProcessor"],
     "glm4v_moe.image_processor_fast": ["Glm4vImageProcessorFast"],
     "auto": ["AutoModelForCausalLM"],
@@ -410,6 +491,24 @@ import_structure = {
     "phi3.configuration": ["Phi3Config"],
     "phi3.tokenizer": ["Phi3Tokenizer"],
     "phi3.modeling": ["Phi3Model", "Phi3ForCausalLM", "Phi3ForCausalLMPipe"],
+    "phi4_multimodal.configuration": [
+        "Phi4MultimodalAudioConfig",
+        "Phi4MultimodalConfig",
+        "Phi4MultimodalVisionConfig",
+    ],
+    "phi4_multimodal.feature_extraction": ["Phi4MultimodalFeatureExtractor"],
+    "phi4_multimodal.image_processor": ["Phi4MultimodalImageProcessor"],
+    "phi4_multimodal.modeling": [
+        "Phi4MMForCausalLM",
+        "Phi4MMForConditionalGeneration",
+        "Phi4MultimodalAudioModel",
+        "Phi4MultimodalForCausalLM",
+        "Phi4MultimodalForConditionalGeneration",
+        "Phi4MultimodalModel",
+        "Phi4MultimodalPreTrainedModel",
+        "Phi4MultimodalVisionModel",
+    ],
+    "phi4_multimodal.processor": ["Phi4MultimodalProcessor"],
     "glm4v_moe.configuration": ["Glm4vMoeConfig", "Glm4vMoeTextConfig", "Glm4vMoeVisionConfig"],
     "glm4v_moe.modeling": [
         "Glm4vMoeForConditionalGeneration",
@@ -429,9 +528,38 @@ import_structure = {
     ],
     "glm_ocr.processor": ["Glm46VProcessor"],
     "glm_ocr.image_processor": ["Glm46VImageProcessor"],
+    "openelm.configuration": ["OpenELMConfig"],
+    "openelm.modeling": [
+        "OpenELMModel",
+        "OpenELMForCausalLM",
+        "OpenELMForCausalLMPipe",
+    ],
+    "openelm": [],
+    "stablelm": [],
+    "stablelm.configuration": ["StableLmConfig"],
+    "stablelm.modeling": [
+        "StableLmModel",
+        "StableLmForCausalLM",
+        "StableLmForCausalLMPipe",
+        "StableLmPretrainedModel",
+        "StableLmRotaryEmbedding",
+        "StableLmDecoderLayer",
+        "StableLmAttention",
+    ],
     "olmo2.configuration": ["Olmo2Config"],
     "olmo2.modeling": ["Olmo2DecoderLayer", "Olmo2Model", "Olmo2ForCausalLM", "Olmo2ForCausalLMPipe"],
     "olmo2": [],
+    "olmo3": [],
+    "olmo3.configuration": ["Olmo3Config"],
+    "olmo3.modeling": [
+        "Olmo3ModelProvider",
+        "Olmo3Model",
+        "Olmo3PretrainedModel",
+        "Olmo3ForCausalLM",
+        "Olmo3ForCausalLMPipe",
+        "Olmo3ForCausalLMDeprecated",
+        "Olmo3ForCausalLMPipeDeprecated",
+    ],
     "intern_lm3.configuration": ["InternLM3Config"],
     "intern_lm3.modeling": [
         "InternLM3Model",
@@ -469,41 +597,48 @@ import_structure = {
 }
 
 if TYPE_CHECKING:
+    from .attention_utils import create_bigbird_rand_mask_idx_list
+    from .audio_processing_utils import SequenceFeatureExtractor
     from .configuration_utils import PretrainedConfig
+    from .feature_extraction_utils import BatchFeature, FeatureExtractionMixin
+    from .image_processing_utils import (
+        BaseImageProcessor,
+        ImageProcessingMixin,
+        PaddleImageProcessingMixin,
+    )
+    from .image_processing_utils_fast import BaseImageProcessorFast
     from .model_utils import PretrainedModel, register_base_model
+    from .moe_gate import *
+    from .moe_layer import *
+    from .processing_utils import ProcessorMixin
+    from .sequence_parallel_utils import (
+        AllGatherVarlenOp,
+        sequence_parallel_sparse_mask_labels,
+    )
+    from .tensor_parallel_utils import fused_head_and_loss_fn, parallel_matmul
     from .tokenizer_utils import (
+        AddedToken,
+        BPETokenizer,
         PretrainedTokenizer,
         PreTrainedTokenizer,
         PreTrainedTokenizerBase,
         PreTrainedTokenizerFast,
-        BPETokenizer,
-        tokenize_chinese_chars,
-        is_chinese_char,
-        AddedToken,
-        normalize_chars,
-        tokenize_special_chars,
         convert_to_unicode,
+        is_chinese_char,
+        normalize_chars,
+        tokenize_chinese_chars,
+        tokenize_special_chars,
     )
-    from .processing_utils import ProcessorMixin
-    from .feature_extraction_utils import BatchFeature, FeatureExtractionMixin
-    from .audio_processing_utils import SequenceFeatureExtractor
-    from .image_processing_utils import PaddleImageProcessingMixin, ImageProcessingMixin, BaseImageProcessor
-    from .image_processing_utils_fast import BaseImageProcessorFast
     from .video_processing_utils import BaseVideoProcessor
-    from .attention_utils import create_bigbird_rand_mask_idx_list
-    from .sequence_parallel_utils import AllGatherVarlenOp, sequence_parallel_sparse_mask_labels
-    from .tensor_parallel_utils import parallel_matmul, fused_head_and_loss_fn
-    from .moe_gate import *
-    from .moe_layer import *
 
     with suppress(Exception):
         from paddle.distributed.fleet.utils.sequence_parallel_utils import (
-            GatherOp,
-            ScatterOp,
             AllGatherOp,
-            ReduceScatterOp,
             ColumnSequenceParallelLinear,
+            GatherOp,
+            ReduceScatterOp,
             RowSequenceParallelLinear,
+            ScatterOp,
             mark_as_sequence_parallel_parameter,
             register_sequence_parallel_allreduce_hooks,
         )
@@ -515,51 +650,60 @@ if TYPE_CHECKING:
     from .auto.processing import *
     from .auto.tokenizer import *
     from .auto.video_processing import *
-    from .diff_transformer import *
+    from .cohere import *
     from .deepseek_v3 import *
+    from .deepseek_v4 import *
+    from .diff_transformer import *
     from .ernie4_5 import *
     from .ernie4_5_moe import *
     from .ernie4_5_moe_vl import *
-    from .kimi_k25 import *
+    from .gemma3 import *
+    from .gemma3_text import *
+    from .gemma4_moe import *
+    from .glm4_moe import *
+    from .glm4v_moe import *
+    from .glm_moe_dsa import *
+    from .glm_ocr import *
+    from .gpt_oss import *
+    from .granite import *
+    from .hunyuan import *
+    from .intern import *
+    from .intern_lm2 import InternLM2Tokenizer
+    from .intern_lm2_5 import *
+    from .intern_lm3 import *
     from .kimi_k2 import *
     from .kimi_k3 import *
-    from .paddleocr_vl import *
+    from .kimi_k25 import *
     from .llama import *
     from .telechat import *
+    from .minicpm import *
+    from .minicpm3 import *
+    from .minicpm4_1 import *
+    from .minimax import *
+    from .minimax_m2 import *
+    from .molmo import *
+    from .olmo2 import *
+    from .olmo3 import *
+    from .openelm import *
     from .optimization import *
+    from .paddleocr_vl import *
+    from .phi3 import *
+    from .phi4 import *
+    from .phi4_multimodal import *
     from .qwen2 import *
     from .qwen2_5_vl import *
     from .qwen2_moe import *
     from .qwen2_vl import *
     from .qwen3 import *
+    from .qwen3_5 import *
     from .qwen3_moe import *
     from .qwen3_next import *
-    from .qwen3_vl import *
-    from .qwen3_5 import *
-    from .qwen3_vl_moe import *
     from .qwen3_omni_moe import *
-    from .glm4_moe import *
-    from .glm4v_moe import *
-    from .glm_moe_dsa import *
-    from .minimax_m2 import *
-    from .minicpm import *
-    from .minicpm4_1 import *
-    from .deepseek_v4 import *
-    from .gpt_oss import *
-    from .minicpm3 import *
-    from .granite import *
-    from .phi3 import *
-    from .gemma3_text import *
-    from .gemma3 import *
+    from .qwen3_vl import *
+    from .qwen3_vl_moe import *
+    from .seed_oss import *
     from .shieldgemma2 import *
-    from .glm_ocr import *
-    from .olmo2 import *
-    from .intern_lm3 import *
-    from .intern_lm2_5 import *
-    from .intern import *
-    from .intern_lm2 import InternLM2Tokenizer
-    from .gemma4_moe import *
-    from .phi4 import *
+    from .stablelm import *
 else:
     sys.modules[__name__] = _LazyModule(
         __name__,

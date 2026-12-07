@@ -48,7 +48,9 @@ from .tokenizer import AutoTokenizer
 
 PROCESSOR_MAPPING_NAMES = OrderedDict(
     [
+        ("aya_vision", "AyaVisionProcessor"),
         ("kimi_k25", "KimiK25Processor"),
+        ("phi4_multimodal", "Phi4MultimodalProcessor"),
         ("kimi_k3", "KimiK3Processor"),
         ("qwen2_5_vl", "Qwen2_5_VLProcessor"),
         ("qwen3_vl", "Qwen3VLProcessor"),
@@ -57,10 +59,15 @@ PROCESSOR_MAPPING_NAMES = OrderedDict(
         ("paddleocr_vl", "PaddleOCRVLProcessor"),
         ("ernie4_5_moe_vl", "Ernie4_5_VLProcessor"),
         ("gemma3", "Gemma3Processor"),
+        ("llama4", "Llama4Processor"),
         ("shieldgemma2", "ShieldGemma2Processor"),
         ("glm4v_moe", "Glm4vProcessor"),
         ("glm_ocr", "Glm46VProcessor"),
+        ("molmo", "MolmoProcessor"),
         ("paligemma2", "PaliGemmaProcessor"),
+        ("llava", "LlavaProcessor"),
+        ("fast_vlm", "LlavaProcessor"),
+        ("lfm2_vl", "Lfm2VlProcessor"),
     ]
 )
 
@@ -68,6 +75,9 @@ PROCESSOR_MAPPING = _LazyAutoMapping(CONFIG_MAPPING_NAMES, PROCESSOR_MAPPING_NAM
 
 
 def processor_class_from_name(class_name: str):
+    if class_name == "Phi4MMProcessor":
+        class_name = "Phi4MultimodalProcessor"
+
     for module_name, extractors in PROCESSOR_MAPPING_NAMES.items():
         if class_name in extractors:
             module_name = model_type_to_module_name(module_name)
@@ -192,6 +202,13 @@ class AutoProcessor:
             processor_class = getattr(config, "processor_class", None)
             if hasattr(config, "auto_map") and "AutoProcessor" in config.auto_map:
                 processor_auto_map = config.auto_map["AutoProcessor"]
+
+            # Some upstream multimodal checkpoints only declare a model type and
+            # do not ship a processor_class or preprocessor_config.json. Resolve
+            # PaddleFormers-native processor registrations by model type before
+            # falling back to the Transformers config-class mapping.
+            if processor_class is None:
+                processor_class = PROCESSOR_MAPPING_NAMES.get(getattr(config, "model_type", None))
 
         if processor_class is not None:
             processor_class = processor_class_from_name(processor_class)
