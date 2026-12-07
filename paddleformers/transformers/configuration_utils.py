@@ -498,9 +498,9 @@ class LlmMetaConfig:
         ),
         (
             "position_embedding_type",
-            str,
-            "rope",
-            "Type of position embedding. Defaults to RoPE (Rotary Position Embedding).",
+            Optional[str],
+            None,
+            "Type of position embedding. None disables positional encoding. Defaults to None.",
         ),
         (
             "high_precision_rope",

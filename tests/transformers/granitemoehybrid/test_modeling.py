@@ -13,23 +13,40 @@
 # limitations under the License.
 from __future__ import annotations
 
+import importlib
+import json
+import os
 import tempfile
 import unittest
 
+import numpy as np
 import paddle
+from parameterized import parameterized
 
-from paddleformers.nn.pp_model import EmbeddingPipe, parse_args
+from paddleformers.nn.pp_model import (
+    EmbeddingPipe,
+    RMSNormPipe,
+    make_decoder_layer_pipe,
+)
 from paddleformers.transformers import (
+    AutoTokenizer,
     GraniteMoeHybridConfig,
     GraniteMoeHybridForCausalLM,
+    GraniteMoeHybridForCausalLMPipe,
     GraniteMoeHybridModel,
 )
+from paddleformers.transformers.configuration_utils import LlmMetaConfig
 from paddleformers.transformers.granitemoehybrid.modeling import (
+    GraniteMoeHybridAttention,
+    GraniteMoeHybridDecoderLayer,
     GraniteMoeHybridEmbedding,
     GraniteMoeHybridLMHeadPipe,
     GraniteMoeHybridRotaryEmbedding,
+    GraniteMoeHybridVocabParallelEmbedding,
+    apply_rotary_pos_emb,
+    repeat_kv,
 )
-from tests.testing_utils import gpu_device_initializer
+from tests.testing_utils import gpu_device_initializer, require_gpu, require_package
 from tests.transformers.test_configuration_common import ConfigTester
 from tests.transformers.test_generation_utils import GenerationTesterMixin
 from tests.transformers.test_modeling_common import (
@@ -392,6 +409,49 @@ class GraniteMoeHybridConfigTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self._config(position_embedding_type=value)
 
+    def test_position_embedding_type_roundtrip(self):
+        for value in ("rope", None):
+            with self.subTest(position_embedding_type=value):
+                config = self._config(position_embedding_type=value)
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    config.save_pretrained(tmpdir)
+                    with open(os.path.join(tmpdir, "config.json")) as handle:
+                        saved = json.load(handle)
+                    loaded = GraniteMoeHybridConfig.from_pretrained(tmpdir)
+                self.assertEqual(saved["position_embedding_type"], value)
+                self.assertEqual(loaded.position_embedding_type, value)
+
+    def test_position_embedding_type_missing_field(self):
+        config = self._config(position_embedding_type="rope")
+        config_dict = config.to_dict()
+        config_dict.pop("position_embedding_type")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(os.path.join(tmpdir, "config.json"), "w") as handle:
+                json.dump(config_dict, handle)
+            loaded = GraniteMoeHybridConfig.from_pretrained(tmpdir)
+        self.assertEqual(loaded.position_embedding_type, "rope")
+
+    def test_position_embedding_type_cli_merge(self):
+        self.assertIsNone(LlmMetaConfig._get_defaults()["position_embedding_type"])
+
+        class _ArgsNotSpecified:
+            position_embedding_type = None
+
+        for checkpoint_value in ("rope", None):
+            config = self._config(position_embedding_type=checkpoint_value)
+            LlmMetaConfig.set_llm_config(config, _ArgsNotSpecified())
+            self.assertEqual(config.position_embedding_type, checkpoint_value)
+
+        class _ArgsSpecified(_ArgsNotSpecified):
+            position_embedding_type = "rope"
+
+        config = self._config(position_embedding_type=None)
+        LlmMetaConfig.set_llm_config(config, _ArgsSpecified())
+        self.assertEqual(config.position_embedding_type, "rope")
+
+    def test_no_dedicated_tokenizer_class(self):
+        self.assertIsNone(self._config().tokenizer_class)
+
     def test_rope_parameters_old_format(self):
         config = self._config(rope_scaling={"type": "linear", "factor": 2.0}, rope_theta=5000.0)
         self.assertEqual(config.rope_parameters["rope_type"], "linear")
@@ -421,6 +481,7 @@ class GraniteMoeHybridConfigTest(unittest.TestCase):
         config = self._config(num_local_experts=0, num_experts_per_tok=2, router_aux_loss_coef=0.001)
         self.assertEqual(config.num_local_experts, 0)
         self.assertEqual(config.router_aux_loss_coef, 0.001)
+        self.assertEqual(self._config(router_aux_loss_coef=0.5).router_aux_loss_coef, 0.5)
         with self.assertRaises(ValueError):
             self._config(num_local_experts=8)
 
@@ -559,11 +620,22 @@ class GraniteMoeHybridPipeAndLossTest(unittest.TestCase):
         statements = "\n".join(tied_statements)
         for name in ("q_proj", "k_proj", "v_proj", "o_proj"):
             self.assertIn(f"self_attn.{name}.weight^T", statements)
-        self.assertIn("shared_mlp.input_linear.weight^T", statements)
-        self.assertIn("shared_mlp.output_linear.weight^T", statements)
+        self.assertIn(
+            "shared_mlp.input_linear.weight^T -> model.layers.$LAYER_ID.shared_mlp.up_gate_proj.weight", statements
+        )
+        self.assertIn(
+            "shared_mlp.output_linear.weight^T -> model.layers.$LAYER_ID.shared_mlp.down_proj.weight", statements
+        )
         self.assertIn("model.embed_tokens.weight -> lm_head.weight", tied_statements)
         inv_statements = GraniteMoeHybridForCausalLM._gen_inv_aoa_config(tied_config)["aoa_statements"]
-        self.assertNotIn("lm_head", "\n".join(inv_statements))
+        inv_text = "\n".join(inv_statements)
+        self.assertIn(
+            "shared_mlp.up_gate_proj.weight^T -> model.layers.$LAYER_ID.shared_mlp.input_linear.weight", inv_text
+        )
+        self.assertIn(
+            "shared_mlp.down_proj.weight^T -> model.layers.$LAYER_ID.shared_mlp.output_linear.weight", inv_text
+        )
+        self.assertNotIn("lm_head", inv_text)
 
         untied_config = self._config(tie_word_embeddings=False)
         untied_statements = GraniteMoeHybridForCausalLM._gen_aoa_config(untied_config)["aoa_statements"]
@@ -582,6 +654,134 @@ class GraniteMoeHybridPipeAndLossTest(unittest.TestCase):
         loaded_model.eval()
         loaded_logits = loaded_model(input_ids, return_dict=True).logits
         self.assertTrue(paddle.allclose(logits, loaded_logits, rtol=1e-5, atol=1e-5))
+
+    @parameterized.expand([(0.5,), (0.125,)])
+    def test_attention_scaling_matches_eager(self, attention_multiplier):
+        config = self._config(attention_multiplier=attention_multiplier)
+        paddle.seed(0)
+        model = GraniteMoeHybridForCausalLM(config)
+        model.eval()
+        input_ids = paddle.to_tensor([[1, 2, 3, 4], [4, 3, 2, 1]])
+        row_indices = paddle.full([2, 1, 4], 4, dtype="int32")
+        logits = {}
+        for implementation in ("eager", "sdpa"):
+            config._attn_implementation = implementation
+            for use_cache in (False, True):
+                logits[(implementation, use_cache)] = model(
+                    input_ids,
+                    attn_mask_startend_row_indices=row_indices,
+                    use_cache=use_cache,
+                    return_dict=True,
+                ).logits.astype("float32")
+        for use_cache in (False, True):
+            paddle.testing.assert_close(
+                logits[("eager", use_cache)],
+                logits[("sdpa", use_cache)],
+                rtol=1e-5,
+                atol=1e-5,
+            )
+
+    def test_attention_scaling_applied_once(self):
+        config = self._config(attention_multiplier=0.5)
+        config._attn_implementation = "sdpa"
+        paddle.seed(0)
+        attention = GraniteMoeHybridAttention(config, 0)
+        attention.eval()
+        hidden_states = paddle.randn([1, 4, config.hidden_size])
+        position_ids = paddle.arange(4, dtype="int64").unsqueeze(0)
+        position_embeddings = GraniteMoeHybridRotaryEmbedding(config)(hidden_states, position_ids)
+        output, _ = attention(hidden_states, position_embeddings=position_embeddings)
+
+        def project(weight, num_heads):
+            return weight(hidden_states).reshape([1, 4, num_heads, config.head_dim]).transpose([0, 2, 1, 3])
+
+        query_states = project(attention.q_proj, attention.num_heads)
+        key_states = project(attention.k_proj, attention.num_key_value_heads)
+        value_states = project(attention.v_proj, attention.num_key_value_heads)
+        query_states, key_states = apply_rotary_pos_emb(query_states, key_states, *position_embeddings)
+        key_states = repeat_kv(key_states, attention.num_key_value_groups)
+        value_states = repeat_kv(value_states, attention.num_key_value_groups)
+        scores = paddle.matmul(query_states, key_states.transpose([0, 1, 3, 2])) * config.attention_multiplier
+        causal_mask = paddle.scale(
+            paddle.tril(paddle.ones([1, 1, 4, 4], dtype="bool")).astype("float32"), 1e6, -1.0, False
+        )
+        probs = paddle.nn.functional.softmax(scores + causal_mask, axis=-1)
+        reference = paddle.matmul(probs, value_states).transpose([0, 2, 1, 3]).reshape([1, 4, -1])
+        reference = attention.o_proj(reference)
+        paddle.testing.assert_close(output, reference, rtol=1e-5, atol=1e-5)
+
+    def test_attention_multiplier_affects_logits(self):
+        input_ids = paddle.to_tensor([[1, 2, 3, 4]])
+        logits = []
+        for multiplier in (0.5, 1.0):
+            paddle.seed(0)
+            model = GraniteMoeHybridForCausalLM(self._config(attention_multiplier=multiplier))
+            model.eval()
+            logits.append(model(input_ids, return_dict=True).logits)
+        self.assertFalse(bool(paddle.allclose(logits[0], logits[1])))
+
+    def test_shared_mlp_uses_default_names(self):
+        model = GraniteMoeHybridForCausalLM(self._config())
+        state_dict = model.state_dict()
+        suffixes = {key.rsplit("shared_mlp.", 1)[-1] for key in state_dict if "shared_mlp." in key}
+        self.assertEqual(suffixes, {"up_gate_proj.weight", "down_proj.weight"})
+
+    def test_resize_token_embeddings_noop_at_global_vocab_size(self):
+        config = self._config(embedding_multiplier=2.0)
+        model = GraniteMoeHybridForCausalLM(config)
+        embedding = model.get_input_embeddings()
+        self.assertIs(model._get_resized_embeddings(embedding, config.vocab_size), embedding)
+
+    def test_resize_token_embeddings_rejects_tensor_parallel_embedding(self):
+        config = self._config()
+        model = GraniteMoeHybridForCausalLM(config)
+        tp_embedding = object.__new__(GraniteMoeHybridVocabParallelEmbedding)
+        with self.assertRaises(NotImplementedError):
+            model._get_resized_embeddings(tp_embedding, config.vocab_size + 8)
+
+    def test_resize_token_embeddings_updates_logits(self):
+        config = self._config(embedding_multiplier=2.0)
+        model = GraniteMoeHybridForCausalLM(config)
+        old_vocab_size = config.vocab_size
+        model.resize_token_embeddings(old_vocab_size + 16)
+        self.assertEqual(config.vocab_size, old_vocab_size + 16)
+        input_ids = ids_tensor([1, 3], old_vocab_size, dtype=paddle.int64)
+        self.assertEqual(model(input_ids, return_dict=True).logits.shape[-1], old_vocab_size + 16)
+
+    def test_tensor_parallel_mappings_cover_shared_mlp(self):
+        config = self._config()
+        config.tensor_model_parallel_size = 2
+        config.tensor_parallel_rank = 0
+        for is_split in (True, False):
+            actions = GraniteMoeHybridModel._get_tensor_parallel_mappings(config, is_split=is_split)
+            self.assertIn("layers.0.shared_mlp.up_gate_proj.weight", actions)
+            self.assertIn("layers.0.shared_mlp.down_proj.weight", actions)
+
+    def test_tensor_parallel_split_merge_roundtrip(self):
+        config = self._config()
+        config.tensor_model_parallel_size = 2
+        paddle.seed(0)
+        global_weights = {
+            "up_gate_proj": paddle.randn([config.hidden_size, 2 * config.shared_intermediate_size]),
+            "down_proj": paddle.randn([config.shared_intermediate_size, config.hidden_size]),
+        }
+        local_shapes = {
+            "up_gate_proj": [config.hidden_size, config.shared_intermediate_size],
+            "down_proj": [config.shared_intermediate_size // 2, config.hidden_size],
+        }
+        for name, global_weight in global_weights.items():
+            with self.subTest(name=name):
+                local_weights = []
+                for rank in range(2):
+                    config.tensor_parallel_rank = rank
+                    actions = GraniteMoeHybridModel._get_tensor_parallel_mappings(config, is_split=True)
+                    local = actions[f"layers.0.shared_mlp.{name}.weight"](global_weight)
+                    self.assertEqual(list(local.shape), local_shapes[name])
+                    local_weights.append(local)
+                config.tensor_parallel_rank = 0
+                actions = GraniteMoeHybridModel._get_tensor_parallel_mappings(config, is_split=False)
+                merged = actions[f"layers.0.shared_mlp.{name}.weight"](local_weights)
+                self.assertTrue(paddle.allclose(merged.astype("float32"), global_weight, atol=1e-6))
 
     def _embedding_pipe(self, config):
         return EmbeddingPipe(
@@ -603,18 +803,285 @@ class GraniteMoeHybridPipeAndLossTest(unittest.TestCase):
         expected = expected * config.embedding_multiplier
         self.assertTrue(paddle.allclose(outputs[0], expected, rtol=1e-5, atol=1e-5))
 
-    def test_pp_embedding_no_rope_tuple(self):
+    def test_pp_embedding_no_rope_identity_rotation(self):
         config = self._config(position_embedding_type=None)
         pipe = self._embedding_pipe(config)
         input_ids = ids_tensor([2, 4], config.vocab_size, dtype=paddle.int64)
         attention_mask = paddle.ones([2, 4], dtype="int32")
-        position_ids = paddle.arange(4, dtype="int64").unsqueeze(0).tile([2, 1])
-        outputs = pipe((input_ids, attention_mask, position_ids))
-        self.assertEqual(len(outputs), 2)
-        hidden_states, parsed_mask, parsed_position_ids, position_embeddings, _ = parse_args(outputs)
-        self.assertTrue(paddle.equal_all(parsed_mask, attention_mask).item())
-        self.assertIsNone(parsed_position_ids)
-        self.assertIsNone(position_embeddings)
+        outputs = pipe((input_ids, attention_mask))
+        self.assertEqual(len(outputs), 4)
+        cos, sin = outputs[3][0], outputs[3][1]
+        self.assertEqual(list(cos.shape), [1, 1, config.head_dim])
+        self.assertTrue(bool((cos == 1.0).all()))
+        self.assertTrue(bool((sin == 0.0).all()))
+
+    @parameterized.expand(
+        [
+            (position_embedding_type, recompute)
+            for position_embedding_type in ("rope", None)
+            for recompute in (False, True)
+        ]
+    )
+    def test_pipeline_stages_match_regular_model(self, position_embedding_type, with_recompute):
+        config = self._config(position_embedding_type=position_embedding_type)
+        if with_recompute:
+            config.recompute_granularity = "full"
+            config.recompute_method = "uniform"
+            config.recompute_num_layers = 1
+        paddle.seed(0)
+        model = GraniteMoeHybridForCausalLM(config)
+        model.train()
+
+        embed = self._embedding_pipe(config)
+        embed.embed_tokens.set_state_dict(model.model.embed_tokens.state_dict())
+        decoder_layer_pipe = make_decoder_layer_pipe(GraniteMoeHybridDecoderLayer)
+        layers = [decoder_layer_pipe(config, i) for i in range(config.num_hidden_layers)]
+        for index, layer in enumerate(layers):
+            layer.set_state_dict(model.model.layers[index].state_dict())
+        norm = RMSNormPipe(config)
+        norm.set_state_dict(model.model.norm.state_dict())
+        head = GraniteMoeHybridLMHeadPipe(config)
+        head.set_state_dict(model.lm_head.state_dict())
+
+        input_ids = paddle.to_tensor([[1, 2, 3, 4], [4, 3, 2, 1]])
+        seq_len = 4
+        # FlashMask convention: start index is the first masked query row for each key column.
+        row_indices = paddle.full([2, 1, seq_len], seq_len, dtype="int32")
+        row_indices[1, 0, seq_len - 1] = seq_len - 1
+        block_mask = paddle.tril(paddle.ones([2, seq_len, seq_len], dtype="bool")).unsqueeze(1)
+        block_mask[1, :, :, seq_len - 1] = False
+
+        for attention_mask in (row_indices, block_mask):
+            with self.subTest(mask_shape=attention_mask.shape):
+                states = embed((input_ids, attention_mask))
+                for layer in layers:
+                    states = layer(states)
+                logits = head(norm(states))
+                if attention_mask.ndim == 4:
+                    expected = model(input_ids, attention_mask=attention_mask, return_dict=True).logits
+                else:
+                    expected = model(input_ids, attn_mask_startend_row_indices=attention_mask, return_dict=True).logits
+                paddle.testing.assert_close(logits, expected, rtol=1e-5, atol=1e-6)
+
+
+class GraniteMoeHybridCompatibilityTest(unittest.TestCase):
+    @classmethod
+    @require_package("transformers", "torch")
+    def setUpClass(cls):
+        import torch
+        from transformers import GraniteMoeHybridConfig as HFGraniteMoeHybridConfig
+        from transformers import (
+            GraniteMoeHybridForCausalLM as HFGraniteMoeHybridForCausalLM,
+        )
+
+        cls.torch_model_paths = {}
+        for tie_word_embeddings in (False, True):
+            torch.manual_seed(0)
+            config = HFGraniteMoeHybridConfig(
+                vocab_size=128,
+                hidden_size=64,
+                intermediate_size=128,
+                shared_intermediate_size=128,
+                num_hidden_layers=2,
+                num_attention_heads=4,
+                num_key_value_heads=2,
+                max_position_embeddings=64,
+                attention_multiplier=0.5,
+                embedding_multiplier=2.0,
+                logits_scaling=2.0,
+                residual_multiplier=1.0,
+                tie_word_embeddings=tie_word_embeddings,
+                layer_types=["attention"] * 2,
+                num_local_experts=0,
+                num_experts_per_tok=0,
+                fuse_rms_norm=False,
+            )
+            path = tempfile.TemporaryDirectory().name
+            HFGraniteMoeHybridForCausalLM(config).save_pretrained(path)
+            cls.torch_model_paths[tie_word_embeddings] = path
+
+    @require_package("transformers", "torch")
+    def _load_pair(self, tie_word_embeddings):
+        import torch
+        from transformers import (
+            GraniteMoeHybridForCausalLM as HFGraniteMoeHybridForCausalLM,
+        )
+
+        path = self.torch_model_paths[tie_word_embeddings]
+        torch_model = HFGraniteMoeHybridForCausalLM.from_pretrained(path, torch_dtype=torch.float32)
+        torch_model.eval()
+        paddle_model = GraniteMoeHybridForCausalLM.from_pretrained(
+            path, dtype="float32", load_checkpoint_format="flex_checkpoint"
+        )
+        paddle_model.eval()
+        return torch_model, paddle_model
+
+    def _assert_weights_equal(self, torch_model, paddle_model):
+        paddle_state = paddle_model.state_dict()
+        transposed = (
+            "q_proj.weight",
+            "k_proj.weight",
+            "v_proj.weight",
+            "o_proj.weight",
+            "up_gate_proj.weight",
+            "down_proj.weight",
+        )
+        renamed = {
+            "shared_mlp.input_linear.weight": "shared_mlp.up_gate_proj.weight",
+            "shared_mlp.output_linear.weight": "shared_mlp.down_proj.weight",
+        }
+        missing, mismatched = [], []
+        for name, tensor in torch_model.state_dict().items():
+            for hf_name, pf_name in renamed.items():
+                if name.endswith(hf_name):
+                    name = name[: -len(hf_name)] + pf_name
+                    break
+            if name not in paddle_state:
+                missing.append(name)
+                continue
+            expected = tensor.detach().float().numpy()
+            if name.endswith(transposed):
+                expected = expected.T
+            actual = paddle_state[name].astype("float32").numpy()
+            if actual.shape != expected.shape or not np.allclose(actual, expected, atol=1e-6):
+                mismatched.append(name)
+        self.assertEqual(missing, [])
+        self.assertEqual(mismatched, [])
+
+    @require_package("transformers", "torch")
+    def test_converter_from_hf_weights_and_logits(self):
+        import torch
+
+        input_ids = np.random.RandomState(0).randint(10, 100, [2, 8])
+        for tie_word_embeddings in (False, True):
+            with self.subTest(tie_word_embeddings=tie_word_embeddings):
+                torch_model, paddle_model = self._load_pair(tie_word_embeddings)
+                self._assert_weights_equal(torch_model, paddle_model)
+                with torch.no_grad():
+                    torch_logits = torch_model(torch.tensor(input_ids), return_dict=False)[0].float().numpy()
+                paddle_logits = (
+                    paddle_model(paddle.to_tensor(input_ids), return_dict=True).logits.astype("float32").numpy()
+                )
+                np.testing.assert_allclose(paddle_logits, torch_logits, rtol=1e-4, atol=1e-4)
+
+    @require_package("transformers", "torch")
+    def test_inverse_converter_roundtrip(self):
+        import torch
+        from safetensors import safe_open
+        from transformers import (
+            GraniteMoeHybridForCausalLM as HFGraniteMoeHybridForCausalLM,
+        )
+
+        input_ids = np.random.RandomState(0).randint(10, 100, [2, 8])
+        for tie_word_embeddings in (False, True):
+            with self.subTest(tie_word_embeddings=tie_word_embeddings):
+                _, paddle_model = self._load_pair(tie_word_embeddings)
+                paddle_logits = (
+                    paddle_model(paddle.to_tensor(input_ids), return_dict=True).logits.astype("float32").numpy()
+                )
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    paddle_model.save_pretrained(tmpdir, save_checkpoint_format="flex_checkpoint")
+                    saved_keys = set()
+                    for filename in os.listdir(tmpdir):
+                        if filename.endswith(".safetensors"):
+                            with safe_open(os.path.join(tmpdir, filename), framework="np") as handle:
+                                saved_keys |= set(handle.keys())
+                    hf_model = HFGraniteMoeHybridForCausalLM.from_pretrained(tmpdir, torch_dtype=torch.float32)
+                    hf_model.eval()
+                    with torch.no_grad():
+                        hf_logits = hf_model(torch.tensor(input_ids), return_dict=False)[0].float().numpy()
+                self.assertEqual(saved_keys, set(hf_model.state_dict().keys()))
+                np.testing.assert_allclose(hf_logits, paddle_logits, rtol=1e-4, atol=1e-4)
+
+
+class GraniteMoeHybridPipelineTest(unittest.TestCase):
+    def _config(self):
+        return GraniteMoeHybridConfig(
+            vocab_size=99,
+            hidden_size=32,
+            intermediate_size=64,
+            shared_intermediate_size=64,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            num_key_value_heads=2,
+            max_position_embeddings=32,
+            fuse_rms_norm=False,
+        )
+
+    def test_embed_cls_binds_without_instance(self):
+        self.assertIsInstance(GraniteMoeHybridForCausalLMPipe.__dict__.get("_embed_cls"), staticmethod)
+        pipe_probe = object.__new__(GraniteMoeHybridForCausalLMPipe)
+        config = self._config()
+        self.assertIsInstance(pipe_probe._embed_cls(config), GraniteMoeHybridEmbedding)
+        self.assertIsInstance(pipe_probe._rotary_emb_cls(config), GraniteMoeHybridRotaryEmbedding)
+
+    @require_gpu(min_gpus=2)
+    def test_pipeline_model_construction(self):
+        # PADDLEFORMERS_TESTING=1 python -m paddle.distributed.launch --gpus 0,1 --log_dir tmp/granite_pp \
+        #     python -m pytest tests/transformers/granitemoehybrid/test_modeling.py -k test_pipeline_model_construction
+        from paddle.distributed import fleet
+
+        if paddle.distributed.get_world_size() != 2:
+            self.skipTest("Launch with 2 distributed workers for PP=2.")
+        paddle.set_device(f"gpu:{paddle.distributed.ParallelEnv().dev_id}")
+        if getattr(fleet.fleet, "_hcg", None) is None:
+            strategy = fleet.DistributedStrategy()
+            strategy.hybrid_configs = dict(dp_degree=1, mp_degree=1, pp_degree=2, sharding_degree=1)
+            strategy.pipeline_configs = dict(micro_batch_size=1, accumulate_steps=1)
+            fleet.init(is_collective=True, strategy=strategy)
+
+        for tie_word_embeddings in (False, True):
+            for position_embedding_type in ("rope", None):
+                with self.subTest(
+                    tie_word_embeddings=tie_word_embeddings,
+                    position_embedding_type=position_embedding_type,
+                ):
+                    config = self._config()
+                    config.tie_word_embeddings = tie_word_embeddings
+                    config.position_embedding_type = position_embedding_type
+                    pipe = GraniteMoeHybridForCausalLMPipe(config)
+                    self.assertGreaterEqual(len(pipe.run_function), 1)
+                    self.assertTrue(any(isinstance(stage, EmbeddingPipe) for stage in pipe.run_function))
+                    self.assertTrue(list(pipe.parameters()))
+
+
+class GraniteMoeHybridTokenizerTest(unittest.TestCase):
+    def test_dedicated_tokenizer_module_removed(self):
+        import paddleformers.transformers.granitemoehybrid as module
+
+        self.assertFalse(hasattr(module, "GraniteMoeHybridTokenizer"))
+        with self.assertRaises(ImportError):
+            importlib.import_module("paddleformers.transformers.granitemoehybrid.tokenizer")
+
+    @require_package("tokenizers")
+    def test_auto_tokenizer_from_checkpoint_config(self):
+        from tokenizers import Tokenizer, models, pre_tokenizers
+
+        vocab = {"[PAD]": 0, "[UNK]": 1, "<s>": 2, "</s>": 3, "hello": 4, "world": 5}
+        tokenizer = Tokenizer(models.WordLevel(vocab=vocab, unk_token="[UNK]"))
+        tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tokenizer.save(os.path.join(tmpdir, "tokenizer.json"))
+            with open(os.path.join(tmpdir, "config.json"), "w") as handle:
+                json.dump({"model_type": "granitemoehybrid"}, handle)
+            with open(os.path.join(tmpdir, "tokenizer_config.json"), "w") as handle:
+                json.dump(
+                    {
+                        "tokenizer_class": "PreTrainedTokenizerFast",
+                        "unk_token": "[UNK]",
+                        "pad_token": "[PAD]",
+                        "bos_token": "<s>",
+                        "eos_token": "</s>",
+                        "model_max_length": 64,
+                    },
+                    handle,
+                )
+            loaded = AutoTokenizer.from_pretrained(tmpdir)
+        encoded = loaded("hello world")["input_ids"]
+        self.assertEqual(loaded.decode(encoded), "hello world")
+        self.assertEqual(loaded.pad_token, "[PAD]")
+        self.assertEqual(loaded.unk_token, "[UNK]")
+        self.assertEqual(loaded.eos_token, "</s>")
 
 
 class GraniteMoeHybridGenerationD2STest(GenerationD2STestMixin, unittest.TestCase):

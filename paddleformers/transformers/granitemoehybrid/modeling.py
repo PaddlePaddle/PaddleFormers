@@ -147,7 +147,7 @@ class GraniteMoeHybridAttention(nn.Layer):
             self.v_proj(hidden_states), [batch_size, seq_len, self.num_key_value_heads, self.head_dim]
         ).transpose([0, 2, 1, 3])
 
-        if position_embeddings is not None:
+        if position_embeddings is not None and self.config.position_embedding_type == "rope":
             cos, sin = position_embeddings
             query_states, key_states = apply_rotary_pos_emb(query_states, key_states, cos, sin)
         if past_key_values is not None:
@@ -165,6 +165,11 @@ class GraniteMoeHybridAttention(nn.Layer):
             )
         else:
             attention_interface: Callable = ALL_ATTENTION_FUNCTIONS[self.config._attn_implementation]
+            scaling = self.scaling
+            if self.config._attn_implementation == "sdpa":
+                # The shared SDPA backend ignores `scaling` and always applies head_dim**-0.5.
+                query_states = query_states * (scaling / self.head_dim**-0.5)
+                scaling = None
             attn_output, attn_weights = attention_interface(
                 self,
                 query=query_states,
@@ -173,7 +178,7 @@ class GraniteMoeHybridAttention(nn.Layer):
                 attention_mask=attention_mask,
                 attn_mask_startend_row_indices=attn_mask_startend_row_indices,
                 dropout=dropout,
-                scaling=self.scaling,
+                scaling=scaling,
             )
         if self.sequence_parallel:
             attn_output = attn_output.reshape([-1, attn_output.shape[-1]])
@@ -240,8 +245,6 @@ class GraniteMoeHybridDecoderLayer(nn.Layer):
             intermediate_size=config.shared_intermediate_size,
             has_bias=False,
             fuse_up_gate=True,
-            gate_up_proj_name="input_linear",
-            down_proj_name="output_linear",
         )
         self.input_layernorm = GeneralNorm.create(
             config=config,
@@ -303,7 +306,7 @@ class GraniteMoeHybridRotaryEmbedding(nn.Layer):
         self.head_dim = getattr(config, "head_dim", config.hidden_size // config.num_attention_heads)
 
         self.rope_type = "default"
-        if hasattr(config, "rope_parameters") and isinstance(config.rope_parameters, dict):
+        if config.position_embedding_type == "rope" and isinstance(config.rope_parameters, dict):
             self.rope_type = config.rope_parameters.get("rope_type", "default")
 
         rope_init_fn = self.compute_default_rope_parameters
@@ -327,6 +330,11 @@ class GraniteMoeHybridRotaryEmbedding(nn.Layer):
 
     @dynamic_rope_update
     def forward(self, x, position_ids):
+        if self.config.position_embedding_type != "rope":
+            # EmbeddingPipe always packs a position embedding tuple, so emit an identity rotation.
+            cos = paddle.ones([1, 1, self.head_dim], dtype=x.dtype)
+            sin = paddle.zeros([1, 1, self.head_dim], dtype=x.dtype)
+            return cos, sin
         with paddle.amp.auto_cast(enable=False):
             inv_freq = self.inv_freq.astype("float32")
             freqs = paddle.multiply(
@@ -385,8 +393,8 @@ class GraniteMoeHybridPretrainedModel(PretrainedModel):
         "k_proj",
         "v_proj",
         "o_proj",
-        "input_linear",
-        "output_linear",
+        "up_gate_proj",
+        "down_proj",
     ]
     _no_split_modules = ["GraniteMoeHybridDecoderLayer"]
     _skip_keys_device_placement = ["past_key_values"]
@@ -394,6 +402,13 @@ class GraniteMoeHybridPretrainedModel(PretrainedModel):
     _supports_sdpa = True
 
     def _get_resized_embeddings(self, old_embeddings: nn.Embedding, new_num_tokens: int | None = None):
+        if new_num_tokens is None or new_num_tokens == self.config.vocab_size:
+            return old_embeddings
+        if isinstance(old_embeddings, GraniteMoeHybridVocabParallelEmbedding):
+            raise NotImplementedError(
+                "GraniteMoeHybrid does not support resizing a tensor-parallel vocabulary; "
+                "the shared resize implementation cannot rebuild a vocabulary-parallel embedding."
+            )
         resized_embeddings = super()._get_resized_embeddings(old_embeddings, new_num_tokens)
         if isinstance(old_embeddings, GraniteMoeHybridEmbedding) and resized_embeddings is not old_embeddings:
             return GraniteMoeHybridEmbedding.from_embedding(resized_embeddings, old_embeddings.embedding_multiplier)
@@ -420,10 +435,10 @@ class GraniteMoeHybridPretrainedModel(PretrainedModel):
             actions[f"{layer_prefix}.self_attn.k_proj.weight"] = partial(fn, is_column=True)
             actions[f"{layer_prefix}.self_attn.v_proj.weight"] = partial(fn, is_column=True)
             actions[f"{layer_prefix}.self_attn.o_proj.weight"] = partial(fn, is_column=False)
-            actions[f"{layer_prefix}.shared_mlp.input_linear.weight"] = partial(
+            actions[f"{layer_prefix}.shared_mlp.up_gate_proj.weight"] = partial(
                 fn, is_column=True, is_naive_2fuse=True
             )
-            actions[f"{layer_prefix}.shared_mlp.output_linear.weight"] = partial(fn, is_column=False)
+            actions[f"{layer_prefix}.shared_mlp.down_proj.weight"] = partial(fn, is_column=False)
 
             if config.attention_bias:
                 actions[f"{layer_prefix}.self_attn.q_proj.bias"] = partial(fn, is_column=True)
@@ -453,8 +468,8 @@ class GraniteMoeHybridPretrainedModel(PretrainedModel):
 
         aoa_statements.extend(
             [
-                f"model.layers.$LAYER_ID.shared_mlp.{mlp_name}.weight^T -> {model_prefix}layers.$LAYER_ID.shared_mlp.{mlp_name}.weight"
-                for mlp_name in ["input_linear", "output_linear"]
+                f"model.layers.$LAYER_ID.shared_mlp.{hf_name}.weight^T -> {model_prefix}layers.$LAYER_ID.shared_mlp.{pf_name}.weight"
+                for hf_name, pf_name in [("input_linear", "up_gate_proj"), ("output_linear", "down_proj")]
             ]
         )
         if cls != cls.base_model_class:
@@ -485,8 +500,8 @@ class GraniteMoeHybridPretrainedModel(PretrainedModel):
 
         aoa_statements.extend(
             [
-                f"{model_prefix}layers.$LAYER_ID.shared_mlp.{mlp_name}.weight^T -> model.layers.$LAYER_ID.shared_mlp.{mlp_name}.weight"
-                for mlp_name in ["input_linear", "output_linear"]
+                f"{model_prefix}layers.$LAYER_ID.shared_mlp.{pf_name}.weight^T -> model.layers.$LAYER_ID.shared_mlp.{hf_name}.weight"
+                for hf_name, pf_name in [("input_linear", "up_gate_proj"), ("output_linear", "down_proj")]
             ]
         )
 
@@ -765,7 +780,7 @@ class GraniteMoeHybridForCausalLMPipe(GeneralModelForCausalLMPipe):
     config_class = GraniteMoeHybridConfig
     _decoder_layer_cls = GraniteMoeHybridDecoderLayer
     _rotary_emb_cls = GraniteMoeHybridRotaryEmbedding
-    _embed_cls = _create_granite_embedding
+    _embed_cls = staticmethod(_create_granite_embedding)
     _lmhead_pipe_cls = GraniteMoeHybridLMHeadPipe
     _get_tensor_parallel_mappings = GraniteMoeHybridModel._get_tensor_parallel_mappings
     _init_weights = GraniteMoeHybridModel._init_weights

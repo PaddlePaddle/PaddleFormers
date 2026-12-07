@@ -207,7 +207,6 @@ import_structure = {
         "GraniteMoeHybridForCausalLM",
         "GraniteMoeHybridForCausalLMPipe",
     ],
-    "granitemoehybrid.tokenizer": ["GraniteMoeHybridTokenizer"],
     "granite.configuration": ["GraniteConfig"],
     "granite.modeling": [
         "GraniteDecoderLayer",

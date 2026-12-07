@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING
 from ...utils.lazy_import import _LazyModule
 
 import_structure = {
-    "tokenizer": ["GraniteMoeHybridTokenizer"],
     "configuration": ["GraniteMoeHybridConfig"],
     "modeling": [
         "GraniteMoeHybridDecoderLayer",
@@ -33,7 +32,6 @@ import_structure = {
 if TYPE_CHECKING:
     from .configuration import *
     from .modeling import *
-    from .tokenizer import *
 else:
     sys.modules[__name__] = _LazyModule(
         __name__,

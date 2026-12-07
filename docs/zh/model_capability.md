@@ -66,8 +66,6 @@
 |Qwen2.5-VL|✓|x|-|x|✓|✓|
 |Qwen3-VL|x|x|✓|x|✓|✓|
 
-> 说明：Granite 4（`granitemoehybrid`）当前仅支持 attention-only 配置，暂不支持 MoE 与 Mamba 层（`num_local_experts`、`num_experts_per_tok` 需为 0），配置不满足时会在初始化阶段直接报错。TP/SP/PP 为代码适配，尚未完成多卡验证；现有精度对齐结果基于重构前实现，重构后尚未重新验证。
-
 # 多硬件训练支持
 |模型|昆仑芯 P800|天数智芯天垓150|沐曦 C550|摩尔线程 S5000|
 |-|-|-|-|-|

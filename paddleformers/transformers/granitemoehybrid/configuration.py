@@ -26,7 +26,6 @@ class GraniteMoeHybridConfig(PretrainedConfig):
     """
 
     model_type = "granitemoehybrid"
-    tokenizer_class = "GPT2Tokenizer"
     attribute_map = {
         "layers_block_type": "layer_types",
     }
@@ -122,7 +121,6 @@ class GraniteMoeHybridConfig(PretrainedConfig):
         self.num_local_experts = num_local_experts
         self.num_experts_per_tok = num_experts_per_tok
         self.output_router_logits = output_router_logits
-        self.router_aux_loss_coef = router_aux_loss_coef
 
         # Mamba params (for architecture compatibility, unused in 350m-base)
         self.mamba_n_heads = mamba_n_heads
@@ -145,7 +143,6 @@ class GraniteMoeHybridConfig(PretrainedConfig):
         if num_local_experts:
             raise ValueError("GraniteMoeHybridForCausalLM does not support MoE configurations.")
         self.layer_types = layer_types
-        self.position_embedding_type = position_embedding_type
 
         # RoPE
         self.rope_theta = rope_theta
@@ -165,10 +162,12 @@ class GraniteMoeHybridConfig(PretrainedConfig):
             bos_token_id=bos_token_id,
             eos_token_id=eos_token_id,
             tie_word_embeddings=tie_word_embeddings,
-            position_embedding_type=position_embedding_type,
-            router_aux_loss_coef=router_aux_loss_coef,
             **kwargs,
         )
+        # The parent re-applies every LlmMetaConfig default, so restore the model values afterwards.
+        self.position_embedding_type = position_embedding_type
+        self.router_aux_loss_coef = router_aux_loss_coef
+        self._unsavable_keys.discard("position_embedding_type")
 
         standardize_rope_params(self, rope_theta=self.rope_theta)
         rope_config_validation(self)
