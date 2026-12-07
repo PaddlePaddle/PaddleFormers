@@ -48,14 +48,6 @@ def parallel_matmul(
     Returns:
         rst for matmul
     """
-    # A replicated single-device head needs no Fleet communication group.
-    # Avoid inspecting an uninitialized Fleet object during SOT capture.
-    if tensor_model_parallel_size <= 1 and not logit_weights.is_distributed:
-        logits = paddle.matmul(lm_output, logit_weights, transpose_y=transpose_y)
-        if bias is not None:
-            logits += bias
-        return logits
-
     if get_env_device() == "xpu":
         try:
             from paddle_xpu.layers.nn import parallel_matmul as xpu_parallel_matmul
@@ -74,11 +66,15 @@ def parallel_matmul(
         except ImportError:
             pass
 
-    is_fleet_init = True
+    is_fleet_init = False
     try:
-        hcg = fleet.get_hybrid_communicate_group()
-        model_parallel_group = hcg.get_model_parallel_group()
-        tensor_model_parallel_size = hcg.get_model_parallel_world_size()
+        # The public getter asserts when Fleet has no group, which SOT cannot trace.
+        # Check initialization without changing XPU dispatch or the effective TP degree.
+        if getattr(fleet.fleet, "_hcg", None) is not None:
+            hcg = fleet.get_hybrid_communicate_group()
+            model_parallel_group = hcg.get_model_parallel_group()
+            tensor_model_parallel_size = hcg.get_model_parallel_world_size()
+            is_fleet_init = True
     except:
         is_fleet_init = False
 
