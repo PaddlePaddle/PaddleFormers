@@ -44,7 +44,6 @@ class TelechatConfig(PretrainedConfig):
         apply_residual_connection_post_layernorm=False,
         max_sequence_length=None,
         ignored_index=-100,
-        pp_seg_method="layer:TelechatDecoderLayer",
         pad_token_id=3,
         bos_token_id=1,
         eos_token_id=2,
@@ -67,7 +66,6 @@ class TelechatConfig(PretrainedConfig):
         self.apply_residual_connection_post_layernorm = apply_residual_connection_post_layernorm
         self.max_sequence_length = max_sequence_length
         self.ignored_index = ignored_index
-        self.pp_seg_method = pp_seg_method
         super().__init__(
             pad_token_id=pad_token_id,
             bos_token_id=bos_token_id,
@@ -79,7 +77,7 @@ class TelechatConfig(PretrainedConfig):
         # Standard config fields in kwargs (e.g. num_attention_heads) are resolved by the
         # parent attribute_map mechanism, so the KV head default uses the final n_head.
         self.num_key_value_heads = self.n_head if num_key_value_heads is None else num_key_value_heads
-        self.register_unsavable_keys(["ignored_index", "max_sequence_length", "pp_seg_method"])
+        self.register_unsavable_keys(["ignored_index", "max_sequence_length"])
 
 
 __all__ = ["TelechatConfig"]

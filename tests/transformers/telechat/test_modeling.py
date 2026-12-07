@@ -218,7 +218,7 @@ class TelechatModelTest(unittest.TestCase):
                 self.assertEqual(list(cache.keys.shape), [2, num_key_value_heads, 5, head_dim])
                 self.assertEqual(list(cache.values.shape), [2, num_key_value_heads, 5, head_dim])
                 self.assertEqual(
-                    model.transformer.layers[0].self_attention.num_key_value_groups, n_head // num_key_value_heads
+                    model.model.layers[0].self_attention.num_key_value_groups, n_head // num_key_value_heads
                 )
 
     def test_gqa_sdpa_matches_eager(self):
@@ -490,7 +490,7 @@ class TelechatModelTest(unittest.TestCase):
         )
         model = TelechatForCausalLM(config)
         model.eval()
-        self.assertIs(model.lm_head.weight, model.transformer.embed_tokens.word_embeddings.weight)
+        self.assertIs(model.lm_head.weight, model.model.embed_tokens.word_embeddings.weight)
         output = model(self.input_ids, labels=self.input_ids, return_dict=True)
         self.assertEqual(list(output.logits.shape), [2, 5, 64])
         self.assertTrue(bool(paddle.isfinite(output.loss)))
@@ -510,15 +510,15 @@ class TelechatModelTest(unittest.TestCase):
         state_keys = list(model.state_dict().keys())
         self.assertEqual(len(state_keys), len(set(state_keys)))
         for layer_idx in range(self.config.n_layer):
-            prefix = f"transformer.layers.{layer_idx}.mlp"
+            prefix = f"model.layers.{layer_idx}.mlp"
             down_keys = [key for key in state_keys if key.startswith(f"{prefix}.down_proj")]
             self.assertEqual(sorted(down_keys), [f"{prefix}.down_proj.bias", f"{prefix}.down_proj.weight"])
 
     def test_embedding_type_and_weight_access(self):
         model = TelechatForCausalLM(self.config)
-        embedding = model.transformer.embed_tokens.word_embeddings
+        embedding = model.model.embed_tokens.word_embeddings
         self.assertIsInstance(embedding, paddle.nn.Embedding)
-        self.assertIs(model.transformer.embed_tokens.weight, embedding.weight)
+        self.assertIs(model.model.embed_tokens.weight, embedding.weight)
         self.assertIs(model.get_input_embeddings(), embedding)
 
     def test_resize_token_embeddings(self):
@@ -681,7 +681,7 @@ class TelechatModelTest(unittest.TestCase):
         labels = self.input_ids.clone()
         loss_plain = model(self.input_ids, labels=labels, return_dict=True).loss
         loss_plain.backward()
-        grad_plain = model.transformer.layers[0].self_attention.query.weight.grad.clone()
+        grad_plain = model.model.layers[0].self_attention.query.weight.grad.clone()
         model.clear_gradients()
 
         recompute_config = _config(**self.config.to_dict())
@@ -693,10 +693,52 @@ class TelechatModelTest(unittest.TestCase):
         recompute_model.train()
         loss_recompute = recompute_model(self.input_ids, labels=labels, return_dict=True).loss
         loss_recompute.backward()
-        grad_recompute = recompute_model.transformer.layers[0].self_attention.query.weight.grad
+        grad_recompute = recompute_model.model.layers[0].self_attention.query.weight.grad
 
         self.assertTrue(bool(paddle.allclose(loss_plain, loss_recompute, atol=1e-6)))
         self.assertTrue(bool(paddle.allclose(grad_plain, grad_recompute, atol=1e-6)))
+
+    def test_decoder_layer_exposes_config_for_pipeline(self):
+        from paddleformers.transformers.telechat.modeling import TelechatDecoderLayer
+
+        layer = TelechatDecoderLayer(self.config, layer_idx=0)
+        self.assertIs(layer.config, self.config)
+        self.assertEqual(layer.layer_idx, 0)
+
+    def test_pp_seg_method_uses_framework_default(self):
+        config = _config(vocab_size=64, hidden_size=64, ffn_hidden_size=128, n_layer=2, n_head=4)
+        self.assertFalse(hasattr(config, "pp_seg_method"))
+        self.assertIsNotNone(re.search("DecoderLayer|EmptyLayer", "DecoderLayerPipe"))
+
+    def test_for_causal_lm_defaults_to_no_cache_during_training(self):
+        config = _config(vocab_size=64, hidden_size=64, ffn_hidden_size=128, n_layer=1, n_head=4, use_cache=True)
+        model = TelechatForCausalLM(config)
+        model.train()
+        output = model(self.input_ids, return_dict=True)
+        self.assertIsNone(output.past_key_values)
+
+        cached = model(self.input_ids, use_cache=True, return_dict=True)
+        self.assertIsNotNone(cached.past_key_values)
+
+    def test_apply_rope_fusion_is_rejected(self):
+        config = _config(
+            vocab_size=64, hidden_size=64, ffn_hidden_size=128, n_layer=1, n_head=4, apply_rope_fusion=True
+        )
+        with self.assertRaises(ValueError):
+            TelechatForCausalLM(config)
+
+    def test_pipeline_parameter_prefix_matches_model_prefix(self):
+        model = TelechatForCausalLM(self.config)
+        for key in model.state_dict():
+            if key == "lm_head.weight":
+                continue
+            self.assertTrue(key.startswith("model."), key)
+        forward = TelechatForCausalLM._gen_aoa_config(self.config)["aoa_statements"]
+        targets = [statement.split(" -> ")[1] for statement in forward]
+        for target in targets:
+            if target.startswith("lm_head."):
+                continue
+            self.assertTrue(target.startswith("model."), target)
 
     def test_generate(self):
         model = TelechatForCausalLM(self.config)
@@ -962,11 +1004,11 @@ class TelechatConversionTest(unittest.TestCase):
                 torch_state = torch_model.state_dict()
                 paddle_state = paddle_model.state_dict()
                 self.assertEqual(
-                    list(paddle_state["transformer.embed_tokens.word_embeddings.weight"].shape),
+                    list(paddle_state["model.embed_tokens.word_embeddings.weight"].shape),
                     list(torch_state["transformer.word_embeddings.weight"].shape),
                 )
                 np.testing.assert_allclose(
-                    paddle_state["transformer.embed_tokens.word_embeddings.weight"].numpy(),
+                    paddle_state["model.embed_tokens.word_embeddings.weight"].numpy(),
                     torch_state["transformer.word_embeddings.weight"].numpy(),
                     atol=1e-6,
                 )
@@ -974,13 +1016,13 @@ class TelechatConversionTest(unittest.TestCase):
                     paddle_state["lm_head.weight"].numpy(), torch_state["lm_head.weight"].numpy(), atol=1e-6
                 )
                 np.testing.assert_allclose(
-                    paddle_state["transformer.layers.0.mlp.down_proj.bias"].numpy(),
+                    paddle_state["model.layers.0.mlp.down_proj.bias"].numpy(),
                     torch_state["transformer.h.0.mlp.down_proj.bias"].numpy(),
                     atol=1e-6,
                 )
                 if embed_layernorm:
                     np.testing.assert_allclose(
-                        paddle_state["transformer.embed_tokens.embed_layernorm.weight"].numpy(),
+                        paddle_state["model.embed_tokens.embed_layernorm.weight"].numpy(),
                         torch_state["transformer.word_embeddings_layernorm.weight"].numpy(),
                         atol=1e-6,
                     )

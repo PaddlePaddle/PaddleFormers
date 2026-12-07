@@ -140,6 +140,8 @@ class TelechatAttention(nn.Layer):
         super().__init__()
         self.config = config
         self.layer_idx = layer_idx
+        if config.get("apply_rope_fusion", False):
+            raise ValueError("TeleChat does not support apply_rope_fusion=True")
         self.head_dim = config.hidden_size // config.n_head
         if self.head_dim * config.n_head != config.hidden_size:
             raise ValueError("hidden_size must be divisible by n_head")
@@ -253,6 +255,8 @@ class TelechatMLP(MLP):
 class TelechatDecoderLayer(nn.Layer):
     def __init__(self, config: TelechatConfig, layer_idx: int):
         super().__init__()
+        self.config = config
+        self.layer_idx = layer_idx
         self.self_attention = TelechatAttention(config, layer_idx)
         self.mlp = TelechatMLP(config)
         self.input_layernorm = GeneralNorm.create(
@@ -310,7 +314,7 @@ class TelechatDecoderLayer(nn.Layer):
 
 class TelechatPretrainedModel(PretrainedModel):
     config_class = TelechatConfig
-    base_model_prefix = "transformer"
+    base_model_prefix = "model"
     _no_split_modules = ["TelechatDecoderLayer"]
     transpose_weight_keys = ["query", "key_value", "dense", "gate_proj", "up_proj", "down_proj"]
 
@@ -341,7 +345,7 @@ class TelechatPretrainedModel(PretrainedModel):
 
     @classmethod
     def _gen_aoa_config(cls, config: TelechatConfig):
-        prefix = "" if cls == cls.base_model_class else "transformer."
+        prefix = "" if cls == cls.base_model_class else "model."
         statements = [
             f"transformer.word_embeddings.weight -> {prefix}embed_tokens.word_embeddings.weight",
             f"transformer.ln_f.weight -> {prefix}norm.weight",
@@ -376,7 +380,7 @@ class TelechatPretrainedModel(PretrainedModel):
 
     @classmethod
     def _gen_inv_aoa_config(cls, config: TelechatConfig):
-        prefix = "" if cls == cls.base_model_class else "transformer."
+        prefix = "" if cls == cls.base_model_class else "model."
         statements = [
             f"{prefix}embed_tokens.word_embeddings.weight -> transformer.word_embeddings.weight",
             f"{prefix}norm.weight -> transformer.ln_f.weight",
@@ -566,6 +570,7 @@ class TelechatModel(TelechatPretrainedModel):
             position_embeddings,
             past_key_values,
             use_cache,
+            use_reentrant=self.config.recompute_use_reentrant,
         )
 
 
@@ -574,16 +579,16 @@ class TelechatForCausalLM(TelechatPretrainedModel):
 
     def __init__(self, config: TelechatConfig):
         super().__init__(config)
-        self.transformer = TelechatModel(config)
+        self.model = TelechatModel(config)
         self.lm_head = GeneralLMHead(config)
         self.criterion = CriterionLayer(config)
         self.tie_weights()
 
     def get_input_embeddings(self):
-        return self.transformer.get_input_embeddings()
+        return self.model.get_input_embeddings()
 
     def set_input_embeddings(self, value):
-        self.transformer.set_input_embeddings(value)
+        self.model.set_input_embeddings(value)
 
     def get_output_embeddings(self):
         return self.lm_head
@@ -600,7 +605,7 @@ class TelechatForCausalLM(TelechatPretrainedModel):
         inputs_embeds: Optional[paddle.Tensor] = None,
         labels: Optional[paddle.Tensor] = None,
         loss_mask: Optional[paddle.Tensor] = None,
-        use_cache: Optional[bool] = None,
+        use_cache: bool = False,
         past_key_values: Optional[Cache] = None,
         output_hidden_states: Optional[bool] = None,
         return_dict: Optional[bool] = None,
@@ -612,7 +617,7 @@ class TelechatForCausalLM(TelechatPretrainedModel):
             attention_mask = paddle.cast(attention_mask, paddle.bool)
         return_dict = self.config.use_return_dict if return_dict is None else return_dict
 
-        outputs = self.transformer(
+        outputs = self.model(
             input_ids=input_ids,
             attention_mask=attention_mask,
             position_ids=position_ids,
