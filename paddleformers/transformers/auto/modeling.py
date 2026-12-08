@@ -91,6 +91,7 @@ MAPPING_NAMES = OrderedDict(
         ("DeepseekV4", "deepseek_v4"),
         ("GptOss", "gpt_oss"),
         ("MiniCPM3", "minicpm3"),
+        ("SmolLM3", "smollm3"),
         ("SeedOss", "seed_oss"),
         ("Cohere", "cohere"),
         ("Granite", "granite"),
@@ -247,7 +248,7 @@ class _BaseAutoModelClass:
             # Try to get model class from config class
             if not isinstance(config, PretrainedConfig) and pretrained_model_name_or_path is not None:
                 config = AutoConfig.from_pretrained(pretrained_model_name_or_path)
-            if type(config) in MODEL_MAPPING.keys():
+            if type(config) in MODEL_MAPPING:
                 model_class = MODEL_MAPPING[type(config)]
                 if not isinstance(model_class, (list, tuple)):
                     return model_class

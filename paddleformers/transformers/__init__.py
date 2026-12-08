@@ -198,6 +198,15 @@ import_structure = {
     "paddleocr_vl.processor": ["PaddleOCRVLProcessor"],
     "gpt_oss.configuration": ["GptOssConfig"],
     "gpt_oss.modeling": ["GptOssModel", "GptOssForCausalLM", "GptOssForCausalLMPipe"],
+    "smollm3.configuration": ["SmolLM3Config"],
+    "smollm3.modeling": [
+        "SmolLM3Attention",
+        "SmolLM3DecoderLayer",
+        "SmolLM3PretrainedModel",
+        "SmolLM3Model",
+        "SmolLM3ForCausalLM",
+        "SmolLM3ForCausalLMPipe",
+    ],
     "minicpm3.configuration": ["MiniCPM3Config"],
     "minicpm3.modeling": [
         "MiniCPMDecoderLayer",
@@ -447,6 +456,7 @@ import_structure = {
     "qwen3_next": [],
     "cohere": [],
     "minicpm3": [],
+    "smollm3": [],
     "glm4_moe.configuration": ["Glm4MoeConfig"],
     "whisper.processor": ["WhisperFeatureExtractor"],
     "glm4_moe": ["Glm4MoeForCausalLMPipe", "Glm4MoeModel", "Glm4MoeForCausalLM", "Glm4MoeForCausalLMDeprecated"],
@@ -694,6 +704,7 @@ if TYPE_CHECKING:
     from .qwen3_vl_moe import *
     from .seed_oss import *
     from .shieldgemma2 import *
+    from .smollm3 import *
     from .stablelm import *
 else:
     sys.modules[__name__] = _LazyModule(
