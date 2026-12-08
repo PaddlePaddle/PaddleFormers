@@ -176,6 +176,9 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>Mistral-Small-3.1</td>
       <td>mistralai/Mistral-Small-3.1-24B-Instruct-2503</td>
       <td>mistral3</td>
+      <td>FastVLM</td>
+      <td>KamilaMila/FastVLM-0.5B（Transformers 原生格式）</td>
+      <td>fast_vlm</td>
     </tr>
     <tr>
       <td>LFM2-VL</td>
@@ -224,6 +227,8 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     </tr>
   </tbody>
 </table>
+
+
 
 * 更多关于模型训练能力的支持细节，请参考：[PaddleFormers 模型能力矩阵](./docs/zh/model_capability.md)
 * 带有🏛️标签的模型是 PaddleFormers 官方维护的模型
