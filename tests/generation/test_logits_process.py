@@ -76,6 +76,32 @@ class LogitsProcessorTest(unittest.TestCase):
         scores_before_min_length = min_dist_processor(input_ids, scores)
         self.assertFalse((scores_before_min_length == paddle.finfo(scores.dtype).min).any())
 
+    def test_min_length_dist_processor_multiple_eos(self):
+        vocab_size = 20
+        batch_size = 4
+        eos_token_id = [0, 3]
+
+        min_dist_processor = MinLengthLogitsProcessor(min_length=10, eos_token_id=eos_token_id)
+
+        # every eos id is suppressed before min_length
+        input_ids = ids_tensor((batch_size, 5), vocab_size=20)
+        scores = self._get_uniform_logits(batch_size, vocab_size)
+        scores_before_min_length = min_dist_processor(input_ids, scores)
+        for token_id in eos_token_id:
+            self.assertListEqual(
+                scores_before_min_length[:, token_id].tolist(), batch_size * [paddle.finfo(scores.dtype).min]
+            )
+        self.assertEqual(int((scores_before_min_length == paddle.finfo(scores.dtype).min).sum()), 2 * batch_size)
+
+        # and none of them after it
+        input_ids = ids_tensor((batch_size, 15), vocab_size=20)
+        scores = self._get_uniform_logits(batch_size, vocab_size)
+        scores_after_min_length = min_dist_processor(input_ids, scores)
+        self.assertFalse((scores_after_min_length == paddle.finfo(scores.dtype).min).any())
+
+        with self.assertRaises(ValueError):
+            MinLengthLogitsProcessor(min_length=10, eos_token_id=[0, -1])
+
     def test_temperature_dist_warper(self):
         input_ids = None
         length = 20

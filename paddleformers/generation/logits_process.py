@@ -66,23 +66,35 @@ class MinLengthLogitsProcessor(LogitsProcessor):
 
     Args:
         min_length (int): The minimum length of generation sequence.
-        eos_token_id (int): The id of the `end-of-sequence` token.
+        eos_token_id (int|List[int]): The id of the `end-of-sequence` token. Optionally, use a list to set
+            multiple `end-of-sequence` tokens, all of which are suppressed until `min_length` is reached.
     """
 
     def __init__(self, min_length: int, eos_token_id: Union[int, List[int]]):
         if min_length < 0 and not in_declarative_mode():
             raise ValueError("`min_length` should be a positive integer, but get {}".format(min_length))
 
-        if not isinstance(eos_token_id, int) or eos_token_id < 0:
-            raise ValueError("`eos_token_id` should be a positive integer, but get {}".format(eos_token_id))
+        eos_token_ids = [eos_token_id] if isinstance(eos_token_id, (int, np.integer)) else eos_token_id
+        if (
+            not isinstance(eos_token_ids, (list, tuple))
+            or len(eos_token_ids) == 0
+            or any(not isinstance(i, (int, np.integer)) or i < 0 for i in eos_token_ids)
+        ):
+            raise ValueError(
+                "`eos_token_id` should be a positive integer or a list of positive integers, but get {}".format(
+                    eos_token_id
+                )
+            )
 
         self.min_length = min_length
         self.eos_token_id = eos_token_id
+        self.eos_token_ids = [int(i) for i in eos_token_ids]
 
     def __call__(self, input_ids: paddle.Tensor, logits: paddle.Tensor):
         cur_len = input_ids.shape[-1]
         if cur_len < self.min_length:
-            logits[:, self.eos_token_id] = paddle.finfo(logits.dtype).min
+            for eos_token_id in self.eos_token_ids:
+                logits[:, eos_token_id] = paddle.finfo(logits.dtype).min
         return logits
 
 
