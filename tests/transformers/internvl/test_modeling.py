@@ -791,6 +791,178 @@ class InternVLModelTest(unittest.TestCase):
             reloaded = AutoModel.from_pretrained(tmpdir, load_checkpoint_format="")
         self.assertIsInstance(reloaded, InternVLChatModel)
 
+    def get_multi_token_config(self):
+        # 56x56 tiles: 4x4 patches, 4 visual tokens per tile after pixel shuffle.
+        config = self.get_qwen2_config()
+        vision_config = config.vision_config.to_dict()
+        vision_config["image_size"] = 56
+        return InternVLChatConfig(
+            vision_config=vision_config,
+            llm_config=config.llm_config.to_dict(),
+            force_image_size=56,
+            downsample_ratio=0.5,
+            ps_version="v2",
+            img_context_token_id=151,
+        )
+
+    def test_pixel_shuffle_token_order(self):
+        model = InternVLChatModel(self.get_multi_token_config()).eval()
+        x = paddle.arange(4 * 4 * 2, dtype="float32").reshape([1, 4, 4, 2])
+        source = x.numpy()[0]
+        for ps_version in ("v2", "v1"):
+            model.ps_version = ps_version
+            actual = model.pixel_shuffle(x, scale_factor=0.5).numpy()[0]
+            self.assertEqual(actual.shape, (2, 2, 8))
+            for row in range(2):
+                for col in range(2):
+                    # Each output token stacks one 2x2 block of patches; v1 keeps the two block axes swapped.
+                    expected = [source[2 * row + i, 2 * col + j] for i in range(2) for j in range(2)]
+                    token = actual[row, col] if ps_version == "v2" else actual[col, row]
+                    self.assertEqual(token.tolist(), [value for patch in expected for value in patch.tolist()])
+
+    def test_merge_visual_embeds_fills_context_tokens_in_order(self):
+        model = InternVLChatModel(self.get_multi_token_config()).eval()
+        self.assertEqual(model.num_image_token, 4)
+        # Sample 0 holds two tiles, sample 1 one tile and padding.
+        input_ids = paddle.to_tensor(
+            [[10] + [151] * 8 + [11, 12], [13] + [151] * 4 + [14] + [1] * 5],
+            dtype="int64",
+        )
+        vit_embeds = paddle.arange(3 * 4 * 16, dtype="float32").reshape([3, 4, 16]) + 1.0
+        merged = model._merge_visual_embeds(input_ids, paddle.zeros([2, 11, 16]), vit_embeds).numpy()
+        rows = vit_embeds.reshape([12, 16]).numpy()
+        context_positions = [(0, position) for position in range(1, 9)] + [(1, position) for position in range(1, 5)]
+        for row, (sample, position) in zip(rows, context_positions):
+            self.assertEqual(merged[sample, position].tolist(), row.tolist())
+        merged[tuple(zip(*context_positions))] = 0.0
+        self.assertEqual(float(abs(merged).max()), 0.0)
+
+    def test_batch_with_different_tile_counts_matches_per_sample_forward(self):
+        paddle.seed(7)
+        model = InternVLChatModel(self.get_multi_token_config()).eval()
+        pixel_values = paddle.randn([3, 3, 56, 56])
+        first_ids = [10] + [151] * 8 + [11, 12]
+        second_ids = [13] + [151] * 4 + [14]
+        padding = len(first_ids) - len(second_ids)
+        input_ids = paddle.to_tensor([first_ids, second_ids + [1] * padding], dtype="int64")
+        attention_mask = paddle.to_tensor([[1] * len(first_ids), [1] * len(second_ids) + [0] * padding], dtype="int64")
+        with paddle.no_grad():
+            batch_logits = model(
+                input_ids=input_ids, attention_mask=attention_mask, pixel_values=pixel_values, use_cache=False
+            ).logits
+            first_logits = model(
+                input_ids=paddle.to_tensor([first_ids], dtype="int64"), pixel_values=pixel_values[:2], use_cache=False
+            ).logits
+            second_logits = model(
+                input_ids=paddle.to_tensor([second_ids], dtype="int64"), pixel_values=pixel_values[2:], use_cache=False
+            ).logits
+            # The comparison only means something if a sample given another sample's tile comes out differently.
+            swapped_logits = model(
+                input_ids=paddle.to_tensor([second_ids], dtype="int64"), pixel_values=pixel_values[:1], use_cache=False
+            ).logits
+        paddle.testing.assert_close(batch_logits[0:1], first_logits, atol=1e-5, rtol=1e-5)
+        paddle.testing.assert_close(batch_logits[1:2, : len(second_ids)], second_logits, atol=1e-5, rtol=1e-5)
+        self.assertGreater(float((swapped_logits - second_logits).abs().max()), 1e-3)
+
+    def test_visual_features_are_expanded_per_sample_for_generation(self):
+        model = InternVLChatModel(self.get_multi_token_config()).eval()
+        input_ids = paddle.to_tensor(
+            [[10] + [151] * 8 + [11, 12], [13] + [151] * 4 + [14] + [1] * 5],
+            dtype="int64",
+        )
+        visual_features = paddle.arange(3, dtype="float32").reshape([3, 1, 1]).expand([3, 4, 16])
+        expanded = model._expand_visual_features_for_generation(visual_features, input_ids, expand_size=2)
+        # `input_ids` are repeated per sample ([s0, s0, s1, s1]); the tiles have to follow the same order.
+        self.assertEqual(expanded[:, 0, 0].numpy().tolist(), [0.0, 1.0, 0.0, 1.0, 2.0, 2.0])
+        with paddle.no_grad():
+            output_ids, _ = model.generate(
+                input_ids=input_ids,
+                attention_mask=(input_ids != 1).astype("int64"),
+                pixel_values=paddle.randn([3, 3, 56, 56]),
+                max_new_tokens=2,
+                num_beams=2,
+            )
+        self.assertEqual(list(output_ids.shape), [2, 2])
+
+    def test_image_flags_all_zero_is_text_only(self):
+        # Upstream feeds a text-only sample as a dummy image with `image_flags` 0 and no <IMG_CONTEXT> token.
+        model = InternVLChatModel(self.get_qwen2_config()).eval()
+        input_ids = paddle.to_tensor([[10, 11, 12, 13]], dtype="int64")
+        dummy = {"pixel_values": paddle.zeros([1, 3, 28, 28]), "image_flags": paddle.zeros([1, 1], dtype="int64")}
+        with paddle.no_grad():
+            expected = model(input_ids=input_ids, use_cache=False).logits
+            actual = model(input_ids=input_ids, use_cache=False, **dummy).logits
+            expected_ids, _ = model.generate(input_ids=input_ids, max_new_tokens=2)
+            for generate_kwargs in ({}, {"num_beams": 2}):
+                output_ids, _ = model.generate(input_ids=input_ids, max_new_tokens=2, **dummy, **generate_kwargs)
+                self.assertEqual(list(output_ids.shape), [1, 2])
+            actual_ids, _ = model.generate(input_ids=input_ids, max_new_tokens=2, **dummy)
+            # An image that is kept still needs its <IMG_CONTEXT> tokens.
+            with self.assertRaisesRegex(ValueError, "No <IMG_CONTEXT> token"):
+                model(input_ids=input_ids, pixel_values=dummy["pixel_values"], use_cache=False)
+        paddle.testing.assert_close(actual, expected)
+        self.assertEqual(actual_ids.tolist(), expected_ids.tolist())
+
+    def test_vision_model_save_load(self):
+        # The vision tower is exported on its own, so it has to round-trip in both checkpoint formats.
+        paddle.seed(11)
+        model = InternVisionModel(self.get_config().vision_config).eval()
+        pixel_values = paddle.randn([1, 3, 28, 28])
+        with paddle.no_grad():
+            expected = model(pixel_values=pixel_values).last_hidden_state
+        for checkpoint_format in ("flex_checkpoint", ""):
+            with self.subTest(checkpoint_format=checkpoint_format), tempfile.TemporaryDirectory() as tmpdir:
+                model.save_pretrained(tmpdir, save_checkpoint_format=checkpoint_format)
+                reloaded = InternVisionModel.from_pretrained(tmpdir, load_checkpoint_format=checkpoint_format).eval()
+                with paddle.no_grad():
+                    actual = reloaded(pixel_values=pixel_values).last_hidden_state
+                paddle.testing.assert_close(actual, expected, atol=1e-6, rtol=1e-6)
+
+    def test_generation_eos_is_read_from_tokenizer_files(self):
+        # InternVL3: `llm_config.eos_token_id` is <|endoftext|>, but a chat turn ends with the tokenizer's eos.
+        model = InternVLChatModel(self.get_qwen2_config()).eval()
+        self.assertEqual(model.generation_config.eos_token_id, 2)
+        tokenizer_config = {
+            "eos_token": "<|im_end|>",
+            "added_tokens_decoder": {"150": {"content": "<|im_end|>"}, "151": {"content": "<IMG_CONTEXT>"}},
+        }
+        for checkpoint_format in ("flex_checkpoint", ""):
+            with self.subTest(checkpoint_format=checkpoint_format), tempfile.TemporaryDirectory() as tmpdir:
+                model.save_pretrained(tmpdir, save_checkpoint_format=checkpoint_format)
+                with open(os.path.join(tmpdir, "tokenizer_config.json"), "w", encoding="utf-8") as tokenizer_file:
+                    json.dump(tokenizer_config, tokenizer_file)
+                reloaded = InternVLChatModel.from_pretrained(tmpdir, load_checkpoint_format=checkpoint_format).eval()
+                self.assertEqual(reloaded.generation_config.eos_token_id, 150)
+                self.assertEqual(reloaded.config.eos_token_id, 2)
+                with paddle.no_grad():
+                    reloaded.generate(**self.get_inputs(), max_new_tokens=2)
+                # `generate` must not fall back to the eos of the model config.
+                self.assertEqual(reloaded.generation_config.eos_token_id, 150)
+                # Saved with the model: reloading without tokenizer files keeps it.
+                with tempfile.TemporaryDirectory() as resaved_dir:
+                    reloaded.save_pretrained(resaved_dir, save_checkpoint_format=checkpoint_format)
+                    resaved = InternVLChatModel.from_pretrained(resaved_dir, load_checkpoint_format=checkpoint_format)
+                self.assertEqual(resaved.generation_config.eos_token_id, 150)
+
+    def test_generation_eos_in_generation_config_wins_over_tokenizer_files(self):
+        model = InternVLChatModel(self.get_qwen2_config()).eval()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model.save_pretrained(tmpdir)
+            with open(os.path.join(tmpdir, "tokenizer_config.json"), "w", encoding="utf-8") as tokenizer_file:
+                json.dump({"eos_token": "<|im_end|>", "added_tokens_decoder": {"150": "<|im_end|>"}}, tokenizer_file)
+            with open(os.path.join(tmpdir, "generation_config.json"), "w", encoding="utf-8") as generation_file:
+                json.dump({"eos_token_id": 7}, generation_file)
+            reloaded = InternVLChatModel.from_pretrained(tmpdir)
+        self.assertEqual(reloaded.generation_config.eos_token_id, 7)
+
+    def test_generation_eos_unchanged_without_tokenizer_files(self):
+        model = InternVLChatModel(self.get_qwen2_config()).eval()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model.save_pretrained(tmpdir)
+            reloaded = InternVLChatModel.from_pretrained(tmpdir)
+        self.assertEqual(reloaded.generation_config.eos_token_id, 2)
+        self.assertTrue(reloaded.generation_config._from_model_config)
+
 
 if __name__ == "__main__":
     unittest.main()

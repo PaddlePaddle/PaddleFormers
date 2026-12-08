@@ -47,37 +47,64 @@ __all__ = ["InternVisionModel", "InternVLChatModel", "InternVLChatForConditional
 IMG_CONTEXT_TOKEN = "<IMG_CONTEXT>"
 
 
+def _read_checkpoint_json(pretrained_model_name_or_path, filename, cache_dir=None, subfolder=None, download_hub=None):
+    """Load a JSON file stored next to the weights; returns None when the file is missing or unreadable."""
+    try:
+        resolved_file = resolve_file_path(
+            pretrained_model_name_or_path,
+            filename,
+            subfolder,
+            cache_dir=cache_dir,
+            download_hub=download_hub,
+            force_return=True,
+        )
+    except Exception:
+        resolved_file = None
+    if resolved_file is None:
+        return None
+    with open(resolved_file, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _read_added_token_id(token, pretrained_model_name_or_path, **file_kwargs):
+    """Look up the id of an added token in `tokenizer_config.json`, then in `added_tokens.json`."""
+    tokenizer_config = _read_checkpoint_json(pretrained_model_name_or_path, "tokenizer_config.json", **file_kwargs)
+    for token_id, added_token in ((tokenizer_config or {}).get("added_tokens_decoder") or {}).items():
+        if (added_token.get("content") if isinstance(added_token, dict) else added_token) == token:
+            return int(token_id)
+    added_tokens = _read_checkpoint_json(pretrained_model_name_or_path, "added_tokens.json", **file_kwargs)
+    token_id = (added_tokens or {}).get(token)
+    return int(token_id) if token_id is not None else None
+
+
 def _read_img_context_token_id(pretrained_model_name_or_path, cache_dir=None, subfolder=None, download_hub=None):
     """Read the `<IMG_CONTEXT>` token id from the tokenizer files stored next to the weights.
 
     The id depends on the tokenizer (151667 for the Qwen2.5 based InternVL3-1B, 151671 for the Qwen3 based
     InternVL3.5) and the HF checkpoints do not store it in `config.json`. Returns None when it cannot be found.
     """
-    for filename in ("tokenizer_config.json", "added_tokens.json"):
-        try:
-            resolved_file = resolve_file_path(
-                pretrained_model_name_or_path,
-                filename,
-                subfolder,
-                cache_dir=cache_dir,
-                download_hub=download_hub,
-                force_return=True,
-            )
-        except Exception:
-            resolved_file = None
-        if resolved_file is None:
-            continue
-        with open(resolved_file, encoding="utf-8") as f:
-            content = json.load(f)
-        if filename == "added_tokens.json":
-            token_id = content.get(IMG_CONTEXT_TOKEN)
-            if token_id is not None:
-                return int(token_id)
-            continue
-        for token_id, token in (content.get("added_tokens_decoder") or {}).items():
-            if (token.get("content") if isinstance(token, dict) else token) == IMG_CONTEXT_TOKEN:
-                return int(token_id)
-    return None
+    return _read_added_token_id(
+        IMG_CONTEXT_TOKEN,
+        pretrained_model_name_or_path,
+        cache_dir=cache_dir,
+        subfolder=subfolder,
+        download_hub=download_hub,
+    )
+
+
+def _read_tokenizer_eos_token_id(pretrained_model_name_or_path, cache_dir=None, subfolder=None, download_hub=None):
+    """Read the id of the tokenizer's `eos_token` (`<|im_end|>`, the token that ends a chat turn).
+
+    Returns None when the tokenizer files do not define it as an added token.
+    """
+    file_kwargs = {"cache_dir": cache_dir, "subfolder": subfolder, "download_hub": download_hub}
+    tokenizer_config = _read_checkpoint_json(pretrained_model_name_or_path, "tokenizer_config.json", **file_kwargs)
+    eos_token = (tokenizer_config or {}).get("eos_token")
+    if isinstance(eos_token, dict):
+        eos_token = eos_token.get("content")
+    if not isinstance(eos_token, str):
+        return None
+    return _read_added_token_id(eos_token, pretrained_model_name_or_path, **file_kwargs)
 
 
 class DropPath(nn.Layer):
@@ -261,10 +288,44 @@ class InternVisionEncoder(nn.Layer):
         return BaseModelOutput(last_hidden_state=hidden_states, hidden_states=encoder_states)
 
 
+def _get_vision_tower_aoa_statements(prefix=""):
+    """HF <-> Paddle key rules of the InternViT tower. Every statement keeps the key name, so the list is its own
+    inverse. `prefix` is `vision_model.` inside `InternVLChatModel` and empty for a standalone `InternVisionModel`."""
+    statements = [
+        "embeddings.class_embedding -> embeddings.class_embedding",
+        "embeddings.position_embedding -> embeddings.position_embedding",
+        "embeddings.patch_embedding.weight -> embeddings.patch_embedding.weight",
+        "embeddings.patch_embedding.bias -> embeddings.patch_embedding.bias",
+        "encoder.layers.$LAYER_ID.attn.qkv.weight^T -> encoder.layers.$LAYER_ID.attn.qkv.weight",
+        "encoder.layers.$LAYER_ID.attn.qkv.bias -> encoder.layers.$LAYER_ID.attn.qkv.bias",
+        "encoder.layers.$LAYER_ID.attn.proj.weight^T -> encoder.layers.$LAYER_ID.attn.proj.weight",
+        "encoder.layers.$LAYER_ID.attn.proj.bias -> encoder.layers.$LAYER_ID.attn.proj.bias",
+        "encoder.layers.$LAYER_ID.mlp.fc1.weight^T -> encoder.layers.$LAYER_ID.mlp.fc1.weight",
+        "encoder.layers.$LAYER_ID.mlp.fc1.bias -> encoder.layers.$LAYER_ID.mlp.fc1.bias",
+        "encoder.layers.$LAYER_ID.mlp.fc2.weight^T -> encoder.layers.$LAYER_ID.mlp.fc2.weight",
+        "encoder.layers.$LAYER_ID.mlp.fc2.bias -> encoder.layers.$LAYER_ID.mlp.fc2.bias",
+        "encoder.layers.$LAYER_ID.norm1.weight -> encoder.layers.$LAYER_ID.norm1.weight",
+        "encoder.layers.$LAYER_ID.norm1.bias -> encoder.layers.$LAYER_ID.norm1.bias",
+        "encoder.layers.$LAYER_ID.norm2.weight -> encoder.layers.$LAYER_ID.norm2.weight",
+        "encoder.layers.$LAYER_ID.norm2.bias -> encoder.layers.$LAYER_ID.norm2.bias",
+        "encoder.layers.$LAYER_ID.ls1 -> encoder.layers.$LAYER_ID.ls1",
+        "encoder.layers.$LAYER_ID.ls2 -> encoder.layers.$LAYER_ID.ls2",
+    ]
+    return [" -> ".join(prefix + key for key in statement.split(" -> ")) for statement in statements]
+
+
 class InternVisionPretrainedModel(PretrainedModel):
     config_class = InternVisionConfig
     base_model_prefix = "vision_model"
     transpose_weight_keys = ["qkv", "proj", "fc1", "fc2"]
+
+    @classmethod
+    def _gen_aoa_config(cls, config: InternVisionConfig):
+        return {"aoa_statements": _get_vision_tower_aoa_statements()}
+
+    @classmethod
+    def _gen_inv_aoa_config(cls, config: InternVisionConfig):
+        return {"aoa_statements": _get_vision_tower_aoa_statements()}
 
 
 class InternVisionModel(InternVisionPretrainedModel):
@@ -423,25 +484,7 @@ class InternVLChatPretrainedModel(PretrainedModel):
     @classmethod
     def _get_vision_aoa_statements(cls):
         # Every statement keeps the key name, so the list is its own inverse.
-        return [
-            "vision_model.embeddings.class_embedding -> vision_model.embeddings.class_embedding",
-            "vision_model.embeddings.position_embedding -> vision_model.embeddings.position_embedding",
-            "vision_model.embeddings.patch_embedding.weight -> vision_model.embeddings.patch_embedding.weight",
-            "vision_model.embeddings.patch_embedding.bias -> vision_model.embeddings.patch_embedding.bias",
-            "vision_model.encoder.layers.$LAYER_ID.attn.qkv.weight^T -> vision_model.encoder.layers.$LAYER_ID.attn.qkv.weight",
-            "vision_model.encoder.layers.$LAYER_ID.attn.qkv.bias -> vision_model.encoder.layers.$LAYER_ID.attn.qkv.bias",
-            "vision_model.encoder.layers.$LAYER_ID.attn.proj.weight^T -> vision_model.encoder.layers.$LAYER_ID.attn.proj.weight",
-            "vision_model.encoder.layers.$LAYER_ID.attn.proj.bias -> vision_model.encoder.layers.$LAYER_ID.attn.proj.bias",
-            "vision_model.encoder.layers.$LAYER_ID.mlp.fc1.weight^T -> vision_model.encoder.layers.$LAYER_ID.mlp.fc1.weight",
-            "vision_model.encoder.layers.$LAYER_ID.mlp.fc1.bias -> vision_model.encoder.layers.$LAYER_ID.mlp.fc1.bias",
-            "vision_model.encoder.layers.$LAYER_ID.mlp.fc2.weight^T -> vision_model.encoder.layers.$LAYER_ID.mlp.fc2.weight",
-            "vision_model.encoder.layers.$LAYER_ID.mlp.fc2.bias -> vision_model.encoder.layers.$LAYER_ID.mlp.fc2.bias",
-            "vision_model.encoder.layers.$LAYER_ID.norm1.weight -> vision_model.encoder.layers.$LAYER_ID.norm1.weight",
-            "vision_model.encoder.layers.$LAYER_ID.norm1.bias -> vision_model.encoder.layers.$LAYER_ID.norm1.bias",
-            "vision_model.encoder.layers.$LAYER_ID.norm2.weight -> vision_model.encoder.layers.$LAYER_ID.norm2.weight",
-            "vision_model.encoder.layers.$LAYER_ID.norm2.bias -> vision_model.encoder.layers.$LAYER_ID.norm2.bias",
-            "vision_model.encoder.layers.$LAYER_ID.ls1 -> vision_model.encoder.layers.$LAYER_ID.ls1",
-            "vision_model.encoder.layers.$LAYER_ID.ls2 -> vision_model.encoder.layers.$LAYER_ID.ls2",
+        return _get_vision_tower_aoa_statements("vision_model.") + [
             "mlp1.0.weight -> mlp1.0.weight",
             "mlp1.0.bias -> mlp1.0.bias",
             "mlp1.1.weight^T -> mlp1.1.weight",
@@ -503,6 +546,23 @@ class InternVLChatModel(InternVLChatPretrainedModel):
                     f"Cannot find the {IMG_CONTEXT_TOKEN} token in the tokenizer files of "
                     f"{pretrained_model_name_or_path}; set `model.img_context_token_id` before passing images."
                 )
+        # The InternVL3 checkpoints only carry the language model's `<|endoftext|>` as `eos_token_id`, while a chat
+        # turn ends with the tokenizer's eos `<|im_end|>`; the official `chat()` passes that token to `generate`.
+        # Do the same by default. An `eos_token_id` that `generation_config.json` sets on purpose (not one derived
+        # from the model config) wins; it is read here because the default flex_checkpoint loading path does not
+        # load that file.
+        generation_config = getattr(model, "generation_config", None)
+        if generation_config is not None:
+            saved_generation_config = (
+                _read_checkpoint_json(pretrained_model_name_or_path, "generation_config.json", **file_kwargs) or {}
+            )
+            eos_token_id = saved_generation_config.get("eos_token_id")
+            if eos_token_id is None or saved_generation_config.get("_from_model_config", False):
+                eos_token_id = _read_tokenizer_eos_token_id(pretrained_model_name_or_path, **file_kwargs)
+            if eos_token_id is not None and eos_token_id != generation_config.eos_token_id:
+                generation_config.eos_token_id = eos_token_id
+                # `generate` rebuilds a generation config that is still flagged as derived from `config`.
+                generation_config._from_model_config = False
         return model
 
     @property
@@ -575,6 +635,9 @@ class InternVLChatModel(InternVLChatPretrainedModel):
         flat_input_ids = input_ids.reshape([batch_size * seq_len])
         selected = paddle.nonzero(flat_input_ids == self._require_img_context_token_id()).flatten()
         vit_embeds = vit_embeds.reshape([-1, hidden_size]).astype(flat_embeds.dtype)
+        if selected.shape[0] == 0 and vit_embeds.shape[0] == 0:
+            # Text-only batch: upstream passes dummy images with `image_flags` 0, which leaves no visual feature.
+            return input_embeds
         if selected.shape[0] == 0:
             raise ValueError("No <IMG_CONTEXT> token found in input_ids.")
         if selected.shape[0] != vit_embeds.shape[0]:
