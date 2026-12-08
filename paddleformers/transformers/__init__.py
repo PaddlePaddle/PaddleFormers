@@ -440,6 +440,21 @@ import_structure = {
     "qwen3_vl": [],
     "qwen3_5": [],
     "qwen3_vl_moe": [],
+    "pixtral.configuration": ["PixtralVisionConfig"],
+    "pixtral.image_processor": ["PixtralImageProcessor"],
+    "pixtral.modeling": [
+        "PixtralVisionModel",
+        "PixtralPretrainedModel",
+    ],
+    "pixtral.processor": ["PixtralProcessor"],
+    "pixtral": [],
+    "mistral3.configuration": ["Mistral3Config"],
+    "mistral3.modeling": [
+        "Mistral3Model",
+        "Mistral3ForConditionalGeneration",
+        "Mistral3PretrainedModel",
+    ],
+    "mistral3": [],
     "molmo": [],
     "qwen2_moe": [],
     "qwen2_vl": [],
@@ -694,6 +709,10 @@ if TYPE_CHECKING:
     from .qwen3_vl_moe import *
     from .seed_oss import *
     from .shieldgemma2 import *
+    from .glm_ocr import *
+    from .pixtral import *
+    from .mistral3 import *
+    from .openelm import *
     from .stablelm import *
 else:
     sys.modules[__name__] = _LazyModule(
