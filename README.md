@@ -172,7 +172,17 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     </tr>
     <!-- VLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="6" style="vertical-align: top;">VLM</td>
+      <td rowspan="9" style="vertical-align: top;">VLM</td>
+      <td>FastVLM</td>
+      <td>KamilaMila/FastVLM-0.5B（Transformers 原生格式）</td>
+      <td>fast_vlm</td>
+    </tr>
+    <tr>
+      <td>LFM2-VL</td>
+      <td>LiquidAI/LFM2.5-VL-450M</td>
+      <td>lfm2_vl</td>
+    </tr>
+    <tr>
       <td>Llama Guard 4</td>
       <td>meta-llama/Llama-Guard-4-12B</td>
       <td>llama4_vl</td>
@@ -214,6 +224,8 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     </tr>
   </tbody>
 </table>
+
+
 
 * 更多关于模型训练能力的支持细节，请参考：[PaddleFormers 模型能力矩阵](./docs/zh/model_capability.md)
 * 带有🏛️标签的模型是 PaddleFormers 官方维护的模型

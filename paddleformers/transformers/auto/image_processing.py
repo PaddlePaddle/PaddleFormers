@@ -66,6 +66,8 @@ IMAGE_PROCESSOR_MAPPING_NAMES.update(
         "glm_ocr": ("Glm46VImageProcessor"),
         "molmo": ("MolmoImageProcessor"),
         "paligemma": ("PaliGemmaImageProcessor"),
+        "fast_vlm": ("CLIPImageProcessor", None),
+        "lfm2_vl": ("Lfm2VlImageProcessor"),
     }
 )
 
