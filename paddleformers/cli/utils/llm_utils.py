@@ -128,6 +128,14 @@ def get_lora_target_modules(model):
             ".*mlp.w2.*",
             ".*mlp.c_proj.*",
         ]
+    elif model.config.model_type == "fast_vlm":
+        target_modules = [
+            "model.language_model.*self_attn.(q_proj|k_proj|v_proj|o_proj|qkv_proj)",
+            "model.language_model.*mlp.(gate_proj|up_proj|down_proj|up_gate_proj)",
+            "model.multi_modal_projector.(linear_1|linear_2)",
+            "model.vision_tower.*token_mixer.(qkv|proj)",
+            "model.vision_tower.*convffn.(fc1|fc2)",
+        ]
     elif model.config.model_type == "qwen2":
         target_modules = [
             ".*qkv_proj.*",

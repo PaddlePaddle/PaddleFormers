@@ -22,6 +22,7 @@
 |Qwen3|✓|✓|✓|✓|✓|
 |Qwen3-Next|✓|✓|✓|✓|✓|
 |DeepSeek-OCR-2|x|✓|✓|x|x|
+|FastVLM|x|✓|x|x|x|
 |LFM2-VL|x|✓|✓|x|x|
 |Llama Guard 4|x|✓|✓|x|x|
 |🏛️ERNIE-4.5-VL|x|✓|✓|x|x|
@@ -57,6 +58,7 @@
 |Qwen3|✓|✓|✓|✓|✓|✓|
 |Qwen3-Next|✓|✓|✓|x|✓|✓|
 |DeepSeek-OCR-2|x|x|-|x|x|x|
+|FastVLM|✓|x|-|x|x|x|
 |LFM2-VL|x|x|-|x|x|x|
 |Llama Guard 4|x|x|-|x|x|x|
 |🏛️ERNIE-4.5-VL|✓|✓|✓|x|✓|✓|

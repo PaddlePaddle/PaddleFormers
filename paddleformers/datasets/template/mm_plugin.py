@@ -44,6 +44,7 @@ from paddleformers.transformers.qwen3_omni_moe.processor import (
     Qwen3OmniMoeProcessorKwargs,
 )
 
+from ...transformers.feature_extraction_utils import BatchFeature
 from ...utils.log import logger
 from .augment_utils import (
     JpegCompression,
@@ -401,6 +402,29 @@ class DeepseekOcr2NativePlugin(BasePlugin):
         # Keep original resolution so the processor, not the generic 768px cap, decides tiling.
         images = [image if isinstance(image, Image.Image) else self._img_download(image) for image in images]
         return processor.image_processor(images, return_tensors="pd")
+class FastVlmPlugin(BasePlugin):
+    """Native FastVLM image tokens are expanded before collation."""
+
+    @override
+    def process_tokens(self, tokens, processor, labels=None):
+        labels = deepcopy(tokens) if labels is None else deepcopy(labels)
+        if len(labels) != len(tokens):
+            raise ValueError("FastVLM tokens and labels must have the same length.")
+        image_token_id = processor.image_token_id
+        return [-100 if token == image_token_id else label for token, label in zip(tokens, labels)]
+
+    @override
+    def get_mm_inputs(self, images, videos, audios, processor, **kwargs):
+        self._validate_input(processor, images, videos, audios)
+        if videos or audios:
+            raise ValueError("FastVLM supports image input only.")
+        if not images:
+            return {}
+        processed_images = [
+            (self._img_download(image) if isinstance(image, str) else image).convert("RGB") for image in images
+        ]
+        image_inputs = processor.image_processor(processed_images, return_tensors="np")
+        return dict(BatchFeature(data=dict(image_inputs), tensor_type="pd"))
 
     def process_messages(self, messages, images, videos, audios, mm_inputs, processor):
         self._validate_input(processor, images, videos, audios)
@@ -417,6 +441,14 @@ class DeepseekOcr2NativePlugin(BasePlugin):
     def process_tokens(self, tokens, processor, labels=None):
         labels = deepcopy(tokens) if labels is None else deepcopy(labels)
         return [-100 if token == processor.image_token_id else label for token, label in zip(tokens, labels)]
+
+        if images:
+            if self.image_token != processor.image_token:
+                raise ValueError("FastVLM template and processor image tokens must match")
+            expanded, _ = processor.expand_image_placeholders([message["content"] for message in messages], mm_inputs)
+            for message, content in zip(messages, expanded):
+                message["content"] = content
+        return messages
 
 
 @dataclass
@@ -1987,6 +2019,7 @@ class KimiK3Plugin(BasePlugin):
 PLUGINS = {
     "base": BasePlugin,
     "deepseek_ocr2_native": DeepseekOcr2NativePlugin,
+    "fast_vlm": FastVlmPlugin,
     "lfm2_vl": Lfm2VlPlugin,
     "phi4_multimodal": Phi4MultimodalPlugin,
     "ernie_vl": ErnieVLPlugin,
