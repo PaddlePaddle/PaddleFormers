@@ -201,11 +201,6 @@ class AutoProcessor:
 
             # And check if the config contains the processor class.
             processor_class = getattr(config, "processor_class", None)
-            if processor_class is None:
-                # `PROCESSOR_MAPPING` is keyed on the HF config mapping, which misses PaddleFormers-only model types
-                # such as `internvl_chat` (and may pair a config with the wrong entry); look the processor up in the
-                # PaddleFormers table by `model_type` instead of falling through to it.
-                processor_class = PROCESSOR_MAPPING_NAMES.get(getattr(config, "model_type", None))
             if hasattr(config, "auto_map") and "AutoProcessor" in config.auto_map:
                 processor_auto_map = config.auto_map["AutoProcessor"]
 
