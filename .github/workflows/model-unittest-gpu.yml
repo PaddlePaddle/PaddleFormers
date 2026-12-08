@@ -20,6 +20,7 @@ on:
           - 'qwen3_next'
           - 'qwen3moe'
           - 'minicpm3'
+          - 'smollm3'
           - 'phi3'
           - 'qwen2'
           - 'gemma3_text'
