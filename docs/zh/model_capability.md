@@ -29,6 +29,7 @@
 |AyaVision|x|✓|✓|x|x|
 |🏛️PaddleOCR-VL|x|✓|✓|x|x|
 |Molmo|x|✓|✓|x|x|
+|Ovis2|x|✓|✓|x|x|
 |Qwen2.5-VL|x|✓|✓|x|x|
 |Qwen3-VL|x|✓|✓|x|x|
 
@@ -63,8 +64,11 @@
 |AyaVision|x|x|-|x|✓|✓|
 |🏛️PaddleOCR-VL|x|x|-|x|✓|✓|
 |Molmo|x|x|x|x|✓|✓|
+|Ovis2|x|x|-|x|x|x|
 |Qwen2.5-VL|✓|x|-|x|✓|✓|
 |Qwen3-VL|x|x|✓|x|✓|✓|
+
+> Ovis2 当前支持单卡 SFT 和 SFT-LoRA；分布式能力待多卡验证。
 
 # 多硬件训练支持
 |模型|昆仑芯 P800|天数智芯天垓150|沐曦 C550|摩尔线程 S5000|

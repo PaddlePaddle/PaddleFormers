@@ -36,6 +36,7 @@ class MLLMModelMapping:
     ernie4_5_moe_vl = "ernie4_5_moe_vl"
     glm4v_moe = "glm4v_moe"
     molmo = "molmo"
+    ovis2 = "ovis2"
 
 
 @dataclass
@@ -212,6 +213,14 @@ register_multimodel_keys(
     MultiModelKeys(
         model_dtype=MLLMModelMapping.aya_vision,
         aligner="model.multi_modal_projector",
+        llm=["model.language_model", "lm_head"],
+        vision="model.vision_tower",
+    )
+)
+register_multimodel_keys(
+    MultiModelKeys(
+        model_dtype=MLLMModelMapping.ovis2,
+        aligner="model.visual_embeddings_table",
         llm=["model.language_model", "lm_head"],
         vision="model.vision_tower",
     )

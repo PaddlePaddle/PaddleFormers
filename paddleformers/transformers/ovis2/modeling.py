@@ -23,6 +23,7 @@ import paddle.nn.functional as F
 from paddle import nn
 
 from ...generation import GenerationMixin
+from ...nn.attention.interface import ALL_ATTENTION_FUNCTIONS
 from ...nn.criterion.interface import CriterionLayer
 from ...nn.lm_head import LMHead as GeneralLMHead
 from ...utils.log import logger
@@ -36,7 +37,6 @@ from ..model_outputs import (
 )
 from ..model_utils import PretrainedModel
 from ..qwen2.modeling import Qwen2Model
-from ..utils import _use_high_precision_cublas_for_fp32
 from .configuration import Ovis2Config, Ovis2VisionConfig
 
 
@@ -115,6 +115,8 @@ class Ovis2VisionEmbeddings(nn.Layer):
 class Ovis2VisionAttention(nn.Layer):
     def __init__(self, config):
         super().__init__()
+        self.config = config
+        self.is_causal = False
         self.embed_dim = config.hidden_size
         self.num_heads = config.num_attention_heads
         self.head_dim = self.embed_dim // self.num_heads
@@ -133,13 +135,22 @@ class Ovis2VisionAttention(nn.Layer):
         query = self.q_proj(hidden_states).reshape(target_shape).transpose([0, 2, 1, 3])
         key = self.k_proj(hidden_states).reshape(target_shape).transpose([0, 2, 1, 3])
         value = self.v_proj(hidden_states).reshape(target_shape).transpose([0, 2, 1, 3])
-        weights = paddle.matmul(query, key.transpose([0, 1, 3, 2])) * self.scale
-        if attention_mask is not None:
-            weights = weights + attention_mask
-        weights = F.softmax(weights, axis=-1, dtype="float32").astype(query.dtype)
-        weights = F.dropout(weights, p=self.dropout, training=self.training)
-        output = paddle.matmul(weights, value)
-        output = output.transpose([0, 2, 1, 3]).reshape([batch_size, sequence_length, self.embed_dim])
+        implementation = self.config._attn_implementation
+        # The shared flashmask kernel does not accept dense masks or apply dropout.
+        if implementation == "flashmask" and (attention_mask is not None or (self.training and self.dropout > 0)):
+            implementation = "sdpa"
+        attention_interface = ALL_ATTENTION_FUNCTIONS[implementation]
+        output, weights = attention_interface(
+            self,
+            query,
+            key,
+            value,
+            attention_mask=attention_mask,
+            attn_mask_startend_row_indices=None,
+            scaling=self.scale,
+            dropout=self.dropout if self.training else 0.0,
+            is_causal=False,
+        )
         return self.out_proj(output), weights
 
 
@@ -303,7 +314,6 @@ class Ovis2VisionModel(Ovis2PreTrainedModel):
         self.head_norm = nn.LayerNorm(config.vocab_size - config.num_visual_indicator_tokens)
 
     def forward(self, pixel_values, attention_mask=None, return_dict=True, **kwargs):
-        _use_high_precision_cublas_for_fp32(pixel_values)
         last_hidden_state = self.transformer(pixel_values, attention_mask).last_hidden_state
         if self.config.hidden_stride > 1:
             num_images, sequence_length, hidden_size = last_hidden_state.shape
@@ -413,7 +423,6 @@ class Ovis2Model(Ovis2PreTrainedModel):
             raise ValueError("You must specify exactly one of input_ids or inputs_embeds.")
         if inputs_embeds is None:
             inputs_embeds = self.get_input_embeddings()(input_ids)
-        _use_high_precision_cublas_for_fp32(inputs_embeds)
 
         image_features = None
         if pixel_values is not None:
@@ -510,7 +519,7 @@ class Ovis2ForConditionalGeneration(Ovis2PreTrainedModel, GenerationMixin):
             indices = slice(None)
         else:
             indices = logits_to_keep
-        logits = self.lm_head(outputs.last_hidden_state[:, indices, :])
+        logits = self.lm_head(outputs.last_hidden_state[..., indices, :])
         loss = None
         if labels is not None:
             loss, _ = self.criterion(logits, labels, loss_mask=loss_mask)
