@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Exercise AutoConfig and the explicit segmentation model loader."""
+"""Exercise AutoConfig, AutoModel and standard checkpoint round trips."""
 import json
 import shutil
 
@@ -30,7 +30,7 @@ from paddleformers.transformers import (
     FalconPerceptionForSegmentation,
 )
 
-AUTO_CLASSES = (AutoModel, AutoModelForCausalLM, AutoModelForConditionalGeneration)
+UNSUPPORTED_AUTO_CLASSES = (AutoModelForCausalLM, AutoModelForConditionalGeneration)
 
 
 def tiny_config(**kwargs):
@@ -84,14 +84,15 @@ def test_auto_config_and_model_type_fallback(tmp_path):
     config = AutoConfig.from_pretrained(str(tmp_path))
     assert type(config) is FalconPerceptionConfig
     assert type(FalconPerceptionForSegmentation._from_config(config)) is FalconPerceptionForSegmentation
-    for auto_class in AUTO_CLASSES:
+    assert isinstance(AutoModel.from_config(config), FalconPerceptionForSegmentation)
+    for auto_class in UNSUPPORTED_AUTO_CLASSES:
         with pytest.raises((AttributeError, ValueError)):
             auto_class.from_config(config)
 
 
 def test_explicit_model_loads_hf_weights(hf_checkpoint):
     directory, expected = hf_checkpoint
-    model = FalconPerceptionForSegmentation.from_pretrained(str(directory), dtype="float32", local_files_only=True)
+    model = AutoModel.from_pretrained(str(directory), dtype="float32", local_files_only=True)
     assert type(model) is FalconPerceptionForSegmentation
     assert not model.training
     assert model.weight_loading_info["num_transposed"] > 0
@@ -167,3 +168,89 @@ def test_auto_cached_inference():
         assert hidden.shape == [1, 1, 16]
         assert cache.get_pos() == 5
         assert bool(paddle.isfinite(logits).all())
+
+
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("sharded", [False, True])
+def test_auto_save_reload_preserves_exact_weights(hf_checkpoint, tmp_path, native, sharded):
+    from paddleformers.transformers.model_utils import PretrainedModel
+
+    directory, expected = hf_checkpoint
+    model = AutoModel.from_pretrained(str(directory), dtype="float32")
+    assert isinstance(model, PretrainedModel)
+    output = tmp_path / "saved"
+    kwargs = {"max_shard_size": "2KB"} if sharded else {}
+    if native:
+        kwargs.update(save_checkpoint_format="naive", save_safetensors=False)
+    model.save_pretrained(str(output), **kwargs)
+    assert (output / "config.json").is_file()
+    restored = AutoModel.from_pretrained(str(output), dtype="float32")
+    assert isinstance(restored, FalconPerceptionForSegmentation)
+    assert restored.weight_loading_info["num_transposed"] == (
+        0 if native else len(model._checkpoint_spec(model.config)[1])
+    )
+    for key, value in restored.state_dict().items():
+        np.testing.assert_array_equal(value.numpy(), expected[key])
+    assert restored.get_input_embeddings().weight is not restored.get_output_embeddings().weight
+    assert restored.config.tie_word_embeddings is False
+    assert not restored.training
+
+
+@pytest.mark.parametrize("auto_class", UNSUPPORTED_AUTO_CLASSES)
+def test_unsupported_auto_tasks_reject_loading(hf_checkpoint, auto_class):
+    directory, _ = hf_checkpoint
+    with pytest.raises(ValueError, match="supports AutoModel"):
+        auto_class.from_pretrained(str(directory))
+
+
+def test_auto_model_rejects_text_task_without_poisoning_config_loading(hf_checkpoint, monkeypatch):
+    directory, _ = hf_checkpoint
+    monkeypatch.setattr(AutoModel, "_name_mapping", AutoModel._name_mapping.copy())
+    with pytest.raises(ValueError, match="supports AutoModel"):
+        AutoModel.from_pretrained(str(directory), task="ForCausalLM")
+    assert isinstance(AutoModel.from_config(tiny_config()), FalconPerceptionForSegmentation)
+
+
+def test_pretrained_embeddings_and_initialization():
+    from paddleformers.transformers.model_utils import PretrainedModel
+
+    paddle.seed(123)
+    first = AutoModel.from_config(tiny_config())
+    paddle.seed(123)
+    second = AutoModel.from_config(tiny_config())
+    assert isinstance(first, PretrainedModel)
+    for key, value in first.state_dict().items():
+        assert bool(paddle.isfinite(value).all())
+        np.testing.assert_array_equal(value.numpy(), second.state_dict()[key].numpy())
+    inputs = paddle.nn.Embedding(300, 16)
+    outputs = paddle.nn.Linear(16, 300, bias_attr=False)
+    first.set_input_embeddings(inputs)
+    first.set_output_embeddings(outputs)
+    assert first.get_input_embeddings() is inputs
+    assert first.get_output_embeddings() is outputs
+    with pytest.raises(ValueError, match="separate input and output weights"):
+        tiny_config(tie_word_embeddings=True)
+
+
+def test_saved_unspecified_dtype_defaults_to_fp32(tmp_path):
+    tiny_config(dtype=None).save_pretrained(str(tmp_path))
+    config = AutoConfig.from_pretrained(str(tmp_path))
+    model = AutoModel.from_config(config)
+    assert model.dtype == paddle.float32
+
+
+def test_falcon_dispatch_preserves_other_auto_models():
+    from paddleformers.transformers import LlamaConfig, LlamaForCausalLM, LlamaModel
+
+    config = LlamaConfig(
+        vocab_size=32,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        max_position_embeddings=32,
+        architectures=["LlamaModel"],
+    )
+    assert isinstance(AutoModel.from_config(config), LlamaModel)
+    assert isinstance(AutoModelForCausalLM.from_config(config), LlamaForCausalLM)

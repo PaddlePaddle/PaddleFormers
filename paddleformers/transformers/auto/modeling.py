@@ -199,6 +199,18 @@ class _BaseAutoModelClass:
             with io.open(config_file_path, encoding="utf-8") as f:
                 config = json.load(f)
 
+        # Falcon exposes structured image/query segmentation, not the text GenerationMixin API.
+        # Keep this dispatch task-specific: MODEL_MAPPING is shared by every Auto class.
+        if config.get("model_type") == "falcon_perception":
+            if cls.__name__ != "AutoModel":
+                raise ValueError(
+                    "Falcon Perception supports AutoModel with generate(images=..., queries=...). "
+                    f"{cls.__name__} with this task is not supported."
+                )
+            from ..falcon_perception.modeling import FalconPerceptionForSegmentation
+
+            return FalconPerceptionForSegmentation
+
         resolved_model_type = resolve_minicpm4_1_model_type(config, model_type_override)
 
         # Get class name corresponds to this configuration
@@ -347,6 +359,11 @@ class _BaseAutoModelClass:
                 is_lora=is_lora,
                 model_type_override=model_type_override,
             )
+            if getattr(model_class.config_class, "model_type", None) == "falcon_perception" and task not in (
+                None,
+                "Model",
+            ):
+                raise ValueError("Falcon Perception supports AutoModel without a text generation task.")
             logger.info(f"We are using {model_class} to load '{pretrained_model_name_or_path}'.")
             return model_class.from_pretrained(pretrained_model_name_or_path, *model_args, **kwargs)
         else:

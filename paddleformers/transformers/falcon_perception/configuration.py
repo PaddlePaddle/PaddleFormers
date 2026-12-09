@@ -55,8 +55,15 @@ class FalconPerceptionConfig(PretrainedConfig):
         image_reg_4_token_id: int = 248,
         img_end_id: int = 230,
         pad_token_id: int = 0,
+        initializer_range: float = 0.02,
+        tie_word_embeddings: bool = False,
         **kwargs
     ):
+        if tie_word_embeddings:
+            raise ValueError(
+                "Falcon Perception uses separate input and output weights; tie_word_embeddings must be False."
+            )
+        self.initializer_range = initializer_range
         self.dim = dim
         self.n_layers = n_layers
         self.n_heads = n_heads
@@ -90,4 +97,4 @@ class FalconPerceptionConfig(PretrainedConfig):
         self.image_reg_3_token_id = image_reg_3_token_id
         self.image_reg_4_token_id = image_reg_4_token_id
         self.img_end_id = img_end_id
-        super().__init__(pad_token_id=pad_token_id, **kwargs)
+        super().__init__(pad_token_id=pad_token_id, tie_word_embeddings=False, **kwargs)

@@ -25,6 +25,7 @@ from paddle import nn
 from PIL import Image
 
 from ..auto.tokenizer import AutoTokenizer
+from ..model_utils import PretrainedModel, no_init_weights
 from .anyup import AnyUp
 from .attention import WindowMask, attention_with_lse, create_batch_attention_mask
 from .configuration import FalconPerceptionConfig
@@ -237,7 +238,50 @@ def sample_next_token(logits, rng, temperature=0.0, top_k=None):
     )
 
 
-class FalconPerceptionForSegmentation(nn.Layer):
+class FalconPerceptionPretrainedModel(PretrainedModel):
+    config_class = FalconPerceptionConfig
+    base_model_prefix = ""
+    main_input_name = "tokens"
+    input_modalities = ["image", "text"]
+    _no_split_modules = ["TransformerBlock"]
+
+    def _init_weights(self, layer):
+        if isinstance(layer, (nn.Linear, nn.Embedding)):
+            nn.initializer.Normal(std=self.config.initializer_range)(layer.weight)
+            if getattr(layer, "bias", None) is not None:
+                nn.initializer.Constant(0.0)(layer.bias)
+        elif isinstance(layer, RMSNorm):
+            nn.initializer.Constant(1.0)(layer.weight)
+
+    @classmethod
+    def _checkpoint_spec(cls, config):
+        # Inspect the actual module tree without allocating a second checkpoint.
+        # Packed AnyUp projections are already in HF layout; only nn.Linear is transposed.
+        with paddle.LazyGuard(), no_init_weights():
+            model = cls(config)
+        shapes = {key: tuple(value.shape) for key, value in model.state_dict().items()}
+        linear_keys = {name + ".weight" for name, layer in model.named_sublayers() if isinstance(layer, nn.Linear)}
+        return shapes, linear_keys
+
+    @classmethod
+    def _gen_aoa_config(cls, config):
+        shapes, linear_keys = cls._checkpoint_spec(config)
+        return {"aoa_statements": [f"{key}^T -> {key}" if key in linear_keys else f"{key} -> {key}" for key in shapes]}
+
+    @classmethod
+    def _gen_inv_aoa_config(cls, config):
+        # Each conversion is an identity or a transpose, so it is self-inverse.
+        return cls._gen_aoa_config(config)
+
+    @classmethod
+    def from_pretrained(cls, pretrained_model_name_or_path, *args, **kwargs):
+        """Resolve and strictly validate weights, then use the standard model loader."""
+        from .loading import load_pretrained_model
+
+        return load_pretrained_model(cls, pretrained_model_name_or_path, *args, **kwargs)
+
+
+class FalconPerceptionForSegmentation(FalconPerceptionPretrainedModel):
     @property
     def place(self):
         return self.tok_embeddings.weight.place
@@ -247,24 +291,15 @@ class FalconPerceptionForSegmentation(nn.Layer):
         return self.tok_embeddings.weight.dtype
 
     @classmethod
-    def from_pretrained(cls, pretrained_model_name_or_path, *, dtype="float32", **kwargs):
-        """Load the original local HF safetensors, checking every key and shape.
-
-        This single-card loader converts only actual Linear weights. No PyTorch
-        installation or intermediate converted checkpoint is required.
-        """
-        from .loading import load_local_model
-
-        return load_local_model(cls, pretrained_model_name_or_path, dtype=dtype, **kwargs)
-
-    @classmethod
     def _from_config(cls, config, *, dtype=None, **kwargs):
         """Construct a segmentation model without loading a checkpoint."""
         if kwargs:
             raise TypeError(f"Unsupported Falcon construction options: {sorted(kwargs)}")
         if not isinstance(config, FalconPerceptionConfig):
             raise TypeError("Falcon requires a FalconPerceptionConfig.")
-        dtype = dtype or config.dtype or "float32"
+        dtype = dtype if dtype is not None else config.dtype
+        if dtype in (None, "None"):
+            dtype = "float32"
         if dtype not in ("float32", "bfloat16"):
             raise ValueError("Supported dtypes: float32, bfloat16 (experimental).")
         previous = paddle.get_default_dtype()
@@ -281,8 +316,7 @@ class FalconPerceptionForSegmentation(nn.Layer):
     _no_split_modules = ["TransformerBlock"]
 
     def __init__(self, config: FalconPerceptionConfig):
-        super().__init__()
-        self.config = config
+        super().__init__(config)
         img_in_dim = config.temporal_patch_size * config.spatial_patch_size**2 * config.channel_size
         self.img_projector = nn.Linear(img_in_dim, config.dim, bias_attr=False)
         self.tok_embeddings = nn.Embedding(config.vocab_size, config.dim)
@@ -305,6 +339,18 @@ class FalconPerceptionForSegmentation(nn.Layer):
         self.register_buffer("freqs_cis", freqs_cis, persistable=False)
         self.register_buffer("freqs_cis_golden", freqs_cis_golden, persistable=True)
         self._weights_fused = False
+
+    def get_input_embeddings(self):
+        return self.tok_embeddings
+
+    def set_input_embeddings(self, value):
+        self.tok_embeddings = value
+
+    def get_output_embeddings(self):
+        return self.output
+
+    def set_output_embeddings(self, value):
+        self.output = value
 
     def _ensure_device_buffers(self):
         """Keep non-persistent rotary buffers on the model device."""

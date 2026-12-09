@@ -15,7 +15,7 @@ cd /path/to/Falcon-Perception
 git lfs pull
 ```
 
-如需鉴权，使用个人 Access Token；不要把 token 写入测试代码或日志。权重目录需包含 `model_state.pdparams`、`conversion_manifest.json`、`config.json` 和完整 tokenizer 文件。`checkpoint.py` 校验权重 SHA256、参数名称、形状和 FP32 dtype。
+如需鉴权，使用个人 Access Token；不要把 token 写入测试代码或日志。权重目录需包含 `model_state.pdparams`、`conversion_manifest.json`、`config.json` 和完整 tokenizer 文件。`checkpoint.py` 校验权重 SHA256、参数名称和形状，并通过官方 `AutoModel.from_pretrained` 加载与检查 FP32 模型。
 
 验收图片随本目录提供：[assets/sample_four_cats.png](assets/sample_four_cats.png)，原图为 1280×480。SHA256：
 
@@ -23,6 +23,39 @@ git lfs pull
 weights: 588cfe7d29c01bd513029e6e77365567b37d38f7ba30388c012f288aac9cf15a
 image:   d6800de93cdc4f4cfdaf05e30eed5bf4ffe5b07dd7cfb772ef6b114f3b90d8ec
 ```
+
+## 标准模型接口
+
+模型遵循 PaddleFormers 的 `PretrainedConfig` / `PretrainedModel` 约定。`AutoConfig` 通过 `model_type="falcon_perception"` 解析配置；`AutoModel` 返回 `FalconPerceptionForSegmentation`，原始 HF safetensors 和转换后的 Paddle `.pdparams` 均可加载。
+
+```python
+import paddle
+from PIL import Image
+from paddleformers.transformers import AutoConfig, AutoModel, AutoTokenizer
+
+paddle.set_device("gpu:0")
+model_dir = "/path/to/Falcon-Perception"
+config = AutoConfig.from_pretrained(model_dir)
+model = AutoModel.from_pretrained(model_dir, config=config, dtype="float32")
+image = Image.open("tests/cinn/falcon_perception/assets/sample_four_cats.png").convert("RGB")
+with paddle.no_grad():
+    predictions = model.generate(
+        images=image, queries="cat", min_dimension=256, max_dimension=512, max_new_tokens=64
+    )
+print(predictions)
+
+# 官方默认格式为 safetensors；线性层转置由正反向 AOA 规则处理。
+model.save_pretrained("/path/to/saved-model")
+# 生成接口还需要 tokenizer，需一同保存。
+tokenizer = AutoTokenizer.from_pretrained(model_dir, local_files_only=True, trust_remote_code=False)
+tokenizer.save_pretrained("/path/to/saved-model")
+restored = AutoModel.from_pretrained("/path/to/saved-model", dtype="float32")
+
+# 如需原生 Paddle 权重：
+model.save_pretrained("/path/to/saved-paddle-model", save_checkpoint_format="naive", save_safetensors=False)
+```
+
+可使用 `max_shard_size="1GB"` 保存分片权重。输入与输出 embedding 保持独立，不进行权重绑定。模型输出为图像实例位置、大小和掩码，`generate(images, queries, ...)` 是结构化视觉接口，因此仅接入 `AutoModel`，不接入 `AutoModelForCausalLM` 或 `AutoModelForConditionalGeneration`。
 
 ## 执行命令
 
@@ -73,3 +106,17 @@ bash tests/cinn/falcon_perception/run_compare.sh   --model-dir "$MODEL_DIR" --im
 源码、图片与权重在同一输入下运行；CINN 不改变权重、不降低精度、不缩层，也不裁剪任务输出。
 
 2026-12-09 整理后入口复测（同进程 10 轮）：动态图 **990.44 ms**，CINN **414.79 ms**，耗时降低 **58.12%**。四组精度回归和两个独立入口均通过。逐轮耗时、四组精度检查及恢复检查见 [reference/summary_20261209.json](reference/summary_20261209.json)。原始日志保存在验证环境，本次 PR 未上传 AIStudio 说明与日志。
+
+## AutoModel 接入后的完整回归（2026-12-09）
+
+104 个模型测试项（含子测试）全部通过，Black、isort、flake8 和版权头检查通过；另验证 Llama 的 AutoModel 与 AutoModelForCausalLM 路由不受影响。
+
+完整 231 张量模型分别从原始 HF safetensors、转换后的 Paddle 权重和官方默认格式分片保存结果加载，与本次接入前的 Paddle 实现比较：全部权重逐位一致，prefill 前 20 个位置及全部 decode logits 的最大绝对差均为 0；14 个生成 token、4 个实例的位置/大小和掩码完全一致。此处的 0 差异指本次框架接入前后比较，历史 Paddle/PyTorch 对齐结果保留在 PR 描述中。小模型测试另覆盖 safetensors 和原生 Paddle 权重的单文件、分片保存重载。结果见 [auto_integration_20261209.json](reference/auto_integration_20261209.json)。
+
+CINN 入口改用官方 AutoModel 后，在上述同一环境预热 3 轮、同进程交错计时 10 轮：
+
+| 动态图耗时（ms） | CINN 耗时（ms） | 耗时降低比例 |
+| ---: | ---: | ---: |
+| 1080.65 | 472.06 | 56.32% |
+
+四组精度回归与恢复检查全部通过。上述数字仅比较同一优化实现的 CINN 开关，不包含相对原始实现的代码优化收益。逐轮耗时和精度记录见 [summary_auto_20261209.json](reference/summary_auto_20261209.json)。

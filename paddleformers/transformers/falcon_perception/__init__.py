@@ -13,7 +13,12 @@
 # limitations under the License.
 
 from .configuration import FalconPerceptionConfig
-from .modeling import FalconPerceptionForSegmentation
+from .modeling import FalconPerceptionForSegmentation, FalconPerceptionPretrainedModel
 from .processing import FalconPerceptionImageProcessor
 
-__all__ = ["FalconPerceptionConfig", "FalconPerceptionForSegmentation", "FalconPerceptionImageProcessor"]
+__all__ = [
+    "FalconPerceptionConfig",
+    "FalconPerceptionPretrainedModel",
+    "FalconPerceptionForSegmentation",
+    "FalconPerceptionImageProcessor",
+]

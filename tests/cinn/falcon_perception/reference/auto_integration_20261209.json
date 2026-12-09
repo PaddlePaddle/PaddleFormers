@@ -1,0 +1,131 @@
+{
+  "image_sha256": "d6800de93cdc4f4cfdaf05e30eed5bf4ffe5b07dd7cfb772ef6b114f3b90d8ec",
+  "paddle_version": "3.4.0.post20260728+8a1040b3d08",
+  "dtype": "float32",
+  "tf32": false,
+  "cases": {
+    "original_hf": {
+      "weight_count": 231,
+      "all_weights_bitwise_identical": true,
+      "first20_max_abs": 0.0,
+      "first20_mean_abs": 0.0,
+      "decode_max_abs": 0.0,
+      "first10_tokens": [
+        268,
+        240,
+        241,
+        262,
+        240,
+        241,
+        262,
+        240,
+        241,
+        262
+      ],
+      "all_tokens_identical": true,
+      "generated_token_count": 14,
+      "instances": 4,
+      "predictions_and_masks_identical": true,
+      "loading_info": {
+        "num_loaded": 231,
+        "num_transposed": 125,
+        "missing_keys": [],
+        "unexpected_keys": [],
+        "source": "/data/Falcon_Perception",
+        "format": "hf-safetensors",
+        "dtype": "float32"
+      },
+      "passed": true
+    },
+    "converted_paddle": {
+      "weight_count": 231,
+      "all_weights_bitwise_identical": true,
+      "first20_max_abs": 0.0,
+      "first20_mean_abs": 0.0,
+      "decode_max_abs": 0.0,
+      "first10_tokens": [
+        268,
+        240,
+        241,
+        262,
+        240,
+        241,
+        262,
+        240,
+        241,
+        262
+      ],
+      "all_tokens_identical": true,
+      "generated_token_count": 14,
+      "instances": 4,
+      "predictions_and_masks_identical": true,
+      "loading_info": {
+        "num_loaded": 231,
+        "num_transposed": 0,
+        "missing_keys": [],
+        "unexpected_keys": [],
+        "source": "/data/falcon-aistudio-upload",
+        "format": "paddle-native-pdparams",
+        "dtype": "float32"
+      },
+      "passed": true
+    },
+    "saved_hf_roundtrip": {
+      "weight_count": 231,
+      "all_weights_bitwise_identical": true,
+      "first20_max_abs": 0.0,
+      "first20_mean_abs": 0.0,
+      "decode_max_abs": 0.0,
+      "first10_tokens": [
+        268,
+        240,
+        241,
+        262,
+        240,
+        241,
+        262,
+        240,
+        241,
+        262
+      ],
+      "all_tokens_identical": true,
+      "generated_token_count": 14,
+      "instances": 4,
+      "predictions_and_masks_identical": true,
+      "loading_info": {
+        "num_loaded": 231,
+        "num_transposed": 125,
+        "missing_keys": [],
+        "unexpected_keys": [],
+        "source": "/data/falcon-auto-full-validation-20261209/saved-model",
+        "format": "hf-safetensors",
+        "dtype": "float32"
+      },
+      "passed": true
+    }
+  },
+  "date": "2026-12-09",
+  "device": "NVIDIA A100-SXM4-40GB",
+  "baseline": "Paddle implementation before PretrainedModel/AutoModel integration; no new PyTorch comparison in this run.",
+  "checkpoint_sha256": "588cfe7d29c01bd513029e6e77365567b37d38f7ba30388c012f288aac9cf15a",
+  "code_validation": {
+    "tests_passed": true,
+    "lint_passed": true,
+    "copyright_passed": true,
+    "junit": {
+      "tests": 104,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "source_sha256": {
+      "paddleformers/transformers/falcon_perception/modeling.py": "0211ccf7e81c847f1cd8045e31d45541d5d319ff6ebda750e263ce5515ba628c",
+      "paddleformers/transformers/falcon_perception/configuration.py": "8842cb84da06e53711d8be1c4e6ff34a98e601a598d1fa0be074b7a4c513edc5",
+      "paddleformers/transformers/falcon_perception/loading.py": "0f4d3a5f9c5a73ea151be34da4d64593862b36d77c38152bfd5a78331422a2f6",
+      "paddleformers/transformers/falcon_perception/__init__.py": "267be662f507c9852f41a7a0cdbe9c1abab139c3c9f20c8f585f19e08582af8b",
+      "paddleformers/transformers/auto/modeling.py": "5f6638d529fa290cad62557b630080d6534110815cd5a667504e79d6bb1d171a",
+      "tests/transformers/falcon_perception/test_auto.py": "6191392b11393071f451b08f0e59ef2cc988aa8c377f2069a80bf84aa6c0a608",
+      "tests/cinn/falcon_perception/checkpoint.py": "3938b46b7d8d2fd1f40e058069dc9cf28857bf7c41fef64e35aec5c8536b3f11"
+    }
+  }
+}

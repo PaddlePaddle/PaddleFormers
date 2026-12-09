@@ -12,94 +12,80 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Strict streaming conversion from the original local safetensors checkpoint."""
-import json
+"""Strict checkpoint validation around the standard PaddleFormers loader."""
 from pathlib import Path
 
-import numpy as np
 import paddle
-from paddle import nn
 from safetensors import safe_open
 
+from ..model_utils import PretrainedModel
 from .configuration import FalconPerceptionConfig
 
 
-def load_local_model(model_class, path, *, dtype="float32", config=None, **kwargs):
-    # Remote HF code is deliberately never executed by the Paddle implementation.
-    for key in ("local_files_only", "trust_remote_code"):
-        kwargs.pop(key, None)
-    # AutoModel supplies resource-resolution options even for local models.
-    kwargs.pop("cache_dir", None)
-    kwargs.pop("download_hub", None)
-    subfolder = kwargs.pop("subfolder", "") or ""
-    if kwargs:
-        raise TypeError(f"Unsupported local loader options: {sorted(kwargs)}")
+def load_pretrained_model(model_class, path, *args, dtype=None, config=None, **kwargs):
+    local_only = kwargs.pop("local_files_only", False)
+    kwargs.pop("trust_remote_code", None)
+    if local_only and not Path(path).expanduser().is_dir():
+        raise ValueError(f"Expected a local model directory: {path}")
+    resource_kwargs = {key: kwargs.get(key) for key in ("cache_dir", "download_hub", "subfolder")}
+    resource_kwargs["subfolder"] = resource_kwargs["subfolder"] or ""
+    if config is None:
+        config = FalconPerceptionConfig.from_pretrained(path, **resource_kwargs)
+    if not isinstance(config, FalconPerceptionConfig):
+        raise TypeError("Falcon requires a FalconPerceptionConfig.")
+    dtype = dtype if dtype is not None else config.dtype
+    if dtype in (None, "None"):
+        dtype = "float32"
     if dtype not in ("float32", "bfloat16"):
         raise ValueError("Supported dtypes: float32, bfloat16 (experimental).")
-    directory = (Path(path).expanduser() / subfolder).resolve()
-    if not directory.is_dir():
-        raise ValueError(f"Expected a local model directory: {directory}")
-    if config is None:
-        values = json.loads((directory / "config.json").read_text())
-        config = FalconPerceptionConfig(**values)
-    config._name_or_path = str(directory)
-    # Construct in FP32; normalizing ops and complex frequency buffers must not be
-    # blanket-cast. Cast individual real parameters after strict weight loading.
-    previous = paddle.get_default_dtype()
-    try:
-        paddle.set_default_dtype("float32")
-        model = model_class(config)
-    finally:
-        paddle.set_default_dtype(previous)
-    state = model.state_dict()
-    linear_keys = {
-        f"{name}.weight" if name else "weight"
-        for name, layer in model.named_sublayers(include_self=True)
-        if isinstance(layer, nn.Linear)
-    }
-    index = directory / "model.safetensors.index.json"
-    if index.exists():
-        weight_map = json.loads(index.read_text())["weight_map"]
-        shards = sorted(set(weight_map.values()))
-    else:
-        shards = ["model.safetensors"]
+    archive, shards, metadata, is_sharded = model_class._resolve_model_file_path(
+        path,
+        config=config,
+        convert_from_hf=kwargs.get("convert_from_hf", True),
+        use_safetensors=kwargs.get("use_safetensors"),
+        variant=kwargs.get("variant"),
+        **resource_kwargs,
+    )
+    files = shards if is_sharded else [archive]
+    native = all(str(filename).endswith(".pdparams") for filename in files)
+    shapes, linear_keys = model_class._checkpoint_spec(config)
     seen = set()
-    loaded = []
-    # Validate the entire key/shape mapping before mutating any parameter.
-    for shard in shards:
-        with safe_open(str(directory / shard), framework="np") as handle:
-            for key in handle.keys():
-                if key in seen:
-                    raise ValueError(f"Duplicate checkpoint tensor: {key}")
-                seen.add(key)
-                if key not in state:
-                    raise ValueError(f"Unexpected checkpoint tensor: {key}")
-                shape = handle.get_slice(key).get_shape()
-                target_shape = shape[::-1] if key in linear_keys else shape
-                if list(state[key].shape) != list(target_shape):
-                    raise ValueError(f"Shape mismatch for {key}: source {shape}, target {list(state[key].shape)}")
-    missing = sorted(set(state) - seen)
+    supplied_state = kwargs.get("state_dict")
+    if supplied_state is not None:
+        raise ValueError("Pass a checkpoint directory instead of state_dict for strict Falcon loading.")
+    native_state = {}
+    for filename in files:
+        if native:
+            tensors = paddle.load(filename, return_numpy=True)
+            items = [(key, tuple(value.shape)) for key, value in tensors.items()]
+            native_state.update(tensors)
+        else:
+            with safe_open(str(filename), framework="np") as handle:
+                items = [(key, tuple(handle.get_slice(key).get_shape())) for key in handle.keys()]
+        for key, shape in items:
+            if key in seen:
+                raise ValueError(f"Duplicate checkpoint tensor: {key}")
+            seen.add(key)
+            if key not in shapes:
+                raise ValueError(f"Unexpected checkpoint tensor: {key}")
+            target = shape[::-1] if not native and key in linear_keys else shape
+            if target != shapes[key]:
+                raise ValueError(f"Shape mismatch for {key}: source {shape}, target {shapes[key]}")
+    missing = sorted(set(shapes) - seen)
     if missing:
         raise ValueError(f"Missing checkpoint tensors: {missing}")
-    with paddle.no_grad():
-        for shard in shards:
-            with safe_open(str(directory / shard), framework="np") as handle:
-                for key in handle.keys():
-                    value = handle.get_tensor(key)
-                    if key in linear_keys:
-                        value = np.ascontiguousarray(value.T)
-                    state[key].set_value(value)
-                    loaded.append(key)
-    if dtype != "float32":
-        # nn.Layer.to(dtype=...) handles real parameters; preserve complex RoPE.
-        model.to(dtype=dtype)
+    if native:
+        kwargs.update(state_dict=native_state, load_checkpoint_format="naive", convert_from_hf=False)
+    model = PretrainedModel.from_pretrained.__func__(model_class, path, *args, config=config, dtype=dtype, **kwargs)
+    model.config._name_or_path = str(Path(files[0]).resolve().parent)
     model.eval()
     model.weight_loading_info = {
-        "num_loaded": len(loaded),
-        "num_transposed": len(linear_keys),
+        "num_loaded": len(seen),
+        "num_transposed": 0 if native else len(linear_keys),
         "missing_keys": [],
         "unexpected_keys": [],
-        "source": str(directory),
+        "source": model.config._name_or_path,
+        "format": "paddle-native-pdparams" if native else "hf-safetensors",
         "dtype": dtype,
     }
     return model

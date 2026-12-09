@@ -18,10 +18,8 @@ import json
 from pathlib import Path
 
 import paddle
-from paddleformers.transformers.falcon_perception import (
-    FalconPerceptionConfig,
-    FalconPerceptionForSegmentation,
-)
+
+from paddleformers.transformers import AutoModel
 
 
 def file_sha256(path):
@@ -44,36 +42,8 @@ def load_model(model_dir=None, *, device="gpu:0", verify_checksum=True):
         if file_sha256(checkpoint) != manifest["output"]["sha256"]:
             raise ValueError("model_state.pdparams checksum mismatch; run git lfs pull again.")
     paddle.set_device(device)
-    config = FalconPerceptionConfig(**json.loads((directory / "config.json").read_text()))
-    config._name_or_path = str(directory)
-    previous_dtype = paddle.get_default_dtype()
-    paddle.set_default_dtype("float32")
-    try:
-        model = FalconPerceptionForSegmentation(config)
-    finally:
-        paddle.set_default_dtype(previous_dtype)
-    # Keep the serialized arrays on the CPU until Paddle copies them to the model.
-    state = paddle.load(str(checkpoint), return_numpy=True)
-    expected = model.state_dict()
-    missing = sorted(set(expected) - set(state))
-    unexpected = sorted(set(state) - set(expected))
-    if missing or unexpected:
-        raise ValueError(f"Checkpoint keys mismatch: missing={missing}, unexpected={unexpected}")
-    for key, value in state.items():
-        if tuple(value.shape) != tuple(expected[key].shape):
-            raise ValueError(f"Checkpoint shape mismatch: {key}")
-        if str(value.dtype) != "float32":
-            raise ValueError(f"Expected FP32 checkpoint: {key} has dtype {value.dtype}")
-    missing, unexpected = model.set_state_dict(state)
-    if missing or unexpected:
-        raise ValueError(f"Paddle state loading mismatch: missing={missing}, unexpected={unexpected}")
-    model.eval()
-    model.weight_loading_info = {
-        "source": str(checkpoint),
-        "format": "paddle-native-pdparams",
-        "dtype": "float32",
-        "num_loaded": len(state),
-        "missing_keys": [],
-        "unexpected_keys": [],
-    }
+    model = AutoModel.from_pretrained(str(directory), dtype="float32", use_safetensors=False, local_files_only=True)
+    for key, value in model.state_dict().items():
+        if value.dtype != paddle.float32:
+            raise ValueError(f"Expected FP32 model: {key} has dtype {value.dtype}")
     return model
