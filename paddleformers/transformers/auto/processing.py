@@ -68,6 +68,7 @@ PROCESSOR_MAPPING_NAMES = OrderedDict(
         ("llava", "LlavaProcessor"),
         ("fast_vlm", "LlavaProcessor"),
         ("lfm2_vl", "Lfm2VlProcessor"),
+        ("internvl_chat", "InternVLProcessor"),
     ]
 )
 

@@ -177,7 +177,7 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     </tr>
     <!-- VLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="10" style="vertical-align: top;">VLM</td>
+      <td rowspan="12" style="vertical-align: top;">VLM</td>
       <td>FastVLM</td>
       <td>KamilaMila/FastVLM-0.5B（Transformers 原生格式）</td>
       <td>fast_vlm</td>
@@ -216,6 +216,16 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>Molmo</td>
       <td>allenai/Molmo-7B-D-0924、allenai/Molmo-7B-O-0924、allenai/Molmo-72B-0924</td>
       <td>molmo</td>
+    </tr>
+    <tr>
+      <td>InternVL3</td>
+      <td>OpenGVLab/InternVL3-1B</td>
+      <td>internvl3</td>
+    </tr>
+    <tr>
+      <td>InternVL3.5</td>
+      <td>OpenGVLab/InternVL3_5-1B</td>
+      <td>internvl3_5</td>
     </tr>
     <tr>
       <td>Qwen2.5-VL</td>

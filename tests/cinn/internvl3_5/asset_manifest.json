@@ -1,0 +1,98 @@
+[
+  {
+    "kind": "weight",
+    "file": "config.json",
+    "bytes": 2482,
+    "sha256": "8c7d84102aaee5f4f1a43d33864b023a7bf5bc8f491ec9db7441e2f9036dfd9b",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3_5-1B/media/config.json?ref=eade8d181d4e6ad542cface1fcf3b9558343f0c6"
+  },
+  {
+    "kind": "weight",
+    "file": "model.safetensors",
+    "bytes": 2121876280,
+    "sha256": "bc9de125b24f126fc8ef924aa7b9dea215e410a0703f1dca4e955aa63e9f13a4",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3_5-1B/media/model.safetensors?ref=eade8d181d4e6ad542cface1fcf3b9558343f0c6"
+  },
+  {
+    "kind": "weight",
+    "file": "generation_config.json",
+    "bytes": 69,
+    "sha256": "d599f7f3bee654c13b4b53652d239efb4bf80fbf4b4e46f57318f41b981bae9a",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3_5-1B/media/generation_config.json?ref=eade8d181d4e6ad542cface1fcf3b9558343f0c6"
+  },
+  {
+    "kind": "weight",
+    "file": "preprocessor_config.json",
+    "bytes": 666,
+    "sha256": "af09ffbe57900d5ae07f93f4c20693559a272e32fa6c5f816132cb71985aac98",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3_5-1B/media/preprocessor_config.json?ref=eade8d181d4e6ad542cface1fcf3b9558343f0c6"
+  },
+  {
+    "kind": "weight",
+    "file": "processor_config.json",
+    "bytes": 72,
+    "sha256": "3511f4ae65c2fa5c1ab6a0fb2bb2fe767d6f0ee53ba412953b33acc892327c2a",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3_5-1B/media/processor_config.json?ref=eade8d181d4e6ad542cface1fcf3b9558343f0c6"
+  },
+  {
+    "kind": "weight",
+    "file": "tokenizer.json",
+    "bytes": 11424300,
+    "sha256": "6581c44164d273d4222df982905a7e0450dcf3a4a7ebe98f9ec53e4de05beffe",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3_5-1B/media/tokenizer.json?ref=eade8d181d4e6ad542cface1fcf3b9558343f0c6"
+  },
+  {
+    "kind": "weight",
+    "file": "tokenizer_config.json",
+    "bytes": 7164,
+    "sha256": "01fa09d7bd718d09a7d795aec4fb310f2be928b5273fd16faf64037f0e3993d5",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3_5-1B/media/tokenizer_config.json?ref=eade8d181d4e6ad542cface1fcf3b9558343f0c6"
+  },
+  {
+    "kind": "weight",
+    "file": "vocab.json",
+    "bytes": 2776833,
+    "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3_5-1B/media/vocab.json?ref=eade8d181d4e6ad542cface1fcf3b9558343f0c6"
+  },
+  {
+    "kind": "weight",
+    "file": "merges.txt",
+    "bytes": 1671853,
+    "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3_5-1B/media/merges.txt?ref=eade8d181d4e6ad542cface1fcf3b9558343f0c6"
+  },
+  {
+    "kind": "weight",
+    "file": "added_tokens.json",
+    "bytes": 892,
+    "sha256": "e5c2531bd62d25dd2a7401203a20f7ffb0976a026299cb4d6ff2d559d7ac3e28",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3_5-1B/media/added_tokens.json?ref=eade8d181d4e6ad542cface1fcf3b9558343f0c6"
+  },
+  {
+    "kind": "weight",
+    "file": "special_tokens_map.json",
+    "bytes": 744,
+    "sha256": "13a6dea522a937ef05172912c66214162c75165e723a3d6cf4ae2d09752013bf",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3_5-1B/media/special_tokens_map.json?ref=eade8d181d4e6ad542cface1fcf3b9558343f0c6"
+  },
+  {
+    "kind": "weight",
+    "file": "chat_template.jinja",
+    "bytes": 475,
+    "sha256": "cabb34545cf3d04f4d256439f6b8e9f6fcf61edaaee3b8cb5c0937a7ea6206d7",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3_5-1B/media/chat_template.jinja?ref=eade8d181d4e6ad542cface1fcf3b9558343f0c6"
+  },
+  {
+    "kind": "asset",
+    "file": "data/images24.npz",
+    "bytes": 3613374,
+    "sha256": "37ada9317bb4676633e6e4da9df5cdfd9c66e882fbcb2192cf95c405ffb2e3d5"
+  },
+  {
+    "kind": "asset",
+    "file": "data/images_manifest.json",
+    "bytes": 1655,
+    "sha256": "784f3ae0ed49f00e284557d2a21a6b92829e6963ccc0d32df47cbc2b0a467267"
+  }
+]

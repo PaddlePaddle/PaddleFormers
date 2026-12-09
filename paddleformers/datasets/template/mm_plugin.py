@@ -1891,6 +1891,65 @@ class GlmOcrPlugin(BasePlugin):
 
 
 @dataclass
+class InternVLPlugin(BasePlugin):
+    r"""InternVL3 / InternVL3.5: each image is split into 448x448 tiles and every tile becomes `image_seq_length`
+    `<IMG_CONTEXT>` tokens, wrapped in `<img>` ... `</img>` as `InternVLProcessor` does."""
+
+    @override
+    def get_mm_inputs(
+        self,
+        images,
+        videos,
+        audios,
+        processor,
+        **kwargs,
+    ):
+        self._validate_input(processor, images, videos, audios)
+        if len(images) == 0:
+            return {}
+        # The image processor tiles the original image; resize only when max/min pixels are set explicitly.
+        images = self._regularize_images(
+            images,
+            image_max_pixels=getattr(processor, "image_max_pixels", None) or float("inf"),
+            image_min_pixels=getattr(processor, "image_min_pixels", None) or 0,
+        )["images"]
+        mm_inputs = dict(processor.image_processor(images, return_tensors="pd"))
+        mm_inputs.pop("image_flags", None)
+        return mm_inputs
+
+    @override
+    def process_messages(
+        self,
+        messages,
+        images,
+        videos,
+        audios,
+        mm_inputs,
+        processor,
+    ):
+        self._validate_input(processor, images, videos, audios)
+        self._validate_messages(messages, images, videos, audios)
+        if len(images) == 0:
+            return messages
+
+        num_patches_list = mm_inputs["num_patches_list"]
+        messages = deepcopy(messages)
+        image_index = 0
+        for message in messages:
+            content = message["content"]
+            while IMAGE_PLACEHOLDER in content:
+                image_tokens = (
+                    processor.img_start_token
+                    + processor.img_context_token * processor.image_seq_length * num_patches_list[image_index]
+                    + processor.img_end_token
+                )
+                content = content.replace(IMAGE_PLACEHOLDER, image_tokens, 1)
+                image_index += 1
+            message["content"] = content
+        return messages
+
+
+@dataclass
 class KimiK3Plugin(BasePlugin):
     """Kimi-K3 plugin."""
 
@@ -2013,6 +2072,7 @@ PLUGINS = {
     "glm_ocr": GlmOcrPlugin,
     "molmo": MolmoPlugin,
     "kimi_k3": KimiK3Plugin,
+    "internvl": InternVLPlugin,
 }
 
 
