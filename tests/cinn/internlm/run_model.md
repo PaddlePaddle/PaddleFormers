@@ -1,6 +1,6 @@
 # InternLM-7B: dynamic / CINN reproduction
 
-This directory adds the two entry points used by the CINN examples in PRs [#5029](https://github.com/PaddlePaddle/PaddleFormers/pull/5029) and [#5030](https://github.com/PaddlePaddle/PaddleFormers/pull/5030). Both use the same pretrained InternLM-7B model, inputs and configuration. Training calls the official PaddleFormers SFT launcher; inference measures an independent model forward.
+This directory provides dynamic and CINN entry points using the same pretrained InternLM-7B model, inputs and configuration. Training calls the official PaddleFormers SFT launcher; inference measures an independent model forward.
 
 ## Scope and configuration
 
@@ -115,19 +115,7 @@ The commands above were rerun with both packaged entry points on the stated A100
 | Training FPS (samples/s) | 3.6973 | 3.9730 | +7.46% |
 | Mean loss, steps 400-500 | 9.79801082367e-05 | 9.79653559265e-05 | Paired loss MAE 7.83327e-08 |
 
-Across all 500 paired steps, loss MAE was 1.00066e-05 and max absolute difference was 0.000480182. FP32 forward logits MAE was 0.000219005, max absolute difference was 0.003753662109, and argmax agreement was 100%. The exact model/data manifest SHA-256 was `ba066b24f43c73b656ba559d68e04b3f292f3419fb5523d1b43a950223b7721c`. Raw per-step values, synchronized timings, flags and comparison plots are emitted in the output layout above; the numbers are not smoothed or substituted from the historical run.
-
-## Historical expected effect
-
-The earlier no-parallel-matmul-fusion measurement used the same 32-layer block boundary, data and LoRA setup on an A100 with PaddleFormers model code at `a7c34058128cc1786a77f2e89c0fe236aa6aa45d`. It used the previous test driver and is provided as a historical reference, not as a new result obtained with the entry points added here.
-
-| Metric | Dynamic | CINN | Comparison |
-| --- | ---: | ---: | ---: |
-| Forward latency (ms) | 46.5279 | 37.5521 | Latency -19.29%; throughput +23.90% |
-| Training FPS (samples/s) | 3.6658 | 3.9406 | +7.50% |
-| Mean loss, steps 400-500 | 0.0000979801 | 0.0000979654 | Paired loss MAE 7.8333e-8 |
-
-The historical FP32 logits max absolute difference was 0.0037536621, with identical argmax on the supplied forward input. These figures characterize this fixture and compiler build; rerun the packaged entry points to obtain the current result.
+Across all 500 paired steps, loss MAE was 1.00066e-05 and max absolute difference was 0.000480182. FP32 forward logits MAE was 0.000219005, max absolute difference was 0.003753662109, and argmax agreement was 100%. The exact model/data manifest SHA-256 was `ba066b24f43c73b656ba559d68e04b3f292f3419fb5523d1b43a950223b7721c`. Raw per-step values, synchronized timings, flags and comparison plots are emitted in the output layout above; the numbers are reported directly from this validation run without smoothing.
 
 ## Separate AIStudio delivery
 

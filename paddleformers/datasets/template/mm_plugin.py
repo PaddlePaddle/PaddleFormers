@@ -44,6 +44,7 @@ from paddleformers.transformers.qwen3_omni_moe.processor import (
     Qwen3OmniMoeProcessorKwargs,
 )
 
+from ...transformers.feature_extraction_utils import BatchFeature
 from ...utils.log import logger
 from .augment_utils import (
     JpegCompression,
@@ -390,6 +391,127 @@ class BasePlugin(MMPluginMixin):
 
         self._validate_input(processor, images, videos, audios)
         return self._get_mm_inputs(images, videos, audios, processor, **kwargs)
+
+
+@dataclass
+class FastVlmPlugin(BasePlugin):
+    """Native FastVLM image tokens are expanded before collation."""
+
+    @override
+    def process_tokens(self, tokens, processor, labels=None):
+        labels = deepcopy(tokens) if labels is None else deepcopy(labels)
+        if len(labels) != len(tokens):
+            raise ValueError("FastVLM tokens and labels must have the same length.")
+        image_token_id = processor.image_token_id
+        return [-100 if token == image_token_id else label for token, label in zip(tokens, labels)]
+
+    @override
+    def get_mm_inputs(self, images, videos, audios, processor, **kwargs):
+        self._validate_input(processor, images, videos, audios)
+        if videos or audios:
+            raise ValueError("FastVLM supports image input only.")
+        if not images:
+            return {}
+        processed_images = [
+            (self._img_download(image) if isinstance(image, str) else image).convert("RGB") for image in images
+        ]
+        image_inputs = processor.image_processor(processed_images, return_tensors="np")
+        return dict(BatchFeature(data=dict(image_inputs), tensor_type="pd"))
+
+    def process_messages(self, messages, images, videos, audios, mm_inputs, processor):
+        self._validate_input(processor, images, videos, audios)
+        self._validate_messages(messages, images, videos, audios)
+        messages = deepcopy(messages)
+        if images:
+            if self.image_token != processor.image_token:
+                raise ValueError("FastVLM template and processor image tokens must match")
+            expanded, _ = processor.expand_image_placeholders([message["content"] for message in messages], mm_inputs)
+            for message, content in zip(messages, expanded):
+                message["content"] = content
+        return messages
+
+
+@dataclass
+class Lfm2VlPlugin(BasePlugin):
+    @override
+    def process_messages(
+        self,
+        messages,
+        images,
+        videos,
+        audios,
+        mm_inputs,
+        processor,
+    ):
+        self._validate_input(processor, images, videos, audios)
+        self._validate_messages(messages, images, videos, audios)
+        if len(images) > 1:
+            raise ValueError("LFM2-VL currently supports exactly one image per sample.")
+
+        messages = deepcopy(messages)
+        image_index = 0
+        for message in messages:
+            if IMAGE_PLACEHOLDER not in message["content"]:
+                continue
+
+            replacement = processor._tokens_per_image(
+                mm_inputs["image_rows"][image_index],
+                mm_inputs["image_cols"][image_index],
+                mm_inputs["image_sizes"][image_index],
+                use_special_tokens=True,
+            )
+            message["content"] = message["content"].replace(IMAGE_PLACEHOLDER, replacement, 1)
+            image_index += 1
+
+        # Expansion-only metadata must not reach the multimodal collator:
+        # image_sizes there denotes model tensors, not this Python size list.
+        for key in ("image_rows", "image_cols", "image_sizes"):
+            mm_inputs.pop(key, None)
+        return messages
+
+    @override
+    def process_tokens(self, tokens, processor, labels=None):
+        labels = deepcopy(tokens) if labels is None else deepcopy(labels)
+        if len(labels) != len(tokens):
+            raise ValueError("LFM2-VL tokens and labels must have the same length.")
+        image_processor = processor.image_processor
+        masked_tokens = [
+            processor.image_token,
+            processor.image_start_token,
+            processor.image_end_token,
+            processor.image_thumbnail_token,
+        ]
+        masked_tokens.extend(
+            f"<|img_row_{row}_col_{column}|>"
+            for row in range(1, image_processor.max_tiles + 1)
+            for column in range(1, image_processor.max_tiles + 1)
+        )
+        masked_token_ids = set(processor.tokenizer.convert_tokens_to_ids(masked_tokens))
+        unk_token_id = getattr(processor.tokenizer, "unk_token_id", None)
+        if unk_token_id is not None:
+            masked_token_ids.discard(unk_token_id)
+        return [-100 if token in masked_token_ids else label for token, label in zip(tokens, labels)]
+
+    @override
+    def get_mm_inputs(
+        self,
+        images,
+        videos,
+        audios,
+        processor,
+        **kwargs,
+    ):
+        self._validate_input(processor, images, videos, audios)
+        if videos or audios:
+            raise ValueError("LFM2-VL supports image input only.")
+        if not images:
+            return {}
+
+        processed_images = [
+            (self._img_download(image) if isinstance(image, str) else image).convert("RGB") for image in images
+        ]
+        mm_inputs = dict(processor.image_processor(processed_images, return_tensors="pd", return_row_col_info=True))
+        return mm_inputs
 
 
 @dataclass
@@ -1065,6 +1187,56 @@ class Qwen2VLPlugin(BasePlugin):
 
             message["content"] = content
 
+        return messages
+
+
+@dataclass
+class Ovis2Plugin(BasePlugin):
+    """Expand Ovis2 image placeholders and prepare image patches for SFT."""
+
+    @override
+    def _get_mm_inputs(
+        self,
+        images,
+        videos,
+        audios,
+        processor,
+        **kwargs,
+    ):
+        if videos or audios:
+            raise ValueError("Ovis2 only supports image inputs.")
+
+        mm_inputs = {}
+        if images:
+            images = self._regularize_images(
+                images,
+                image_max_pixels=getattr(processor, "image_max_pixels", 768 * 768),
+                image_min_pixels=getattr(processor, "image_min_pixels", 32 * 32),
+            )["images"]
+            mm_inputs.update(processor.image_processor(images, return_tensors="pd"))
+
+        return mm_inputs
+
+    @override
+    def process_messages(
+        self,
+        messages,
+        images,
+        videos,
+        audios,
+        mm_inputs,
+        processor,
+    ):
+        self._validate_input(processor, images, videos, audios)
+        self._validate_messages(messages, images, videos, audios)
+        messages = deepcopy(messages)
+        expanded = processor.expand_image_placeholders(
+            [message["content"] for message in messages],
+            mm_inputs.get("grids", []),
+            prompt_image_token=IMAGE_PLACEHOLDER,
+        )
+        for message, content in zip(messages, expanded):
+            message["content"] = content
         return messages
 
 
@@ -1769,6 +1941,65 @@ class GlmOcrPlugin(BasePlugin):
 
 
 @dataclass
+class InternVLPlugin(BasePlugin):
+    r"""InternVL3 / InternVL3.5: each image is split into 448x448 tiles and every tile becomes `image_seq_length`
+    `<IMG_CONTEXT>` tokens, wrapped in `<img>` ... `</img>` as `InternVLProcessor` does."""
+
+    @override
+    def get_mm_inputs(
+        self,
+        images,
+        videos,
+        audios,
+        processor,
+        **kwargs,
+    ):
+        self._validate_input(processor, images, videos, audios)
+        if len(images) == 0:
+            return {}
+        # The image processor tiles the original image; resize only when max/min pixels are set explicitly.
+        images = self._regularize_images(
+            images,
+            image_max_pixels=getattr(processor, "image_max_pixels", None) or float("inf"),
+            image_min_pixels=getattr(processor, "image_min_pixels", None) or 0,
+        )["images"]
+        mm_inputs = dict(processor.image_processor(images, return_tensors="pd"))
+        mm_inputs.pop("image_flags", None)
+        return mm_inputs
+
+    @override
+    def process_messages(
+        self,
+        messages,
+        images,
+        videos,
+        audios,
+        mm_inputs,
+        processor,
+    ):
+        self._validate_input(processor, images, videos, audios)
+        self._validate_messages(messages, images, videos, audios)
+        if len(images) == 0:
+            return messages
+
+        num_patches_list = mm_inputs["num_patches_list"]
+        messages = deepcopy(messages)
+        image_index = 0
+        for message in messages:
+            content = message["content"]
+            while IMAGE_PLACEHOLDER in content:
+                image_tokens = (
+                    processor.img_start_token
+                    + processor.img_context_token * processor.image_seq_length * num_patches_list[image_index]
+                    + processor.img_end_token
+                )
+                content = content.replace(IMAGE_PLACEHOLDER, image_tokens, 1)
+                image_index += 1
+            message["content"] = content
+        return messages
+
+
+@dataclass
 class KimiK3Plugin(BasePlugin):
     """Kimi-K3 plugin."""
 
@@ -1876,8 +2107,11 @@ class KimiK3Plugin(BasePlugin):
 
 PLUGINS = {
     "base": BasePlugin,
+    "fast_vlm": FastVlmPlugin,
+    "lfm2_vl": Lfm2VlPlugin,
     "phi4_multimodal": Phi4MultimodalPlugin,
     "ernie_vl": ErnieVLPlugin,
+    "ovis2": Ovis2Plugin,
     "qwen2_vl": Qwen2VLPlugin,
     "aya_vision": AyaVisionPlugin,
     "paddleocr_vl": PaddleOCRVLPlugin,
@@ -1889,6 +2123,7 @@ PLUGINS = {
     "glm_ocr": GlmOcrPlugin,
     "molmo": MolmoPlugin,
     "kimi_k3": KimiK3Plugin,
+    "internvl": InternVLPlugin,
 }
 
 

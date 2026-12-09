@@ -11,6 +11,7 @@
 |Seed-OSS|✓|✓|✓|x|x|
 |Granite|✓|✓|✓|✓|✓|
 |Hunyuan Dense V1|✓|✓|✓|x|x|
+|InternLM|✓|✓|✓|x|x|
 |LLaMA3|✓|✓|✓|✓|✓|
 |LLaMA4-Text|✓|✓|✓|x|x|
 |MiniMax-Text-01|✓|✓|✓|x|x|
@@ -21,12 +22,17 @@
 |Qwen2|✓|✓|✓|✓|✓|
 |Qwen3|✓|✓|✓|✓|✓|
 |Qwen3-Next|✓|✓|✓|✓|✓|
+|FastVLM|x|✓|x|x|x|
+|LFM2-VL|x|✓|✓|x|x|
 |Llama Guard 4|x|✓|✓|x|x|
 |🏛️ERNIE-4.5-VL|x|✓|✓|x|x|
 |Phi-4-multimodal|x|✓|✓|x|x|
 |AyaVision|x|✓|✓|x|x|
 |🏛️PaddleOCR-VL|x|✓|✓|x|x|
 |Molmo|x|✓|✓|x|x|
+|Ovis2|x|✓|✓|x|x|
+|InternVL3|x|✓|✓|x|x|
+|InternVL3.5|x|✓|✓|x|x|
 |Qwen2.5-VL|x|✓|✓|x|x|
 |Qwen3-VL|x|✓|✓|x|x|
 
@@ -43,6 +49,7 @@
 |Seed-OSS|✓|✓|-|x|✓|✓|
 |Granite|✓|✓|-|x|✓|✓|
 |Hunyuan Dense V1|✓|✓|-|x|✓|✓|
+|InternLM|x|x|-|x|x|x|
 |LLaMA3|✓|✓|-|x|✓|✓|
 |LLaMA4-Text|x|x|x|x|✓|✓|
 |MiniMax-Text-01|x|x|x|x|✓|✓|
@@ -53,12 +60,17 @@
 |Qwen2|✓|✓|x|x|✓|✓|
 |Qwen3|✓|✓|✓|✓|✓|✓|
 |Qwen3-Next|✓|✓|✓|x|✓|✓|
+|FastVLM|✓|x|-|x|x|x|
+|LFM2-VL|x|x|-|x|x|x|
 |Llama Guard 4|x|x|-|x|x|x|
 |🏛️ERNIE-4.5-VL|✓|✓|✓|x|✓|✓|
 |Phi-4-multimodal|x|x|-|x|✓|✓|
 |AyaVision|x|x|-|x|✓|✓|
 |🏛️PaddleOCR-VL|x|x|-|x|✓|✓|
 |Molmo|x|x|x|x|✓|✓|
+|Ovis2|x|x|-|x|x|x|
+|InternVL3|✓|x|-|x|✓|✓|
+|InternVL3.5|✓|x|x|x|✓|✓|
 |Qwen2.5-VL|✓|x|-|x|✓|✓|
 |Qwen3-VL|x|x|✓|x|✓|✓|
 
@@ -68,3 +80,6 @@
 |🏛️PaddleOCR-VL|✓|✓|x|✓|
 |🏛️ERNIE-4.5|✓|✓|✓|✓|
 |DeepSeekv3|✓|x|x|x|
+|InternLM|x|x|x|x|
+
+InternLM 当前覆盖 `internlm/internlm-7b` 基础模型，支持 PT / CPT、SFT 和 SFT-LoRA。已完成 FP32 前向与生成精度对齐，以及官方 SFT 入口的 LoRA 训练和 CINN 对比；复现方式与测试范围见 [InternLM CINN 测试说明](../../tests/cinn/internlm/run_model.md)。DPO、多卡分布式和国产芯片训练尚未验证，相应项目暂标为 `x`；`-` 表示不适用。

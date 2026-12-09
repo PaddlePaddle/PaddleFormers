@@ -59,11 +59,14 @@ MAPPING_NAMES = OrderedDict(
         ("DeepseekV3", "deepseek_v3"),
         ("DeepseekV32", "deepseek_v32"),
         ("PaliGemma2", "paligemma2"),
+        ("FastVlm", "fast_vlm"),
         ("DiffTransformer", "diff_transformer"),
         ("Ernie4_5", "ernie4_5"),
         ("Ernie4_5_Moe", "ernie4_5_moe"),
         ("Ernie4_5_VLMoe", "ernie4_5_moe_vl"),
         ("PaddleOCRVL", "paddleocr_vl"),
+        ("Lfm2Vl", "lfm2_vl"),
+        ("Lfm2", "lfm2"),
         ("HunYuanDenseV1", "hunyuan"),
         ("Llama", "llama"),
         ("Llama4", "llama4"),
@@ -107,10 +110,12 @@ MAPPING_NAMES = OrderedDict(
         ("StableLm", "stablelm"),
         ("Molmo", "molmo"),
         ("Olmo2", "olmo2"),
+        ("Ovis2", "ovis2"),
         ("Olmo3", "olmo3"),
         ("InternLM", "internlm"),
         ("InternLM3", "intern_lm3"),
         ("InternLM2", "intern"),
+        ("InternVLChat", "internvl"),
     ]
 )
 

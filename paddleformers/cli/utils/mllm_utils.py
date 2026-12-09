@@ -25,6 +25,8 @@ _ALL_MODULES = ["vision", "aligner", "llm"]
 
 
 class MLLMModelMapping:
+    fast_vlm = "fast_vlm"
+    lfm2_vl = "lfm2_vl"
     aya_vision = "aya_vision"
     qwen2_5_vl = "qwen2_5_vl"
     qwen3_vl = "qwen3_vl"
@@ -34,6 +36,8 @@ class MLLMModelMapping:
     ernie4_5_moe_vl = "ernie4_5_moe_vl"
     glm4v_moe = "glm4v_moe"
     molmo = "molmo"
+    ovis2 = "ovis2"
+    internvl_chat = "internvl_chat"
 
 
 @dataclass
@@ -192,8 +196,32 @@ def freeze_model_parameters(model, freeze_config):
 
 register_multimodel_keys(
     MultiModelKeys(
+        model_dtype=MLLMModelMapping.fast_vlm,
+        aligner="model.multi_modal_projector",
+        llm=["model.language_model", "lm_head"],
+        vision="model.vision_tower",
+    )
+)
+register_multimodel_keys(
+    MultiModelKeys(
+        model_dtype=MLLMModelMapping.lfm2_vl,
+        aligner="model.multi_modal_projector",
+        llm=["model.language_model", "lm_head"],
+        vision="model.vision_tower",
+    )
+)
+register_multimodel_keys(
+    MultiModelKeys(
         model_dtype=MLLMModelMapping.aya_vision,
         aligner="model.multi_modal_projector",
+        llm=["model.language_model", "lm_head"],
+        vision="model.vision_tower",
+    )
+)
+register_multimodel_keys(
+    MultiModelKeys(
+        model_dtype=MLLMModelMapping.ovis2,
+        aligner="model.visual_embeddings_table",
         llm=["model.language_model", "lm_head"],
         vision="model.vision_tower",
     )
@@ -204,6 +232,14 @@ register_multimodel_keys(
         aligner="model.vision_backbone.image_projector",
         llm=["model.embed_tokens", "model.layers", "model.norm", "lm_head"],
         vision="model.vision_backbone",
+    )
+)
+register_multimodel_keys(
+    MultiModelKeys(
+        model_dtype=MLLMModelMapping.internvl_chat,
+        aligner="mlp1",
+        llm="language_model",
+        vision="vision_model",
     )
 )
 register_multimodel_keys(

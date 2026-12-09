@@ -58,6 +58,7 @@ IMAGE_PROCESSOR_MAPPING_NAMES.update(
         "paddleocr_vl": ("PaddleOCRVLImageProcessor"),
         "phi4_multimodal": ("Phi4MultimodalImageProcessor"),
         "gemma3": ("Gemma3ImageProcessor", "Gemma3ImageProcessorFast"),
+        "ovis2": ("Ovis2ImageProcessor"),
         "llama4": ("Llama4ImageProcessor", "Llama4ImageProcessorFast"),
         "qwen2_5_vl": ("Qwen2VLImageProcessor", "Qwen2VLImageProcessorFast"),
         "qwen2_vl": ("Qwen2VLImageProcessor", "Qwen2VLImageProcessorFast"),
@@ -65,6 +66,10 @@ IMAGE_PROCESSOR_MAPPING_NAMES.update(
         "glm_ocr": ("Glm46VImageProcessor"),
         "molmo": ("MolmoImageProcessor"),
         "paligemma": ("PaliGemmaImageProcessor"),
+        "fast_vlm": ("CLIPImageProcessor", None),
+        "lfm2_vl": ("Lfm2VlImageProcessor"),
+        "internvl_chat": ("InternVLImageProcessor"),
+        "intern_vit_6b": ("InternVLImageProcessor"),
     }
 )
 
@@ -244,6 +249,26 @@ def _bind_paddle_mixin_if_available(image_processor_class):
     return type(image_processor_class.__name__, (PaddleImageProcessingMixin, image_processor_class), {})
 
 
+def _get_model_type(pretrained_model_name_or_path, config=None, **kwargs):
+    """Best-effort read of `model_type` from `config` or from the `config.json` next to the image processor."""
+    model_type = getattr(config, "model_type", None)
+    if model_type is not None:
+        return model_type
+    try:
+        config_file = resolve_file_path(
+            pretrained_model_name_or_path,
+            CONFIG_NAME,
+            kwargs.get("subfolder"),
+            cache_dir=kwargs.get("cache_dir"),
+            download_hub=kwargs.get("download_hub"),
+            force_return=True,
+        )
+        with open(config_file, encoding="utf-8") as reader:
+            return json.load(reader).get("model_type")
+    except Exception:
+        return None
+
+
 class AutoImageProcessor(hf.AutoImageProcessor):
     """
     Smart AutoImageProcessor that automatically adapts based on available dependencies:
@@ -315,6 +340,12 @@ class AutoImageProcessor(hf.AutoImageProcessor):
             and config_dict.get("processor_class") == "PaliGemmaProcessor"
         ):
             image_processor_type = "PaliGemmaImageProcessor"
+        if (
+            image_processor_type in {"GotOcr2ImageProcessor", "GotOcr2ImageProcessorFast"}
+            and config_dict.get("processor_class") == "InternVLProcessor"
+        ):
+            image_processor_type = "InternVLImageProcessor"
+            use_fast = False
         image_processor_auto_map = None
         if "AutoImageProcessor" in config_dict.get("auto_map", {}):
             image_processor_auto_map = config_dict["auto_map"]["AutoImageProcessor"]
@@ -325,6 +356,12 @@ class AutoImageProcessor(hf.AutoImageProcessor):
             feature_extractor_class = config_dict.pop("feature_extractor_type", None)
             if feature_extractor_class is not None:
                 image_processor_type = feature_extractor_class.replace("FeatureExtractor", "ImageProcessor")
+                # InternVL3 checkpoints ship a legacy `CLIPFeatureExtractor` config, but `internvl_chat` models need
+                # the dynamic tiling of `InternVLImageProcessor`; a CLIP image processor would silently produce
+                # wrong inputs.
+                if _get_model_type(pretrained_model_name_or_path, config, **kwargs) == "internvl_chat":
+                    image_processor_type = "InternVLImageProcessor"
+                    use_fast = False
             if "AutoFeatureExtractor" in config_dict.get("auto_map", {}):
                 feature_extractor_auto_map = config_dict["auto_map"]["AutoFeatureExtractor"]
                 image_processor_auto_map = feature_extractor_auto_map.replace("FeatureExtractor", "ImageProcessor")
