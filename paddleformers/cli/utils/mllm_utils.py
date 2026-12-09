@@ -37,6 +37,7 @@ class MLLMModelMapping:
     glm4v_moe = "glm4v_moe"
     molmo = "molmo"
     ovis2 = "ovis2"
+    internvl_chat = "internvl_chat"
 
 
 @dataclass
@@ -231,6 +232,14 @@ register_multimodel_keys(
         aligner="model.vision_backbone.image_projector",
         llm=["model.embed_tokens", "model.layers", "model.norm", "lm_head"],
         vision="model.vision_backbone",
+    )
+)
+register_multimodel_keys(
+    MultiModelKeys(
+        model_dtype=MLLMModelMapping.internvl_chat,
+        aligner="mlp1",
+        llm="language_model",
+        vision="vision_model",
     )
 )
 register_multimodel_keys(

@@ -513,6 +513,22 @@ def get_lora_target_modules(model):
             "model.multi_modal_projector.*linear_1.*",
             "model.multi_modal_projector.*linear_2.*",
         ]
+    elif model.config.model_type == "internvl_chat":
+        target_modules = [
+            # Language Model (Qwen2 / Qwen3 with fused projections)
+            "language_model.*qkv_proj.*",
+            "language_model.*o_proj.*",
+            "language_model.*up_gate_proj.*",
+            "language_model.*down_proj.*",
+            # Vision Encoder (InternViT)
+            "vision_model.*attn.qkv.*",
+            "vision_model.*attn.proj",
+            "vision_model.*fc1.*",
+            "vision_model.*fc2.*",
+            # Projector
+            "mlp1.1",
+            "mlp1.3",
+        ]
     elif model.config.model_type == "paddleocr_vl":
         target_modules = [
             # Language Model
