@@ -29,6 +29,7 @@
 |AyaVision|x|✓|✓|x|x|
 |🏛️PaddleOCR-VL|x|✓|✓|x|x|
 |Molmo|x|✓|✓|x|x|
+|Ovis2|x|✓|✓|x|x|
 |InternVL3|x|✓|✓|x|x|
 |InternVL3.5|x|✓|✓|x|x|
 |Qwen2.5-VL|x|✓|✓|x|x|
@@ -65,6 +66,7 @@
 |AyaVision|x|x|-|x|✓|✓|
 |🏛️PaddleOCR-VL|x|x|-|x|✓|✓|
 |Molmo|x|x|x|x|✓|✓|
+|Ovis2|x|x|-|x|x|x|
 |InternVL3|✓|x|-|x|✓|✓|
 |InternVL3.5|✓|x|x|x|✓|✓|
 |Qwen2.5-VL|✓|x|-|x|✓|✓|
