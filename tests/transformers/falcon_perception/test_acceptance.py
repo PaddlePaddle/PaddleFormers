@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[3] / "examples/falcon_perception/compare_reference.py"
+SCRIPT = Path(__file__).resolve().with_name("reference_comparison.py")
 spec = importlib.util.spec_from_file_location("falcon_comparison", SCRIPT)
 comparison = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(comparison)
@@ -108,7 +108,7 @@ def test_additional_diagnostics_do_not_override_user_acceptance(tmp_path, monkey
                 logits=np.zeros([1, 3], dtype="float32"),
             )
     args = [
-        "compare_reference.py",
+        "reference_comparison.py",
         "--reference",
         str(tmp_path / "reference"),
         "--actual",
