@@ -26,18 +26,30 @@ This measures dynamic Paddle versus CINN Paddle with the same official training 
 
 The reference machine has one NVIDIA A100-SXM4-80GB. The validated software is Python 3.12.16, Paddle `3.4.0.post20260728`, commit `8a1040b3d08ef64fcf7aa8a41dad18cc861b7eb9`, CUDA 12.9 and cuDNN 9.9. Use the complete commit recorded in `run.json` when comparing environments. Install this PaddleFormers checkout and its SFT dependencies following the repository installation instructions. The comparison additionally needs NumPy; Matplotlib is optional for plots. A different Paddle build or accelerator requires a fresh measurement.
 
-Set `MODEL_PATH` to the converted Hugging Face-layout InternLM-7B safetensors checkpoint. It contains `config.json`, `model.safetensors.index.json`, the eight indexed safetensors shards, `tokenizer.model`, `tokenizer_config.json`, `special_tokens_map.json` and `generation_config.json`. The original InternLM-7B checkpoint is published as [internlm/internlm-7b](https://huggingface.co/internlm/internlm-7b). If downloading `.bin` weights, convert them to safetensors with the appropriate index and retain the matching configuration and tokenizer; changing the file suffix does not convert the weights.
+The exact converted InternLM-7B checkpoint used by this benchmark is published in the [AIStudio model repository](https://git.aistudio.baidu.com/MiniCPM/InternLM.git), at commit `9fdb60c6c3ba0df120ce208f17f90b17c67e0be3`. It contains all eight safetensors shards, `model.safetensors.index.json`, `config.json`, `generation_config.json`, `tokenizer.model`, `tokenizer_config.json` and `special_tokens_map.json`: 14 required model files totaling 14,645,652,384 bytes. These are the already converted reference weights; no .bin conversion is needed. The safetensors preserve Hugging Face tensor names and layouts. Both benchmark training and inference enable `convert_from_hf=True` when loading them into Paddle. The model originates from [internlm/internlm-7b](https://huggingface.co/internlm/internlm-7b); the model repository retains the upstream model description and licensing information.
 
-`asset_manifest.json` pins the byte size and SHA-256 of every model file used for this run and both included data files. Each process verifies this manifest before importing Paddle or allocating GPU memory. The Git attributes preserve the fixture bytes, including recorded line endings, across checkouts. A differently serialized checkpoint can contain equivalent tensors but have different hashes: it is not the exact reference artifact. Do not edit the manifest merely to bypass a mismatch. Publish and record a separate manifest and new results when deliberately testing a different artifact.
+Install Git LFS before downloading. From the PaddleFormers repository root, use a new destination directory and run:
 
-No checkpoint is downloaded by these scripts or committed to Git. The measured converted checkpoint is currently supplied through the existing test environment; a public mirror of this exact converted artifact is a separate model-space delivery item. A fresh machine needs that matching artifact before it can reproduce the reference numbers. The scripts fail clearly if it is missing. `MODEL_PATH`, `PYTHON_BIN`, `GPU_ID` and `RESULTS_DIR` are configurable; no server address, credentials or local Conda/CUDA path is embedded.
+```bash
+git lfs install
+export MODEL_PATH="$PWD/models/InternLM-7B"
+GIT_LFS_SKIP_SMUDGE=1 git clone https://git.aistudio.baidu.com/MiniCPM/InternLM.git "$MODEL_PATH"
+GIT_LFS_SKIP_SMUDGE=1 git -C "$MODEL_PATH" checkout --detach 9fdb60c6c3ba0df120ce208f17f90b17c67e0be3
+git -C "$MODEL_PATH" lfs pull
+```
+
+The repository supports anonymous read access; no upload Access Token is needed for these commands. Keep the pinned commit when reproducing the reference numbers. If the exact checkpoint is already available locally, set `MODEL_PATH` to that directory instead. Do not replace LFS pointer files with renamed .bin files.
+
+`asset_manifest.json` pins the byte size and SHA-256 of every model file used for this run and both included data files. The published checkpoint also includes a copy of this manifest. Each benchmark process verifies the manifest before importing Paddle or allocating GPU memory. The Git attributes preserve the fixture bytes, including recorded line endings, across checkouts. A differently serialized checkpoint can contain equivalent tensors but have different hashes: it is not the exact reference artifact. Do not edit the manifest merely to bypass a mismatch. Publish and record a separate manifest and new results when deliberately testing a different artifact.
+
+Model weights are hosted in AIStudio rather than this GitHub repository. `MODEL_PATH`, `PYTHON_BIN`, `GPU_ID` and `RESULTS_DIR` are configurable; no server address, credentials or local Conda/CUDA path is embedded.
 
 ## Run
 
 Run these commands from the PaddleFormers repository root, in the environment in which this checkout is installed. Ensure unrelated processes do not occupy the test GPU.
 
 ```bash
-export MODEL_PATH=/path/to/InternLM-7B
+: "${MODEL_PATH:?Download the matching AIStudio checkpoint first}"
 export PYTHON_BIN=python
 export GPU_ID=0
 export RESULTS_DIR="$PWD/tests/cinn/internlm/results/full-500"
@@ -119,4 +131,4 @@ The historical FP32 logits max absolute difference was 0.0037536621, with identi
 
 ## Separate AIStudio delivery
 
-This Git change supplies reproduction code, configuration, fixtures, asset checks and expected effects. AIStudio upload is a separate action: place the usage instructions at `script/readme.md`, upload both per-step training logs at `scripts/train_log/dy.log` and `scripts/train_log/cinn.log`, and put inference logs plus `comparison.json` and the relevant inference metadata at `scripts/infer_log/`. Keep the complete structured result directories and loss plots with the delivered logs for auditing. Upload the exact checkpoint to the model space and document its immutable download location and manifest; do not commit model weights or runtime logs to this repository.
+This Git change supplies reproduction code, configuration, fixtures, asset checks and expected effects. AIStudio upload is a separate action: place the usage instructions at `script/readme.md`, upload both per-step training logs at `scripts/train_log/dy.log` and `scripts/train_log/cinn.log`, and put inference logs plus `comparison.json` and the relevant inference metadata at `scripts/infer_log/`. Keep the complete structured result directories and loss plots with the delivered logs for auditing. The exact checkpoint is published at the pinned AIStudio model commit documented above; keep model weights and runtime logs out of this GitHub repository.
