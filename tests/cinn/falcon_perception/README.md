@@ -17,7 +17,7 @@ git lfs pull
 
 如需鉴权，使用个人 Access Token；不要把 token 写入测试代码或日志。权重目录需包含 `model_state.pdparams`、`conversion_manifest.json`、`config.json` 和完整 tokenizer 文件。`checkpoint.py` 校验权重 SHA256、参数名称、形状和 FP32 dtype。
 
-验收图片在模型空间的 `scripts/assets/sample_four_cats.png`，原图为 1280×480。SHA256：
+验收图片随本目录提供：[assets/sample_four_cats.png](assets/sample_four_cats.png)，原图为 1280×480。SHA256：
 
 ```text
 weights: 588cfe7d29c01bd513029e6e77365567b37d38f7ba30388c012f288aac9cf15a
@@ -26,11 +26,11 @@ image:   d6800de93cdc4f4cfdaf05e30eed5bf4ffe5b07dd7cfb772ef6b114f3b90d8ec
 
 ## 执行命令
 
-在 PaddleFormers 根目录设置路径。命令中的模型、图片和输出目录都需替换为本机路径。确保 CUDA 动态库可见，并激活 GPU Paddle 环境。
+在 PaddleFormers 根目录设置路径。模型目录需替换为本机权重路径，图片默认使用本目录附带的验收样例。确保 CUDA 动态库可见，并激活 GPU Paddle 环境。
 
 ```bash
 MODEL_DIR=/path/to/Falcon-Perception
-IMAGE="$MODEL_DIR/scripts/assets/sample_four_cats.png"
+IMAGE="$PWD/tests/cinn/falcon_perception/assets/sample_four_cats.png"
 OUT="$PWD/cinn-output/falcon_perception"
 mkdir -p "$OUT"
 
@@ -66,10 +66,10 @@ bash tests/cinn/falcon_perception/run_compare.sh   --model-dir "$MODEL_DIR" --im
 - 原图、镜像图、`dog` 查询和较小分辨率四组输入，分别对比原始动态图与优化路径。
 - prefill 前 20 个位置全词表 logits，以及所有 decode logits：最大绝对差阈值 `1e-2`；所有生成 token 一致，实例数和位置/大小一致，掩码 IoU ≥ `0.99`，logits 有限。
 - 固定样例通常自然生成 14 个 token、4 个实例；`dog` 查询可无实例。四组回归不等同于完整数据集精度评估。
-- 历史 CINN trace 采集真实输入的单个完整 28 层 decode 主干，包含生成的 `fn_` / CINN GPU kernel，不包含 prefill、词表投影及 AnyUp。2026-12-09 整理时 profiler 采集发生段错误；当前入口不启用 profiler，相关事件记录在模型空间的推理日志索引。
+- 当前入口不启用 profiler。2026-12-09 验证环境中单独采集 profiler 时发生段错误；本次精度和性能结果来自未开启 profiler 的完整成功运行。性能数字不代表编译覆盖率。
 - `summary.json`：逐轮耗时、首次耗时、精度数据、恢复检查；`compare` 模式另含编译开关对比。
-- `*-predictions.json`：主样例预测；模型空间 `scripts/infer_log/reference_20261207/results/profile/`：历史 CINN 执行证据。查看日志末尾 `FINAL_SUCCESS`，并检查精度项的 `passed=true`。
+- `*-predictions.json`：主样例预测。查看日志末尾 `FINAL_SUCCESS`，并检查精度项的 `passed=true`。
 
 源码、图片与权重在同一输入下运行；CINN 不改变权重、不降低精度、不缩层，也不裁剪任务输出。
 
-2026-12-09 整理后入口复测（同进程 10 轮）：动态图 **990.44 ms**，CINN **414.79 ms**，耗时降低 **58.12%**。四组精度回归和两个独立入口均通过，原始日志按日期保留在模型空间。
+2026-12-09 整理后入口复测（同进程 10 轮）：动态图 **990.44 ms**，CINN **414.79 ms**，耗时降低 **58.12%**。四组精度回归和两个独立入口均通过。逐轮耗时、四组精度检查及恢复检查见 [reference/summary_20261209.json](reference/summary_20261209.json)。原始日志保存在验证环境，本次 PR 未上传 AIStudio 说明与日志。

@@ -1,0 +1,342 @@
+{
+  "method": "Same process and weights, configured warmup runs after first run; rotated/reversed mode order; synchronized wall time of full generate excluding disk IO, weight load, compile and profiler.",
+  "dtype": "float32",
+  "tf32": false,
+  "runs": 10,
+  "warmup": 3,
+  "mode": "compare",
+  "max_new_tokens": 64,
+  "image_sha256": "d6800de93cdc4f4cfdaf05e30eed5bf4ffe5b07dd7cfb772ef6b114f3b90d8ec",
+  "paddle_version": "3.4.0.post20260728+8a1040b3d08",
+  "config": {
+    "min_dimension": 256,
+    "max_dimension": 512,
+    "query": "cat",
+    "seed": 42
+  },
+  "performance": {
+    "original_eager": {
+      "latencies_ms": [
+        1573.59607699982,
+        1587.5415150003391,
+        1572.635831000298,
+        1599.0737929996612,
+        1605.7750300005864,
+        1596.8455279999034,
+        1610.9725129999788,
+        1598.037849999855,
+        1625.873429999956,
+        1595.8076260003509
+      ],
+      "mean_ms": 1596.615919300075,
+      "median_ms": 1597.4416889998793,
+      "stdev_ms": 16.131662103117026,
+      "first_ms": 3632.320560000153,
+      "num_instances": 4,
+      "speedup_x": 1.0,
+      "latency_reduction_percent": 0.0
+    },
+    "optimized_eager": {
+      "latencies_ms": [
+        988.9250079995691,
+        975.230928000201,
+        978.9891840000564,
+        985.4513450000013,
+        980.5309140001555,
+        992.8323960002672,
+        985.2854270002354,
+        1016.4214980004544,
+        1000.5692700005966,
+        1000.1201539998874
+      ],
+      "mean_ms": 990.4356124001424,
+      "median_ms": 987.1881764997852,
+      "stdev_ms": 12.434037703274852,
+      "first_ms": 1020.146083000327,
+      "num_instances": 4,
+      "speedup_x": 1.6120340376604225,
+      "latency_reduction_percent": 37.96657039256317
+    },
+    "optimized_cinn": {
+      "latencies_ms": [
+        418.9462309996088,
+        410.22090099977504,
+        404.0880329994252,
+        408.21804000006523,
+        412.83793699949456,
+        421.47891499917023,
+        413.36497199972655,
+        408.8048419998813,
+        433.8555290005388,
+        416.07473700059927
+      ],
+      "mean_ms": 414.7890136998285,
+      "median_ms": 413.10145449961055,
+      "stdev_ms": 8.481506470834912,
+      "first_ms": 47997.33412000023,
+      "num_instances": 4,
+      "speedup_x": 3.8492242238014103,
+      "latency_reduction_percent": 74.02073919683427
+    }
+  },
+  "compiler_comparison": {
+    "dynamic_ms": 990.4356124001424,
+    "cinn_ms": 414.7890136998285,
+    "speedup_x": 2.3878057993042545,
+    "latency_reduction_percent": 58.12054731203959,
+    "scope": "Same optimized implementation; backend=None versus CINN"
+  },
+  "validation": {
+    "four_cats": {
+      "optimized_eager": {
+        "first20_max_abs": 0.0,
+        "first20_mean_abs": 0.0,
+        "decode_max_abs": 6.4849853515625e-05,
+        "decode_mean_abs": 9.363811175587347e-06,
+        "tokens_identical": true,
+        "generated_tokens": [
+          268,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          263
+        ],
+        "num_instances": 4,
+        "count_identical": true,
+        "geometry_identical": true,
+        "masks_iou": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "finite": true,
+        "passed": true
+      },
+      "optimized_cinn": {
+        "first20_max_abs": 0.0,
+        "first20_mean_abs": 0.0,
+        "decode_max_abs": 6.4849853515625e-05,
+        "decode_mean_abs": 9.363811175587347e-06,
+        "tokens_identical": true,
+        "generated_tokens": [
+          268,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          263
+        ],
+        "num_instances": 4,
+        "count_identical": true,
+        "geometry_identical": true,
+        "masks_iou": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "finite": true,
+        "passed": true
+      }
+    },
+    "flipped_cats": {
+      "optimized_eager": {
+        "first20_max_abs": 0.0,
+        "first20_mean_abs": 0.0,
+        "decode_max_abs": 3.814697265625e-05,
+        "decode_mean_abs": 5.524746468056817e-06,
+        "tokens_identical": true,
+        "generated_tokens": [
+          268,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          263
+        ],
+        "num_instances": 4,
+        "count_identical": true,
+        "geometry_identical": true,
+        "masks_iou": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "finite": true,
+        "passed": true
+      },
+      "optimized_cinn": {
+        "first20_max_abs": 0.0,
+        "first20_mean_abs": 0.0,
+        "decode_max_abs": 3.814697265625e-05,
+        "decode_mean_abs": 5.524746468056817e-06,
+        "tokens_identical": true,
+        "generated_tokens": [
+          268,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          263
+        ],
+        "num_instances": 4,
+        "count_identical": true,
+        "geometry_identical": true,
+        "masks_iou": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "finite": true,
+        "passed": true
+      }
+    },
+    "dog_query": {
+      "optimized_eager": {
+        "first20_max_abs": 0.0,
+        "first20_mean_abs": 0.0,
+        "decode_max_abs": 4.57763671875e-05,
+        "decode_mean_abs": 8.894472557585686e-06,
+        "tokens_identical": true,
+        "generated_tokens": [
+          269,
+          263
+        ],
+        "num_instances": 0,
+        "count_identical": true,
+        "geometry_identical": true,
+        "masks_iou": [],
+        "finite": true,
+        "passed": true
+      },
+      "optimized_cinn": {
+        "first20_max_abs": 0.0,
+        "first20_mean_abs": 0.0,
+        "decode_max_abs": 4.57763671875e-05,
+        "decode_mean_abs": 8.894472557585686e-06,
+        "tokens_identical": true,
+        "generated_tokens": [
+          269,
+          263
+        ],
+        "num_instances": 0,
+        "count_identical": true,
+        "geometry_identical": true,
+        "masks_iou": [],
+        "finite": true,
+        "passed": true
+      }
+    },
+    "smaller_image": {
+      "optimized_eager": {
+        "first20_max_abs": 0.0,
+        "first20_mean_abs": 0.0,
+        "decode_max_abs": 4.9591064453125e-05,
+        "decode_mean_abs": 8.195483246709045e-06,
+        "tokens_identical": true,
+        "generated_tokens": [
+          268,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          263
+        ],
+        "num_instances": 4,
+        "count_identical": true,
+        "geometry_identical": true,
+        "masks_iou": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "finite": true,
+        "passed": true
+      },
+      "optimized_cinn": {
+        "first20_max_abs": 0.0,
+        "first20_mean_abs": 0.0,
+        "decode_max_abs": 4.9591064453125e-05,
+        "decode_mean_abs": 8.195483246709045e-06,
+        "tokens_identical": true,
+        "generated_tokens": [
+          268,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          263
+        ],
+        "num_instances": 4,
+        "count_identical": true,
+        "geometry_identical": true,
+        "masks_iou": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "finite": true,
+        "passed": true
+      }
+    }
+  },
+  "restore_passed": true,
+  "profile": {
+    "collected": false,
+    "reason": "Profiler is separate from performance and accuracy acceptance. See dated reference traces in model space."
+  }
+}
