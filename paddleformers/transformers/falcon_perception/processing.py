@@ -16,7 +16,6 @@
 import io
 import math
 
-import einops as E
 import numpy as np
 import paddle
 import requests
@@ -32,6 +31,11 @@ from transformers.image_utils import (
 )
 
 from ..image_processing_utils import BaseImageProcessor
+
+try:
+    import einops as E
+except ImportError:
+    E = None
 
 IMAGE_MEAN = [0.5, 0.5, 0.5]
 IMAGE_STD = [0.5, 0.5, 0.5]
@@ -231,6 +235,10 @@ class FalconPerceptionImageProcessor(BaseImageProcessor):
 def _compute_image_spatial_positions(
     pixel_mask_THW: paddle.Tensor, spatial_patch_size: int, temporal_patch_size: int = 1
 ) -> tuple[paddle.Tensor, paddle.Tensor]:
+    if E is None:
+        raise ImportError(
+            'Falcon Perception requires einops for inference. Install it with `pip install "einops>=0.8,<0.9"`.'
+        )
     mask_thw = E.reduce(
         pixel_mask_THW,
         "(t tp) (h hp) (w wp) -> t h w",

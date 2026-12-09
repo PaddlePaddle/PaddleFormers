@@ -16,7 +16,6 @@
 import math
 from pathlib import Path
 
-import einops as E
 import numpy as np
 import paddle
 import paddle.nn.functional as F
@@ -36,6 +35,11 @@ from .rope import (
     apply_golden_freqs_cis_to_visual_pos,
     precompute_freqs_cis,
 )
+
+try:
+    import einops as E
+except ImportError:
+    E = None
 
 
 class FourierEncoder(nn.Layer):
@@ -316,6 +320,10 @@ class FalconPerceptionForSegmentation(FalconPerceptionPretrainedModel):
     _no_split_modules = ["TransformerBlock"]
 
     def __init__(self, config: FalconPerceptionConfig):
+        if E is None:
+            raise ImportError(
+                'Falcon Perception requires einops for inference. Install it with `pip install "einops>=0.8,<0.9"`.'
+            )
         super().__init__(config)
         img_in_dim = config.temporal_patch_size * config.spatial_patch_size**2 * config.channel_size
         self.img_projector = nn.Linear(img_in_dim, config.dim, bias_attr=False)

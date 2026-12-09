@@ -1,0 +1,72 @@
+{
+  "tests_passed": true,
+  "lint_passed": true,
+  "copyright_passed": true,
+  "junit": {
+    "tests": 107,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "source_sha256": {
+    "tests/transformers/falcon_perception/test_acceptance.py": "7e6af8cdc1389202c169d0efe195aa8716493cd6a127d5d8f2ed342b91926169",
+    "paddleformers/transformers/falcon_perception/modeling.py": "1105adf88538edb741ec6c651d37bc9205aec5f01ae6c2da7bed923175960722",
+    "paddleformers/transformers/falcon_perception/anyup.py": "c6a71370460ccc7580fa171f2a5ec572da08a0077f2b11274e4685d44a0bf9fd",
+    "paddleformers/transformers/falcon_perception/processing.py": "757ee2bf719e2959e26952443dbfa0418cad66d7424bc5a6a9a797041d2bed28",
+    "tests/transformers/falcon_perception/test_modeling.py": "3ac6eafd766528c273ff85ecebfda493349eca44edd265b3f2db4bef5299e0b0",
+    "tests/transformers/falcon_perception/test_generation.py": "b1cfd41ab5e136acbac74b56bb6d00c9031addb2720e621ba69f1c24c5fedf3f",
+    "tests/transformers/falcon_perception/test_reference.py": "888b127124383a07d9628e197f275cb042bc0c1bfa9256422d82637f7a84056c",
+    "tests/transformers/falcon_perception/test_review_regressions.py": "a32df7328829b0cd20d4880e110928dd57a1c908e59bc53e5a07367669748e47",
+    "tests/transformers/falcon_perception/reference_comparison.py": "ad19f987bb8770ed6c13b7bab580362fabc8ef6893a106108df973e58888c27e"
+  },
+  "global_requirements_restored": {
+    "requirements.txt": "234111307f1502de18f36390d60c453a8d47307e",
+    "tests/requirements.txt": "7bb9e8fe907003b9bc92fdb86f37a14736afa09b"
+  },
+  "no_coco_collection_passed": true,
+  "missing_extras_regressions_passed": true,
+  "full_model": {
+    "image_sha256": "d6800de93cdc4f4cfdaf05e30eed5bf4ffe5b07dd7cfb772ef6b114f3b90d8ec",
+    "paddle_version": "3.4.0.post20260728+8a1040b3d08",
+    "dtype": "float32",
+    "tf32": false,
+    "cases": {
+      "scoped_dependencies": {
+        "weight_count": 231,
+        "all_weights_bitwise_identical": true,
+        "first20_max_abs": 0.0,
+        "first20_mean_abs": 0.0,
+        "decode_max_abs": 0.0,
+        "first10_tokens": [
+          268,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262,
+          240,
+          241,
+          262
+        ],
+        "all_tokens_identical": true,
+        "generated_token_count": 14,
+        "instances": 4,
+        "predictions_and_masks_identical": true,
+        "loading_info": {
+          "num_loaded": 231,
+          "num_transposed": 0,
+          "missing_keys": [],
+          "unexpected_keys": [],
+          "source": "/data/falcon-aistudio-upload",
+          "format": "paddle-native-pdparams",
+          "dtype": "float32"
+        },
+        "passed": true
+      }
+    }
+  },
+  "date": "2026-12-09",
+  "comparison": "Updated Paddle implementation versus the previously validated Paddle baseline; not Paddle/PyTorch error.",
+  "no_coco_collection_note": "Collection only; mask-specific tests skip when the codec is unavailable."
+}

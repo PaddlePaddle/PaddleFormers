@@ -18,8 +18,6 @@ import json
 from pathlib import Path
 
 import numpy as np
-from pycocotools import mask as mask_utils
-from scipy.optimize import linear_sum_assignment
 
 
 def metrics(reference, actual):
@@ -52,6 +50,15 @@ def compare_predictions(reference, actual, min_iou, geometry_atol):
         return {"passed": False, "reference_count": len(reference), "actual_count": len(actual)}
     if not reference:
         return {"passed": True, "reference_count": 0, "actual_count": 0, "instances": []}
+
+    try:
+        from pycocotools import mask as mask_utils
+        from scipy.optimize import linear_sum_assignment
+    except ImportError as error:
+        raise ImportError(
+            "Mask comparison requires pycocotools and scipy. Install with "
+            "`pip install -r tests/transformers/falcon_perception/requirements.txt`."
+        ) from error
 
     def decode(prediction):
         rle = prediction["mask_rle"]
@@ -171,6 +178,13 @@ def validate_outputs(predictions):
                 raise ValueError("Invalid normalized center coordinates.")
             if not all(np.isfinite(x) and 0 < x <= 1 for x in hw):
                 raise ValueError("Invalid normalized object size.")
+            try:
+                from pycocotools import mask as mask_utils
+            except ImportError as error:
+                raise ImportError(
+                    "Mask validation requires pycocotools. Install with "
+                    "`pip install -r tests/transformers/falcon_perception/requirements.txt`."
+                ) from error
             rle = prediction["mask_rle"]
             mask = mask_utils.decode({"size": rle["size"], "counts": rle["counts"].encode()})
             if mask.ndim != 2 or not mask.size or not mask.any():

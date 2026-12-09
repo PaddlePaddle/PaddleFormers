@@ -30,5 +30,3 @@ use_triton_in_paddle
 audioread
 librosa
 einops
-pycocotools>=2.0.7
-scipy>=1.10

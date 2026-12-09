@@ -14,13 +14,17 @@
 # Adapted from TII Falcon Perception (Apache-2.0).
 
 """Native Paddle AnyUp layers with chunked local cross attention."""
-import einops as E
 import paddle
 import paddle.nn as nn
 import paddle.nn.functional as F
 
 from .attention import window_attention
 from .norm import RMSNorm
+
+try:
+    import einops as E
+except ImportError:
+    E = None
 
 
 class ResBlock(nn.Layer):
@@ -176,6 +180,10 @@ class AnyUp(nn.Layer):
         init_gaussian_derivatives=False,
         **kwargs
     ):
+        if E is None:
+            raise ImportError(
+                'Falcon Perception requires einops for inference. Install it with `pip install "einops>=0.8,<0.9"`.'
+            )
         super().__init__()
         self.qk_dim = qk_dim
         self.window_ratio = window_ratio

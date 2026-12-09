@@ -126,3 +126,16 @@ def test_additional_diagnostics_do_not_override_user_acceptance(tmp_path, monkey
     with pytest.raises(SystemExit) as error:
         comparison.main()
     assert error.value.code == 1
+
+
+def test_mask_validation_and_matching_load_optional_dependencies():
+    mask_utils = pytest.importorskip("pycocotools.mask")
+    pytest.importorskip("scipy.optimize")
+    encoded = mask_utils.encode(np.asfortranarray(np.ones([2, 2], dtype="uint8")))
+    prediction = {
+        "xy": {"x": 0.5, "y": 0.5},
+        "hw": {"h": 0.5, "w": 0.5},
+        "mask_rle": {"size": encoded["size"], "counts": encoded["counts"].decode()},
+    }
+    assert comparison.validate_outputs([prediction])["passed"]
+    assert comparison.compare_predictions([prediction], [prediction], 0.99, 0.0)["passed"]

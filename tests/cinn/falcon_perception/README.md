@@ -5,7 +5,7 @@
 ## 环境与资源
 
 - 已验证：Python 3.12.16、Paddle `3.4.0.post20260728+8a1040b3d08`、A100-SXM4-40GB。CUDA / cuDNN 报告版本为 12.9 / 9.9.0；其他 Paddle 版本和设备需重新验证。
-- 在包含本模型实现的 PaddleFormers 源码根目录运行，按仓库要求安装 PaddleFormers 依赖；另需 `Pillow`、`numpy`、`einops`、`pycocotools`。安装支持 GPU 和 CINN 的 Paddle 版本，CPU 版不适用。
+- 在包含本模型实现的 PaddleFormers 源码根目录运行，按仓库要求安装 PaddleFormers 依赖；模型额外依赖按下面命令安装，不修改全仓基础依赖。安装支持 GPU 和 CINN 的 Paddle 版本，CPU 版不适用。
 - 完整 Paddle 权重及 tokenizer：`MiniCPM/Falcon-Perception`。模型仓库地址为 `https://git.aistudio.baidu.com/MiniCPM/Falcon-Perception.git`。
 
 ```bash
@@ -56,6 +56,16 @@ model.save_pretrained("/path/to/saved-paddle-model", save_checkpoint_format="nai
 ```
 
 可使用 `max_shard_size="1GB"` 保存分片权重。输入与输出 embedding 保持独立，不进行权重绑定。模型输出为图像实例位置、大小和掩码，`generate(images, queries, ...)` 是结构化视觉接口，因此仅接入 `AutoModel`，不接入 `AutoModelForCausalLM` 或 `AutoModelForConditionalGeneration`。
+
+## 模型专用依赖
+
+`einops` 用于 Falcon 的张量变换，`pycocotools` 用于 COCO RLE 掩码输出，`scipy` 仅供验收工具进行实例匹配。这些是按需依赖，仓库根目录和 `tests/requirements.txt` 保持原样。未安装 `einops` 时仍可导入 PaddleFormers、解析 Falcon 配置并使用其他模型；实例化 Falcon 时给出安装提示。未安装掩码依赖时，仅相关掩码测试会跳过。
+
+```bash
+# 从 PaddleFormers 根目录安装本模型的推理与完整验收依赖。
+python -m pip install -r tests/transformers/falcon_perception/requirements.txt
+python -m pytest tests/transformers/falcon_perception -q
+```
 
 ## 执行命令
 

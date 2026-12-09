@@ -217,7 +217,7 @@ def test_checkpoint_shape_mismatch_raises(tmp_path):
 
 
 def test_mask_nms_and_rle_roundtrip():
-    from pycocotools import mask as mask_utils
+    mask_utils = pytest.importorskip("pycocotools.mask")
 
     first = np.zeros([6, 7], dtype=bool)
     first[1:4, 1:4] = True

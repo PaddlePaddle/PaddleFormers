@@ -18,8 +18,8 @@ from unittest.mock import patch
 
 import numpy as np
 import paddle
+import pytest
 from PIL import Image
-from pycocotools import mask as mask_utils
 
 from paddleformers.transformers import FalconPerceptionForSegmentation
 from tests.testing_utils import gpu_device_initializer
@@ -27,6 +27,8 @@ from tests.transformers.falcon_perception.test_modeling import (
     FalconPerceptionModelTester,
 )
 from tests.transformers.falcon_perception.test_processing import make_tokenizer
+
+mask_utils = pytest.importorskip("pycocotools.mask")
 
 
 class FalconPerceptionGenerationTest(unittest.TestCase):

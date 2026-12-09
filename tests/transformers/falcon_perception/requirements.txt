@@ -1,0 +1,6 @@
+# Optional Falcon Perception inference and acceptance-test dependencies.
+# Install explicitly for this model; do not add them to global requirements.
+einops>=0.8,<0.9
+pycocotools>=2.0.7
+# Used only by reference_comparison.py for instance matching.
+scipy>=1.10

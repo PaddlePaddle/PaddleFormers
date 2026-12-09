@@ -155,3 +155,70 @@ def test_image_processor_round_trip_uses_paddle_base(tmp_path):
     restored = FalconPerceptionImageProcessor.from_pretrained(str(tmp_path))
     image = np.zeros([8, 12, 3], dtype="uint8")
     np.testing.assert_array_equal(processor.preprocess([image])[0], restored.preprocess([image])[0])
+
+
+def test_missing_falcon_dependencies_do_not_break_other_models():
+    code = """
+import importlib.abc
+import sys
+import paddle
+class BlockFalconExtras(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split('.')[0] in {'einops', 'pycocotools'}:
+            raise ModuleNotFoundError('Blocked optional dependency', name=fullname)
+for name in list(sys.modules):
+    if name.split('.')[0] in {'einops', 'pycocotools'}:
+        del sys.modules[name]
+sys.meta_path.insert(0, BlockFalconExtras())
+from paddleformers.transformers import AutoModel, LlamaConfig, LlamaModel
+from paddleformers.transformers import FalconPerceptionConfig, FalconPerceptionForSegmentation
+from paddleformers.transformers.falcon_perception.anyup import AnyUp
+from paddleformers.transformers.falcon_perception.processing import _compute_image_spatial_positions
+config = LlamaConfig(vocab_size=32, hidden_size=16, intermediate_size=32,
+    num_hidden_layers=1, num_attention_heads=2, num_key_value_heads=1,
+    max_position_embeddings=32, architectures=['LlamaModel'])
+assert isinstance(AutoModel.from_config(config), LlamaModel)
+for build in (
+    lambda: FalconPerceptionForSegmentation(FalconPerceptionConfig()),
+    lambda: AnyUp(),
+    lambda: _compute_image_spatial_positions(paddle.ones([1,16,16]),16),
+):
+    try:
+        build()
+    except ImportError as error:
+        assert 'pip install' in str(error) and 'einops' in str(error)
+    else:
+        raise AssertionError('Missing Falcon dependency must be actionable')
+"""
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_logit_comparison_does_not_require_mask_extras():
+    from pathlib import Path
+
+    code = """
+import importlib.abc
+import importlib.util
+import sys
+import numpy as np
+class BlockMaskExtras(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split('.')[0] in {'pycocotools', 'scipy'}:
+            raise ModuleNotFoundError('Blocked optional dependency', name=fullname)
+sys.meta_path.insert(0, BlockMaskExtras())
+spec = importlib.util.spec_from_file_location('comparison_without_mask_extras', sys.argv[1])
+comparison = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(comparison)
+assert comparison.metrics(np.zeros([2]), np.zeros([2]))['max_abs'] == 0.0
+assert comparison.compare_predictions([], [], 0.99, 0)['passed']
+try:
+    comparison.compare_predictions([{}], [{}], 0.99, 0)
+except ImportError as error:
+    assert 'pip install -r tests/transformers/falcon_perception/requirements.txt' in str(error)
+else:
+    raise AssertionError('Missing comparison dependency must be actionable')
+"""
+    script = Path(__file__).with_name("reference_comparison.py")
+    result = subprocess.run([sys.executable, "-c", code, str(script)], capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr

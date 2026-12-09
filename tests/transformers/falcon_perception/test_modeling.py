@@ -17,8 +17,8 @@ import unittest
 
 import numpy as np
 import paddle
+import pytest
 from PIL import Image
-from pycocotools import mask as mask_utils
 
 from paddleformers.transformers import (
     FalconPerceptionConfig,
@@ -215,6 +215,7 @@ class FalconPerceptionModelTest(unittest.TestCase):
             np.testing.assert_array_equal(actual.numpy(), expected.numpy())
 
     def test_postprocess_crop_resize_and_nms(self):
+        mask_utils = pytest.importorskip("pycocotools.mask")
         model = self.model_tester.create_model()
         pixels = paddle.zeros([6, 8], dtype="bool")
         pixels[1:5, 2:6] = True
