@@ -112,6 +112,7 @@ MAPPING_NAMES = OrderedDict(
         ("Olmo2", "olmo2"),
         ("Ovis2", "ovis2"),
         ("Olmo3", "olmo3"),
+        ("InternLM", "internlm"),
         ("InternLM3", "intern_lm3"),
         ("InternLM2", "intern"),
         ("InternVLChat", "internvl"),
