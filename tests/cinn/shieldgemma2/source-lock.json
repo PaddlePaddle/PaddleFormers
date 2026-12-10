@@ -5,7 +5,7 @@
   "commit_date": "2026-11-24T17:19:44+08:00",
   "remote_develop_verified_date_utc": "2026-11-25",
   "patch": "paddleformers-shieldgemma2-cinn.patch",
-  "patch_sha256": "431bb040c76316771f226ec4e59a365ccd2c83dcaa7c5e844d6fd18f48b98d71",
+  "patch_sha256": "a8414bc3f7369a2ddeccb972f61f5771a6d68d10bd493314179a6e1a197c2403",
   "changed_files": [
     "paddleformers/transformers/gemma3/modeling.py",
     "paddleformers/transformers/gemma3/multimodal_text_modeling.py",

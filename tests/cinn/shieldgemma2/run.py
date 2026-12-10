@@ -125,8 +125,10 @@ def main(argv=None):
     paddle.set_device("cpu")
     paddle.seed(args.seed)
     np.random.seed(args.seed)
-    core.set_cublas_switch(False)
-    core.set_cudnn_switch(False)
+    if getattr(core, "set_cublas_switch", None) is not None:
+        core.set_cublas_switch(False)
+    if getattr(core, "set_cudnn_switch", None) is not None:
+        core.set_cudnn_switch(False)
     print("LOADING_REDUCED_CHECKPOINT_ON_CPU", flush=True)
     with dtype_guard("float32"):
         model, batches, assets = checkpoint_assets(

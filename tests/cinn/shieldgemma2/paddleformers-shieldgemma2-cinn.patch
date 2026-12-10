@@ -13,9 +13,11 @@ index fa2b3bed..da347d73 100644
  
 @@ -87,6 +89,8 @@ def _use_high_precision_cublas_for_fp32(tensor: paddle.Tensor) -> None:
  
-     if core.get_cublas_switch():
-         core.set_cublas_switch(False)
-+    if core.get_cudnn_switch():
+-    if core.get_cublas_switch():
+-        core.set_cublas_switch(False)
++    if getattr(core, "get_cublas_switch", None) is not None and core.get_cublas_switch():
++        core.set_cublas_switch(False)
++    if getattr(core, "get_cudnn_switch", None) is not None and core.get_cudnn_switch():
 +        core.set_cudnn_switch(False)
  
  
