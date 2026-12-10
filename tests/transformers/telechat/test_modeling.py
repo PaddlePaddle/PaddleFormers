@@ -33,6 +33,8 @@ from paddleformers.transformers.telechat.modeling import (
     TelechatForCausalLM,
     TelechatModel,
     TelechatRotaryEmbedding,
+    apply_rotary_pos_emb,
+    rotate_half,
 )
 from tests.testing_utils import require_package
 
@@ -122,6 +124,27 @@ class TelechatModelTest(unittest.TestCase):
             cos, sin = rotary_emb(x, position_ids)
             self.assertEqual(cos.dtype, x.dtype)
             self.assertEqual(sin.dtype, x.dtype)
+
+    def test_apply_rotary_pos_emb_preserves_dtype(self):
+        for dtype in ("float32", "float16", "bfloat16"):
+            q = paddle.randn([1, 4, 3, 8], dtype=dtype)
+            k = paddle.randn([1, 2, 3, 8], dtype=dtype)
+            cos = paddle.randn([1, 3, 8], dtype="float32")
+            sin = paddle.randn([1, 3, 8], dtype="float32")
+
+            q_embed, k_embed = apply_rotary_pos_emb(q, k, cos, sin)
+
+            self.assertEqual(q_embed.dtype, q.dtype)
+            self.assertEqual(k_embed.dtype, k.dtype)
+            self.assertEqual(list(q_embed.shape), list(q.shape))
+            self.assertEqual(list(k_embed.shape), list(k.shape))
+
+            cos_ = cos.unsqueeze(1)
+            sin_ = sin.unsqueeze(1)
+            expected_q = ((q.astype("float32") * cos_) + (rotate_half(q.astype("float32")) * sin_)).astype(dtype)
+            expected_k = ((k.astype("float32") * cos_) + (rotate_half(k.astype("float32")) * sin_)).astype(dtype)
+            self.assertTrue(bool(paddle.allclose(q_embed.astype("float32"), expected_q.astype("float32"), atol=0.0)))
+            self.assertTrue(bool(paddle.allclose(k_embed.astype("float32"), expected_k.astype("float32"), atol=0.0)))
 
     def test_rotary_embedding_matches_base_formula_within_training_seqlen(self):
         config = _config(

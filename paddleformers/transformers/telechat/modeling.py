@@ -50,11 +50,13 @@ def apply_rotary_pos_emb(
     sin: paddle.Tensor,
     unsqueeze_dim: int = 1,
 ) -> Tuple[paddle.Tensor, paddle.Tensor]:
+    q_dtype = q.dtype
+    k_dtype = k.dtype
     cos = cos.unsqueeze(unsqueeze_dim)
     sin = sin.unsqueeze(unsqueeze_dim)
     q_embed = (q * cos) + (rotate_half(q) * sin)
     k_embed = (k * cos) + (rotate_half(k) * sin)
-    return q_embed, k_embed
+    return q_embed.astype(q_dtype), k_embed.astype(k_dtype)
 
 
 class TelechatEmbedding(nn.Layer):
