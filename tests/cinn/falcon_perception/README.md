@@ -67,6 +67,36 @@ python -m pip install -r tests/transformers/falcon_perception/requirements.txt
 python -m pytest tests/transformers/falcon_perception -q
 ```
 
+## 统一 run_model 入口
+
+与参考 PR #4591 的入口命名对齐，仅保留本模型支持的推理任务：
+
+| 文件 | 用途 |
+| --- | --- |
+| `run_model.py` | 推理计时及精度回归主程序，支持 dynamic / cinn / compare |
+| `run_model.sh` | 动态图推理入口 |
+| `run_model_cinn.sh` | CINN 推理入口 |
+| `run_model_common.sh` | 共用参数、日志、退出码及 CINN 编译标记检查 |
+| [run_model.md](run_model.md) | 运行步骤、参数及输出说明 |
+
+```bash
+# 在 PaddleFormers 根目录运行，使用同一个 RESULTS_DIR 分别保存两种模式。
+export MODEL_PATH=/path/to/Falcon-Perception
+export RESULTS_DIR="$PWD/cinn-output/falcon_perception/run-001"
+export TASK=infer
+export GPU_ID=0
+export ITERATIONS=10
+export WARMUP=3
+bash tests/cinn/falcon_perception/run_model.sh
+bash tests/cinn/falcon_perception/run_model_cinn.sh
+```
+
+日志自动保存到 `$RESULTS_DIR/scripts/infer_log/dy.log` 和 `cinn.log`，结果分别为
+`$RESULTS_DIR/dynamic-infer/` 和 `$RESULTS_DIR/cinn-infer/`。拒绝覆盖已有结果，
+重复测试需指定新的 `RESULTS_DIR`。`TASK` 仅接受 `infer`；不创建训练入口或训练日志。
+CINN 日志必须包含真实的编译标记，动态图日志不得包含该标记；两者均须通过四组精度回归。
+原有命令行入口保持兼容，`benchmark_inference.py` 转交同一个 `run_model.py`，不复制推理实现。
+
 ## 执行命令
 
 在 PaddleFormers 根目录设置路径。模型目录需替换为本机权重路径，图片默认使用本目录附带的验收样例。确保 CUDA 动态库可见，并激活 GPU Paddle 环境。
