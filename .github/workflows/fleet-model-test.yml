@@ -110,6 +110,7 @@ jobs:
       - name: Check docker image and run container
         env:
           GPU_DEVICES: ${{ env.GPU_DEVICES }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           container_name=${TASK}-$(date +%Y%m%d-%H%M%S)
           echo "container_name=${container_name}" >> ${{ github.env }}
@@ -131,7 +132,7 @@ jobs:
             -e CI_name \
             -e PIP_CACHE_DIR \
             -e GITHUB_SHA="${{ github.event.pull_request.head.sha }}" \
-            -e GITHUB_HEAD_REF="${{ github.head_ref }}" \
+            -e GITHUB_HEAD_REF="${HEAD_REF}" \
             -e GITHUB_BASE_SHA="${{ github.event.pull_request.base.sha }}" \
             -e GITHUB_REPO_NAME="${{ github.repository }}" \
             -e GITHUB_EVENT_NAME="${{ github.event_name }}" \
@@ -292,7 +293,7 @@ jobs:
             -e CI_name \
             -e PIP_CACHE_DIR \
             -e GITHUB_SHA="${{ github.event.pull_request.head.sha }}" \
-            -e GITHUB_HEAD_REF="${{ github.head_ref }}" \
+            -e GITHUB_HEAD_REF="${HEAD_REF}" \
             -e GITHUB_BASE_SHA="${{ github.event.pull_request.base.sha }}" \
             -e GITHUB_REPO_NAME="${{ github.repository }}" \
             -e GITHUB_EVENT_NAME="${{ github.event_name }}" \
@@ -301,6 +302,8 @@ jobs:
             -e GITHUB_RUN_ID="${{ github.run_id }}" \
             -e PR_USER="${{ github.event.pull_request.user.login }}" \
             -w /workspace --network host ${docker_image}
+        env:
+          HEAD_REF: ${{ github.head_ref }}
 
 
       - name: Install PaddleFormers
@@ -596,7 +599,7 @@ jobs:
             -e CI_name \
             -e PIP_CACHE_DIR \
             -e GITHUB_SHA="${{ github.event.pull_request.head.sha }}" \
-            -e GITHUB_HEAD_REF="${{ github.head_ref }}" \
+            -e GITHUB_HEAD_REF="${HEAD_REF}" \
             -e GITHUB_BASE_SHA="${{ github.event.pull_request.base.sha }}" \
             -e GITHUB_REPO_NAME="${{ github.repository }}" \
             -e GITHUB_EVENT_NAME="${{ github.event_name }}" \
@@ -605,6 +608,8 @@ jobs:
             -e GITHUB_RUN_ID="${{ github.run_id }}" \
             -e PR_USER="${{ github.event.pull_request.user.login }}" \
             -w /workspace --network host ${docker_image}
+        env:
+          HEAD_REF: ${{ github.head_ref }}
 
       - name: Install PaddleFormers
         id: formers_install
