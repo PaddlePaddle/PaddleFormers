@@ -426,6 +426,8 @@ import_structure = {
         "Qwen3MoeForCausalLMDeprecated",
     ],
     "qwen3_next.configuration": ["Qwen3NextConfig"],
+    "falcon_h1.configuration": ["FalconH1Config"],
+    "falcon_h1.modeling": ["FalconH1PretrainedModel", "FalconH1Model", "FalconH1ForCausalLM", "FalconH1Cache"],
     "qwen3_next.modeling": [
         "Qwen3NextModel",
         "Qwen3NextPretrainedModel",
