@@ -202,6 +202,13 @@ import_structure = {
     "internvl.processor": ["InternVLProcessor"],
     "gpt_oss.configuration": ["GptOssConfig"],
     "gpt_oss.modeling": ["GptOssModel", "GptOssForCausalLM", "GptOssForCausalLMPipe"],
+    "telechat.configuration": ["TelechatConfig"],
+    "telechat.modeling": [
+        "TelechatModel",
+        "TelechatPretrainedModel",
+        "TelechatForCausalLM",
+        "TelechatForCausalLMPipe",
+    ],
     "minicpm3.configuration": ["MiniCPM3Config"],
     "minicpm3.modeling": [
         "MiniCPMDecoderLayer",
@@ -444,6 +451,7 @@ import_structure = {
     "llama": [],
     "hunyuan": [],
     "llama4": [],
+    "telechat": [],
     "qwen2": [],
     "ovis2": [],
     "glm_ocr": [],
@@ -692,6 +700,7 @@ if TYPE_CHECKING:
     from .kimi_k3 import *
     from .kimi_k25 import *
     from .llama import *
+    from .telechat import *
     from .minicpm import *
     from .minicpm3 import *
     from .minicpm4_1 import *
