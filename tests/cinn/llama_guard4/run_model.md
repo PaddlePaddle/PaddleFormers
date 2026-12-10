@@ -50,7 +50,7 @@ curl -fL 'https://git.aistudio.baidu.com/api/v1/repos/sainalu/llama_guard4_origi
   -o "$CHECKPOINT_DIR/initial.pdparams"
 curl -fL 'https://git.aistudio.baidu.com/api/v1/repos/sainalu/llama_guard4_originalwidth_fp32_2text_2v/media/inference.pdparams' \
   -o "$CHECKPOINT_DIR/inference.pdparams"
-"$PYTHON_BIN" tests/cinn/llama_guard4/verify_assets.py "$CHECKPOINT_DIR"
+"$PYTHON_BIN" tests/cinn/llama_guard4/verify_assets.py "$CHECKPOINT_DIR" --resource-dir "$CINN_RESOURCE_DIR"
 ```
 
 初始加载和续跑均严格检查 key、shape 和加载返回值；缺失或不匹配直接报错，不回退到随机初始化。
@@ -61,6 +61,8 @@ SHA256 按块读取，避免校验大权重时将整个文件载入内存。
 
 运行入口默认复现交付设置：训练 500 步，冻结 embedding 与 LM head、不冻结 MoE FFN；推理预热 2 次、计时 20 次。
 请在新的 shell 中运行，避免旧的 `ASSET_MANIFEST`、`MODEL_CONFIG`、冻结或步数环境变量覆盖这些默认值。
+Shell 将资源根目录通过 --resource-dir 显式传给校验脚本和 runner，配置、tokenizer 与数据使用同一套资源。
+自定义 MODEL_CONFIG 必须匹配资源包中的配置及 manifest 校验值；不允许混用其他模型配置。
 
 ```bash
 export RESULTS_DIR=/path/to/new-llama_guard4-results
