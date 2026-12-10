@@ -128,6 +128,14 @@ def get_lora_target_modules(model):
             ".*mlp.w2.*",
             ".*mlp.c_proj.*",
         ]
+    elif model.config.model_type == "mimo":
+        # MTP is checkpoint-only; do not add trainable adapters to its layers.
+        target_modules = [
+            "(?!.*mtp_layers).*qkv_proj.*",
+            "(?!.*mtp_layers).*up_gate_proj.*",
+            "(?!.*mtp_layers).*down_proj.*",
+            "(?!.*mtp_layers).*o_proj.*",
+        ]
     elif model.config.model_type == "fast_vlm":
         target_modules = [
             "model.language_model.*self_attn.(q_proj|k_proj|v_proj|o_proj|qkv_proj)",
