@@ -233,7 +233,7 @@ class MMPluginMixin:
         r"""Regularize images to avoid error. Including reading and pre-processing."""
         results = []
         for image in images:
-            image = self._img_download(image)
+            image = self._img_download(image) if isinstance(image, str) else image
             results.append(self._preprocess_image(image, **kwargs))
 
         return {"images": results}
