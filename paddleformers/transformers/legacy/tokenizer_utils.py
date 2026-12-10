@@ -763,7 +763,7 @@ class ChatTemplateMixin:
                     conversations, context_data, add_generation_prompt=add_generation_prompt
                 )
             else:
-                conversations.update(add_generation_prompt=add_generation_prompt)
+                conversations = {**conversations, "add_generation_prompt": add_generation_prompt}
                 query = self._encode_chat_inputs_openai_format(conversations)
         elif isinstance(self.chat_template, ChatTemplate):
             query = self._encode_chat_inputs_paddle(conversations, context_data)
@@ -800,18 +800,19 @@ class ChatTemplateMixin:
         add_generation_prompt=True,
     ):
         conversation_dict = {} if "tools" not in conversations else {"tools": conversations["tools"]}
-        conversation_dict["messages"] = (
-            [conversations["messages"][0]] if conversations["messages"][0]["role"] == "system" else []
-        )
-
-        if conversations["messages"][0]["role"] == "system":
-            conversations["messages"] = conversations["messages"][1:]
+        # Do not modify `conversations`: datasets keep their examples in memory and encode them again on
+        # every access (packing pass, next epoch, retries), so stripping the system message from the caller's
+        # dict would silently drop it from every later encoding of the same example.
+        messages = conversations["messages"]
+        system_messages = messages[:1] if messages[0]["role"] == "system" else []
+        messages = messages[len(system_messages) :]
+        conversation_dict["messages"] = list(system_messages)
 
         cur_str = ""
         conversation_ids = []
-        for idx in range(0, len(conversations["messages"]), 2):
+        for idx in range(0, len(messages), 2):
             conversation_id = []
-            conversation_dict["messages"].append(conversations["messages"][idx])
+            conversation_dict["messages"].append(messages[idx])
             round_str = self.chat_template.render(
                 conversation_dict, add_generation_prompt=True, **self.special_tokens_map
             )
@@ -821,8 +822,8 @@ class ChatTemplateMixin:
             conversation_id.append(input_ids)
             cur_str = round_str
 
-            if idx + 1 < len(conversations["messages"]):
-                conversation_dict["messages"].append(conversations["messages"][idx + 1])
+            if idx + 1 < len(messages):
+                conversation_dict["messages"].append(messages[idx + 1])
                 round_str = self.chat_template.render(
                     conversation_dict, add_generation_prompt=False, **self.special_tokens_map
                 )
