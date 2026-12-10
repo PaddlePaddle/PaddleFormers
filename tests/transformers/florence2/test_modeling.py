@@ -1,14 +1,22 @@
 # Copyright (c) 2026 PaddlePaddle Authors. All Rights Reserved.
 
+import json
 import os
 from tempfile import TemporaryDirectory
 
 import numpy as np
 import paddle
 import pytest
+from PIL import Image
+from transformers import BartTokenizer
 
 from paddleformers.peft.lora import LoRAConfig, LoRAModel
-from paddleformers.transformers import AutoConfig, AutoModelForCausalLM, AutoProcessor
+from paddleformers.transformers import (
+    AutoConfig,
+    AutoImageProcessor,
+    AutoModelForCausalLM,
+    AutoProcessor,
+)
 from paddleformers.transformers.florence2 import (
     Florence2Config,
     Florence2ForConditionalGeneration,
@@ -53,6 +61,59 @@ def _small_model():
     model = Florence2ForConditionalGeneration(_small_config())
     model.eval()
     return model
+
+
+def _make_offline_processor(path):
+    vocab = {
+        "<s>": 0,
+        "<pad>": 1,
+        "</s>": 2,
+        "<unk>": 3,
+        "Ġ": 4,
+        "the": 5,
+        "image": 6,
+        "text": 7,
+        "is": 8,
+        "in": 9,
+        "what": 10,
+        "?": 11,
+        ",": 12,
+        ".": 13,
+        "a": 14,
+        "of": 15,
+        "region": 16,
+        "describe": 17,
+        "does": 18,
+        "with": 19,
+        "regions": 20,
+    }
+    with open(os.path.join(path, "vocab.json"), "w", encoding="utf-8") as f:
+        json.dump(vocab, f)
+    with open(os.path.join(path, "merges.txt"), "w", encoding="utf-8") as f:
+        f.write("#version: 0.2\n")
+    with open(os.path.join(path, "tokenizer_config.json"), "w", encoding="utf-8") as f:
+        json.dump({"model_max_length": 32, "tokenizer_class": "BartTokenizer"}, f)
+    with open(os.path.join(path, "preprocessor_config.json"), "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "image_processor_type": "CLIPImageProcessor",
+                "image_seq_length": 2,
+                "do_resize": True,
+                "size": {"height": 8, "width": 8},
+                "do_center_crop": False,
+                "do_rescale": True,
+                "rescale_factor": 1 / 255,
+                "do_normalize": True,
+                "image_mean": [0.485, 0.456, 0.406],
+                "image_std": [0.229, 0.224, 0.225],
+                "do_convert_rgb": True,
+                "resample": 3,
+            },
+            f,
+        )
+    image_processor = AutoImageProcessor.from_pretrained(path)
+    tokenizer = BartTokenizer.from_pretrained(path)
+    return Florence2Processor(image_processor=image_processor, tokenizer=tokenizer)
 
 
 def test_florence2_small_forward_and_loss():
@@ -125,6 +186,73 @@ def test_florence2_processor_rejects_mismatched_batch_sizes():
     inputs = processor(text=None, images=paddle_images)
     assert list(inputs["input_ids"].shape)[0] == 2
     assert list(inputs["pixel_values"].shape)[0] == 2
+
+
+def test_florence2_processor_real_image_inputs(tmp_path):
+    processor = _make_offline_processor(str(tmp_path))
+    image_a = np.zeros([8, 8, 3], dtype=np.uint8)
+    image_a[..., 0] = 32
+    image_a[..., 1] = 96
+    image_a[..., 2] = 160
+    image_b = np.zeros([8, 8, 3], dtype=np.uint8)
+    image_b[..., 0] = 224
+    image_b[..., 1] = 128
+    image_b[..., 2] = 64
+
+    numpy_single = processor(text=None, images=image_a, return_tensors="np")
+    assert numpy_single["input_ids"].shape == (1, 2)
+    assert numpy_single["attention_mask"].shape == (1, 2)
+    assert numpy_single["pixel_values"].shape == (1, 3, 8, 8)
+    assert numpy_single["pixel_values"].dtype == np.float32
+    pil_single = processor(text=None, images=Image.fromarray(image_a), return_tensors="np")
+    np.testing.assert_allclose(pil_single["pixel_values"], numpy_single["pixel_values"], rtol=1e-6, atol=1e-6)
+
+    paddle_chw = processor(text=None, images=paddle.to_tensor(image_a.transpose(2, 0, 1)), return_tensors="pd")
+    assert paddle.is_tensor(paddle_chw["input_ids"])
+    assert paddle.is_tensor(paddle_chw["pixel_values"])
+    assert paddle_chw["pixel_values"].shape == [1, 3, 8, 8]
+    assert paddle_chw["pixel_values"].dtype == paddle.float32
+    np.testing.assert_allclose(paddle_chw["pixel_values"].numpy(), numpy_single["pixel_values"], rtol=1e-6, atol=1e-6)
+
+    numpy_batch = processor(text=None, images=np.stack([image_a, image_b]), return_tensors="np")
+    assert numpy_batch["pixel_values"].shape == (2, 3, 8, 8)
+    for index, image in enumerate([image_a, image_b]):
+        single = processor(text=None, images=image, return_tensors="np")
+        np.testing.assert_allclose(
+            numpy_batch["pixel_values"][index : index + 1], single["pixel_values"], rtol=1e-6, atol=1e-6
+        )
+
+    paddle_batch = processor(
+        text=None, images=paddle.to_tensor(np.stack([image_a, image_b]).transpose(0, 3, 1, 2)), return_tensors="pd"
+    )
+    assert paddle_batch["pixel_values"].shape == [2, 3, 8, 8]
+    np.testing.assert_allclose(paddle_batch["pixel_values"].numpy(), numpy_batch["pixel_values"], rtol=1e-6, atol=1e-6)
+
+    paddle_list = processor(
+        text=None,
+        images=[paddle.to_tensor(image_a.transpose(2, 0, 1)), paddle.to_tensor(image_b.transpose(2, 0, 1))],
+        return_tensors="np",
+    )
+    np.testing.assert_allclose(paddle_list["pixel_values"], numpy_batch["pixel_values"], rtol=1e-6, atol=1e-6)
+
+    text_batch = processor(
+        text=["<CAPTION>", "<CAPTION>"],
+        images=[Image.fromarray(image_a), Image.fromarray(image_b)],
+        return_tensors="pd",
+    )
+    assert text_batch["input_ids"].shape[0] == 2
+    assert text_batch["pixel_values"].shape == [2, 3, 8, 8]
+
+    with pytest.raises(ValueError, match="Each prompt must be associated with an image"):
+        processor(text=["<CAPTION>"], images=[image_a, image_b])
+    with pytest.raises(ValueError, match="Each prompt must be associated with an image"):
+        processor(text=["<CAPTION>", "<OCR>"], images=[image_a])
+
+    processor.save_pretrained(str(tmp_path))
+    loaded = AutoProcessor.from_pretrained(str(tmp_path))
+    reloaded = loaded(text=None, images=image_a, return_tensors="np")
+    assert np.array_equal(reloaded["input_ids"], numpy_single["input_ids"])
+    np.testing.assert_allclose(reloaded["pixel_values"], numpy_single["pixel_values"], rtol=1e-6, atol=1e-6)
 
 
 def test_florence2_lora_train_step_and_merge():

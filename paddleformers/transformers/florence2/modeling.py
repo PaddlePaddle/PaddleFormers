@@ -6,6 +6,7 @@ import paddle
 import paddle.nn.functional as F
 from paddle import nn
 
+from ..activations import ACT2FN
 from ..model_outputs import BaseModelOutput, Seq2SeqLMOutput, Seq2SeqModelOutput
 from ..model_utils import PretrainedModel
 from .configuration import Florence2Config, Florence2VisionConfig
@@ -24,16 +25,6 @@ def _drop_path(x, rate, training):
         return x
     keep = 1.0 - rate
     return x * paddle.floor(keep + paddle.rand([x.shape[0]] + [1] * (x.ndim - 1), dtype=x.dtype)) / keep
-
-
-def _activation(x, name):
-    if name == "gelu":
-        return F.gelu(x)
-    if name == "relu":
-        return F.relu(x)
-    if name == "silu":
-        return F.silu(x)
-    raise ValueError(f"Unsupported activation_function: {name}")
 
 
 def shift_tokens_right(input_ids, pad_token_id, decoder_start_token_id):
@@ -321,22 +312,15 @@ class Florence2EncoderLayer(nn.Layer):
             nn.Linear(config.encoder_ffn_dim, d),
             nn.LayerNorm(d),
         )
-        self.dropout, self.activation_dropout, self.activation_function = (
-            config.dropout,
-            config.activation_dropout,
-            config.activation_function,
-        )
+        self.dropout, self.activation_dropout = config.dropout, config.activation_dropout
+        self.activation_fn = ACT2FN[config.activation_function]
 
     def forward(self, x, mask=None, output_attentions=False):
         residual = x
         x, attn, _ = self.self_attn(x, attention_mask=mask, output_attentions=output_attentions)
         x = self.self_attn_layer_norm(residual + F.dropout(x, p=self.dropout, training=self.training))
         residual = x
-        x = self.fc2(
-            F.dropout(
-                _activation(self.fc1(x), self.activation_function), p=self.activation_dropout, training=self.training
-            )
-        )
+        x = self.fc2(F.dropout(self.activation_fn(self.fc1(x)), p=self.activation_dropout, training=self.training))
         return self.final_layer_norm(residual + F.dropout(x, p=self.dropout, training=self.training)), attn
 
 
@@ -353,11 +337,8 @@ class Florence2DecoderLayer(nn.Layer):
             nn.Linear(config.decoder_ffn_dim, d),
             nn.LayerNorm(d),
         )
-        self.dropout, self.activation_dropout, self.activation_function = (
-            config.dropout,
-            config.activation_dropout,
-            config.activation_function,
-        )
+        self.dropout, self.activation_dropout = config.dropout, config.activation_dropout
+        self.activation_fn = ACT2FN[config.activation_function]
 
     def forward(
         self,
@@ -390,11 +371,7 @@ class Florence2DecoderLayer(nn.Layer):
             x = self.encoder_attn_layer_norm(residual + F.dropout(x, p=self.dropout, training=self.training))
             present = present + cross_present
         residual = x
-        x = self.fc2(
-            F.dropout(
-                _activation(self.fc1(x), self.activation_function), p=self.activation_dropout, training=self.training
-            )
-        )
+        x = self.fc2(F.dropout(self.activation_fn(self.fc1(x)), p=self.activation_dropout, training=self.training))
         return (
             self.final_layer_norm(residual + F.dropout(x, p=self.dropout, training=self.training)),
             self_attn,

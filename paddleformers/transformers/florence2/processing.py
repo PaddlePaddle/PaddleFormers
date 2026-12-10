@@ -3,7 +3,7 @@
 from transformers import BartTokenizer, CLIPImageProcessor
 
 from ..image_processing_utils import BatchFeature
-from ..image_utils import make_list_of_images
+from ..image_utils import is_paddle_tensor, make_list_of_images, to_numpy
 from ..processing_utils import ProcessorMixin
 
 
@@ -110,6 +110,7 @@ class Florence2Processor(ProcessorMixin):
             text = [text]
         if len(images) != len(text):
             raise ValueError("Each prompt must be associated with an image.")
+        images = [to_numpy(image) if is_paddle_tensor(image) else image for image in images]
         component_tensor_type = "np" if return_tensors == "pd" else return_tensors
         pixel_values = self.image_processor(images, return_tensors=component_tensor_type, **kwargs)["pixel_values"]
         if max_length is not None:
