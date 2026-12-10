@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import glob
+import os
 import tempfile
 import unittest
 from unittest import mock
@@ -165,6 +167,27 @@ class IndexModelTest(unittest.TestCase):
         row_norm = paddle.linalg.norm(fused_output[1], axis=-1)
         self.assertTrue(paddle.allclose(row_norm, paddle.ones_like(row_norm), atol=1e-5))
 
+    def test_fused_head_and_loss_inference_fallback(self):
+        for norm_head in [True, False]:
+            fused_config = IndexConfig(
+                vocab_size=32,
+                hidden_size=16,
+                intermediate_size=32,
+                num_hidden_layers=1,
+                num_attention_heads=4,
+                norm_head=norm_head,
+                use_fused_head_and_loss_fn=True,
+                pad_token_id=0,
+                eos_token_id=2,
+            )
+            model = IndexForCausalLM(fused_config)
+            model.eval()
+            result = model(self.input_ids, return_dict=True)
+            self.assertIsInstance(result.logits, paddle.Tensor)
+            self.assertEqual(result.logits.shape, [2, 4, 32])
+            generated = model.generate(self.input_ids[:1, :2], max_new_tokens=2, use_cache=True)
+            self.assertEqual(generated[0].shape[0], 1)
+
     def test_tied_embeddings(self):
         tied_config = IndexConfig(
             vocab_size=32,
@@ -281,6 +304,117 @@ class IndexModelTest(unittest.TestCase):
         self.assertIs(IndexForCausalLMPipe._criterion_pipe_cls, IndexCriterionLayerPipe)
         self.assertEqual(IndexForCausalLMPipe._tied_weights_keys, ["lm_head.weight"])
         self.assertEqual(IndexForCausalLMPipe.transpose_weight_keys, IndexForCausalLM.transpose_weight_keys)
+        self.assertTrue(issubclass(IndexLMHeadPipe, NormHead))
+        head_config = IndexConfig(
+            vocab_size=8,
+            hidden_size=16,
+            intermediate_size=32,
+            num_hidden_layers=1,
+            num_attention_heads=4,
+            norm_head=True,
+        )
+        head = IndexLMHeadPipe(head_config)
+        self.assertIs(head.embedding_weight, head.weight)
+
+    def test_fused_and_plain_loss_and_grad_alignment(self):
+        base_config = dict(
+            vocab_size=32,
+            hidden_size=16,
+            intermediate_size=32,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            num_key_value_heads=4,
+            norm_head=True,
+            pad_token_id=0,
+        )
+        plain_model = IndexForCausalLM(IndexConfig(**base_config))
+        fused_model = IndexForCausalLM(IndexConfig(**base_config, use_fused_head_and_loss_fn=True))
+        fused_model.set_state_dict(plain_model.state_dict())
+        labels = paddle.to_tensor([[-100, 4, 5, 2], [1, -100, 0, -100]], dtype="int64")
+        plain_result = plain_model(self.input_ids, labels=labels, return_dict=True)
+        fused_result = fused_model(self.input_ids, labels=labels, return_dict=True)
+        self.assertTrue(paddle.allclose(plain_result.loss, fused_result.loss, atol=1e-7))
+        plain_result.loss.backward()
+        fused_result.loss.backward()
+        plain_params = dict(plain_model.named_parameters())
+        fused_params = dict(fused_model.named_parameters())
+        for name in [
+            "model.layers.0.self_attn.q_proj.weight",
+            "model.embed_tokens.weight",
+            "lm_head.weight",
+        ]:
+            self.assertIsNotNone(plain_params[name].grad)
+            self.assertIsNotNone(fused_params[name].grad)
+            self.assertTrue(paddle.allclose(plain_params[name].grad, fused_params[name].grad, atol=1e-7))
+
+    def test_norm_head_eval_cache_tied_and_reload(self):
+        config = IndexConfig(
+            vocab_size=32,
+            hidden_size=16,
+            intermediate_size=32,
+            num_hidden_layers=1,
+            num_attention_heads=4,
+            norm_head=True,
+            tie_word_embeddings=True,
+        )
+        model = IndexForCausalLM(config)
+        model.eval()
+        embedding_before = model.model.embed_tokens.weight.numpy().copy()
+        with paddle.no_grad():
+            first_logits = model(self.input_ids, return_dict=True).logits.numpy()
+        self.assertTrue((model.model.embed_tokens.weight.numpy() == embedding_before).all())
+        self.assertIs(model.lm_head.weight, model.model.embed_tokens.weight)
+        expected_weight = F.normalize(model.lm_head.weight, axis=-1)
+        self.assertTrue(paddle.allclose(model.lm_head._norm_weight_cache, expected_weight, atol=1e-6))
+        with paddle.no_grad():
+            second_logits = model(self.input_ids, return_dict=True).logits.numpy()
+        self.assertTrue((first_logits == second_logits).all())
+
+        model.train()
+        model(self.input_ids, labels=self.input_ids)
+        self.assertTrue(model.lm_head.first_flag)
+        model.eval()
+        with paddle.no_grad():
+            third_logits = model(self.input_ids, return_dict=True).logits.numpy()
+        self.assertTrue(paddle.allclose(paddle.to_tensor(first_logits), paddle.to_tensor(third_logits), atol=1e-6))
+
+        with tempfile.TemporaryDirectory() as directory:
+            model.save_pretrained(directory)
+            loaded = IndexForCausalLM.from_pretrained(directory)
+            loaded.eval()
+            with paddle.no_grad():
+                loaded_logits = loaded(self.input_ids, return_dict=True).logits.numpy()
+        self.assertTrue(paddle.allclose(paddle.to_tensor(first_logits), paddle.to_tensor(loaded_logits), atol=1e-5))
+
+    def test_missing_untied_lm_head_weight_detected(self):
+        model = IndexForCausalLM(self.config)
+        with tempfile.TemporaryDirectory() as directory:
+            model.save_pretrained(directory)
+            for file_name in glob.glob(os.path.join(directory, "*safetensors*")) + glob.glob(
+                os.path.join(directory, "saved_signal*")
+            ):
+                os.remove(file_name)
+            state_dict = model.state_dict()
+            state_dict.pop("lm_head.weight")
+            paddle.save(state_dict, os.path.join(directory, "model_state.pdparams"))
+            with mock.patch("paddleformers.transformers.model_utils.logger.warning") as warning:
+                loaded = IndexForCausalLM.from_pretrained(directory, load_checkpoint_format="pdparams")
+            messages = " ".join(str(call) for call in warning.call_args_list)
+            self.assertIn("lm_head.weight", messages)
+        self.assertFalse(loaded.config.tie_word_embeddings)
+
+    def test_pp_criterion_pipe_loss_mask(self):
+        from paddleformers.nn.criterion.interface import CriterionLayer
+        from paddleformers.transformers.index.modeling import IndexCriterionLayerPipe
+
+        criterion = CriterionLayer(self.config)
+        pipe = IndexCriterionLayerPipe(self.config)
+        logits = paddle.randn([2, 4, 32])
+        labels = paddle.to_tensor([[1, 2, 3, 4], [5, 6, 7, 8]], dtype="int64")
+        loss_mask = paddle.to_tensor([[1, 0, 1, 0], [0, 1, 0, 1]], dtype="int64")
+        expected, _ = criterion(logits, labels, loss_mask)
+        actual = pipe(logits, (labels, loss_mask))
+        self.assertTrue(paddle.allclose(expected, actual, atol=1e-6))
 
     def test_save_load_and_generation(self):
         model = IndexForCausalLM(self.config)

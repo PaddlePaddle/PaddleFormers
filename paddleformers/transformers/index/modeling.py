@@ -543,17 +543,26 @@ class NormHead(GeneralLMHead):
     def __init__(self, config: IndexConfig):
         super().__init__(config)
         self.first_flag = True
+        self.tied_to_embedding = bool(config.get("tie_word_embeddings", False))
+        self._norm_weight_cache = None
 
     def _get_norm_weight(self):
         if self.training:
-            norm_weight = paddle.nn.functional.normalize(self.weight, axis=-1)
             self.first_flag = True
+            norm_weight = paddle.nn.functional.normalize(self.weight, axis=-1)
         elif self.first_flag:
             self.first_flag = False
-            self.weight.set_value(paddle.nn.functional.normalize(self.weight, axis=-1))
-            norm_weight = self.weight
+            normalized_weight = paddle.nn.functional.normalize(self.weight, axis=-1)
+            if self.tied_to_embedding:
+                # 官方 Index 在 eval 首次调用时归一化头权重。共享 embedding 时原地修改会改变输入
+                # embedding，这里缓存归一化后的临时权重，保持官方语义且不破坏 tied weights。
+                self._norm_weight_cache = normalized_weight.detach()
+                norm_weight = self._norm_weight_cache
+            else:
+                self.weight.set_value(normalized_weight)
+                norm_weight = self.weight
         else:
-            norm_weight = self.weight
+            norm_weight = self._norm_weight_cache if self.tied_to_embedding else self.weight
         norm_weight.is_distributed = bool(getattr(self.weight, "is_distributed", False))
         if norm_weight.is_distributed:
             norm_weight.split_axis = getattr(self.weight, "split_axis", 0)
@@ -577,8 +586,6 @@ class NormHead(GeneralLMHead):
 
 
 class IndexForCausalLM(IndexPretrainedModel):
-    _keys_to_ignore_on_load_missing = [r"lm_head.weight"]
-
     def __init__(self, config: IndexConfig):
         super().__init__(config)
         self.config = config
@@ -653,6 +660,18 @@ class IndexForCausalLM(IndexPretrainedModel):
         hidden_states = outputs[0]
 
         logits = self.lm_head(hidden_states)
+        if labels is None and isinstance(logits, tuple):
+            # fused head-and-loss 仅用于训练；无 labels 时按公共融合协议还原 logits，
+            # 避免将 tuple 返回给 Generation。
+            fused_hidden_states, fused_weight, fused_bias, _ = logits
+            logits = calc_lm_head_logits(
+                self.config,
+                fused_hidden_states,
+                fused_weight,
+                fused_bias,
+                training=self.training,
+                gather_hidden_states=True,
+            )
 
         loss = None
         if labels is not None:

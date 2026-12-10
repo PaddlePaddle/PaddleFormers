@@ -1,0 +1,5 @@
+results/
+__pycache__/
+*.pdparams
+*.pdopt
+*.safetensors

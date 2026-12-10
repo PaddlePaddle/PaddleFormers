@@ -1,0 +1,70 @@
+[
+  {
+    "kind": "weight",
+    "file": "config.json",
+    "bytes": 1168,
+    "sha256": "920bb303705a688ef46df8024f00e0d3e402f35950b01949890facf3ce0acedd",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/PaddleClas/Lfm2_VL/media/cinn%2Flfm2_vl%2Fnative_depth_fp32_20261202%2Fconfig.json?ref=5c2646830c3c445340280b3b6bda9db43d2d14e3"
+  },
+  {
+    "kind": "weight",
+    "file": "initial.pdparams",
+    "bytes": 826427199,
+    "sha256": "14ce3a363e38d21e1d3617a2ed695c6b913f85b087b4e0e2d910bd0343e79b92",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/PaddleClas/Lfm2_VL/media/cinn%2Flfm2_vl%2Fnative_depth_fp32_20261202%2Finitial.pdparams?ref=93d17113a57b67b88ee5defebae39343683a4d13"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/config.json",
+    "bytes": 2326,
+    "sha256": "c36da4a990be51f4ea659a66a6d352fe21be55e0def2aadb9f56c6d90f217085",
+    "url": "https://huggingface.co/LiquidAI/LFM2-VL-450M/resolve/d355d88bf86e5c7054230232120e573ca2238286/config.json"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/preprocessor_config.json",
+    "bytes": 977,
+    "sha256": "66ac2edf9375105e654607f6be5fc66e9a1a552856adc464bbe767d9e34b7ef3",
+    "url": "https://huggingface.co/LiquidAI/LFM2-VL-450M/resolve/d355d88bf86e5c7054230232120e573ca2238286/preprocessor_config.json"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/processor_config.json",
+    "bytes": 79,
+    "sha256": "cbce86b74fd703dfddf28e0d1b205f2f167a0e324ffa123d258faaf7b6d889bf",
+    "url": "https://huggingface.co/LiquidAI/LFM2-VL-450M/resolve/d355d88bf86e5c7054230232120e573ca2238286/processor_config.json"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/special_tokens_map.json",
+    "bytes": 584,
+    "sha256": "a33ecf36d838dc264c8f960669aa3d26369d7a683c75a65bc5acdc3c65ca5ed9",
+    "url": "https://huggingface.co/LiquidAI/LFM2-VL-450M/resolve/d355d88bf86e5c7054230232120e573ca2238286/special_tokens_map.json"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/tokenizer.json",
+    "bytes": 4733040,
+    "sha256": "f3910942aa907c48b0cc20ec426ee38bfa8dcda8feecf035ced981918cb30f14",
+    "url": "https://huggingface.co/LiquidAI/LFM2-VL-450M/resolve/d355d88bf86e5c7054230232120e573ca2238286/tokenizer.json"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/tokenizer_config.json",
+    "bytes": 92279,
+    "sha256": "5d460b26aa4512b0c951d735360c6eb443812a3f7974f95abcef67638c0c0df4",
+    "url": "https://huggingface.co/LiquidAI/LFM2-VL-450M/resolve/d355d88bf86e5c7054230232120e573ca2238286/tokenizer_config.json"
+  },
+  {
+    "kind": "asset",
+    "file": "data/images24.npz",
+    "bytes": 3613374,
+    "sha256": "37ada9317bb4676633e6e4da9df5cdfd9c66e882fbcb2192cf95c405ffb2e3d5"
+  },
+  {
+    "kind": "asset",
+    "file": "data/images_manifest.json",
+    "bytes": 1655,
+    "sha256": "784f3ae0ed49f00e284557d2a21a6b92829e6963ccc0d32df47cbc2b0a467267"
+  }
+]
