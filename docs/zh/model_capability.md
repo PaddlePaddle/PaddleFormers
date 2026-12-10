@@ -49,7 +49,7 @@
 |Seed-OSS|✓|✓|-|x|✓|✓|
 |Granite|✓|✓|-|x|✓|✓|
 |Hunyuan Dense V1|✓|✓|-|x|✓|✓|
-|InternLM|x|x|-|x|x|x|
+|InternLM|✓|✓|-|x|x|x|
 |LLaMA3|✓|✓|-|x|✓|✓|
 |LLaMA4-Text|x|x|x|x|✓|✓|
 |MiniMax-Text-01|x|x|x|x|✓|✓|
@@ -80,4 +80,3 @@
 |🏛️PaddleOCR-VL|✓|✓|x|✓|
 |🏛️ERNIE-4.5|✓|✓|✓|✓|
 |DeepSeekv3|✓|x|x|x|
-|InternLM|x|x|x|x|
