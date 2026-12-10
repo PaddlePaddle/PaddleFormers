@@ -81,5 +81,3 @@
 |🏛️ERNIE-4.5|✓|✓|✓|✓|
 |DeepSeekv3|✓|x|x|x|
 |InternLM|x|x|x|x|
-
-InternLM 当前覆盖 `internlm/internlm-7b` 基础模型，支持 PT / CPT、SFT 和 SFT-LoRA。已完成 FP32 前向与生成精度对齐，以及官方 SFT 入口的 LoRA 训练和 CINN 对比；复现方式与测试范围见 [InternLM CINN 测试说明](../../tests/cinn/internlm/run_model.md)。DPO、多卡分布式和国产芯片训练尚未验证，相应项目暂标为 `x`；`-` 表示不适用。
