@@ -19,7 +19,7 @@ from ...utils.lazy_import import _LazyModule
 
 _import_structure = {
     "configuration": ["IndexConfig"],
-    "modeling": ["IndexPretrainedModel", "IndexModel", "IndexForCausalLM", "NormHead"],
+    "modeling": ["IndexPretrainedModel", "IndexModel", "IndexForCausalLM", "IndexForCausalLMPipe"],
     "tokenizer": ["IndexTokenizer"],
 }
 

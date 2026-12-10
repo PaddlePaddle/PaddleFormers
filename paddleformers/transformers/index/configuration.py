@@ -37,7 +37,6 @@ class IndexConfig(PretrainedConfig):
         pad_token_id=None,
         bos_token_id=1,
         eos_token_id=2,
-        pretraining_tp=1,
         tie_word_embeddings=False,
         norm_head=False,
         rope_theta=10000.0,
@@ -60,7 +59,6 @@ class IndexConfig(PretrainedConfig):
         self.initializer_range = initializer_range
         self.rms_norm_eps = rms_norm_eps
         self.use_cache = use_cache
-        self.pretraining_tp = pretraining_tp
         self.norm_head = bool(norm_head)
         self.rope_theta = rope_theta
         self.rope_scaling = rope_scaling

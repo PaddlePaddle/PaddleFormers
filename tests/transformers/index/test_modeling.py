@@ -17,13 +17,18 @@ import unittest
 from unittest import mock
 
 import paddle
+import paddle.nn.functional as F
 
+from paddleformers.nn.lm_head import LMHead as GeneralLMHead
+from paddleformers.nn.pp_model import GeneralModelForCausalLMPipe
 from paddleformers.transformers import (
     AutoConfig,
     AutoModel,
     AutoModelForCausalLM,
+    AutoModelForCausalLMPipe,
     IndexConfig,
     IndexForCausalLM,
+    IndexForCausalLMPipe,
     IndexModel,
 )
 from paddleformers.transformers.index.modeling import NormHead
@@ -53,33 +58,140 @@ class IndexModelTest(unittest.TestCase):
         self.assertEqual(config.model_type, "index")
         self.assertEqual(config.max_length, 4096)
         self.assertTrue(config.norm_head)
+        self.assertEqual(AutoModelForCausalLMPipe._name_mapping["IndexModel_Import_Class"], "IndexForCausalLMPipe")
+        self.assertEqual(AutoModelForCausalLMPipe._name_mapping["IndexForCausalLMPipe"], "index")
         with tempfile.TemporaryDirectory() as directory:
             IndexForCausalLM(self.config).save_pretrained(directory)
             self.assertIsInstance(AutoConfig.from_pretrained(directory), IndexConfig)
             self.assertIsInstance(AutoModel.from_pretrained(directory), IndexModel)
             self.assertIsInstance(AutoModelForCausalLM.from_pretrained(directory), IndexForCausalLM)
 
-    def test_forward_loss_mask_and_ignore_index(self):
+    def test_registration_isolation(self):
+        self.assertIs(IndexModel.base_model_class, IndexModel)
+        self.assertIs(LlamaModel.base_model_class, LlamaModel)
+        self.assertNotEqual(IndexModel.config_class, LlamaModel.config_class)
+
+    def test_loss_aligned_labels_ignore_index_and_loss_mask(self):
         model = IndexForCausalLM(self.config)
-        result = model(self.input_ids, labels=self.input_ids, return_dict=True)
+        logits = model(self.input_ids, return_dict=True).logits
+        labels = paddle.to_tensor([[-100, 4, 5, 2], [1, -100, 0, -100]], dtype="int64")
+        result = model(self.input_ids, labels=labels, return_dict=True)
         self.assertEqual(result.logits.shape, [2, 4, 32])
-        self.assertTrue(paddle.isfinite(result.loss))
-        loss_mask = paddle.to_tensor([[0, 1, 0, 0], [0, 0, 0, 0]], dtype="int64")
+        expected_tokens = []
+        for batch_idx in range(2):
+            for token_idx in range(4):
+                if labels[batch_idx, token_idx].item() != -100:
+                    expected_tokens.append(
+                        F.cross_entropy(
+                            logits[batch_idx, token_idx].unsqueeze(0),
+                            labels[batch_idx, token_idx].unsqueeze(0),
+                        )
+                    )
+        expected = paddle.mean(paddle.stack(expected_tokens))
+        self.assertTrue(paddle.allclose(result.loss, expected, atol=1e-6))
+
+        loss_mask = paddle.to_tensor([[0, 1, 0, 0], [0, 0, 1, 0]], dtype="int64")
         masked = model(self.input_ids, labels=self.input_ids, loss_mask=loss_mask, return_dict=True)
-        expected = paddle.nn.functional.cross_entropy(
-            masked.logits[0, 0, :].unsqueeze(0), self.input_ids[0, 1].unsqueeze(0)
+        expected_masked = paddle.mean(
+            paddle.stack(
+                [
+                    F.cross_entropy(logits[0, 1].unsqueeze(0), self.input_ids[0, 1].unsqueeze(0)),
+                    F.cross_entropy(logits[1, 2].unsqueeze(0), self.input_ids[1, 2].unsqueeze(0)),
+                ]
+            )
         )
-        self.assertTrue(paddle.allclose(masked.loss, expected))
+        self.assertTrue(paddle.allclose(masked.loss, expected_masked, atol=1e-6))
+
         empty = model(
             self.input_ids,
             labels=self.input_ids,
             loss_mask=paddle.zeros_like(self.input_ids),
             return_dict=True,
         )
-        self.assertTrue(paddle.isfinite(empty.loss))
-        self.assertEqual(empty.loss.item(), 0.0)
-        labels = paddle.full_like(self.input_ids, -100)
-        self.assertTrue(paddle.isfinite(model(self.input_ids, labels=labels, return_dict=True).loss))
+        self.assertTrue(paddle.isnan(empty.loss))
+        all_ignore = model(self.input_ids, labels=paddle.full_like(self.input_ids, -100), return_dict=True)
+        self.assertTrue(paddle.isnan(all_ignore.loss))
+
+    def test_norm_head_true_false(self):
+        config = IndexConfig(
+            vocab_size=32,
+            hidden_size=16,
+            intermediate_size=32,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            norm_head=True,
+            pad_token_id=0,
+        )
+        norm_model = IndexForCausalLM(config)
+        self.assertIsInstance(norm_model.lm_head, NormHead)
+        self.assertIsInstance(norm_model.lm_head, GeneralLMHead)
+        result = norm_model(self.input_ids, labels=self.input_ids, return_dict=True)
+        result.loss.backward()
+        self.assertTrue(paddle.isfinite(norm_model.lm_head.weight.grad).all())
+        self.assertIsNotNone(norm_model.lm_head.weight.grad)
+
+        norm_model.eval()
+        hidden = paddle.randn([1, 4, 16])
+        norm_model.lm_head(hidden)
+        row_norm = paddle.linalg.norm(norm_model.lm_head.weight, axis=-1)
+        self.assertTrue(paddle.allclose(row_norm, paddle.ones_like(row_norm), atol=1e-5))
+        self.assertFalse(norm_model.lm_head.first_flag)
+
+        plain_model = IndexForCausalLM(self.config)
+        self.assertNotIsInstance(plain_model.lm_head, NormHead)
+        self.assertIsInstance(plain_model.lm_head, GeneralLMHead)
+        self.assertEqual(plain_model(self.input_ids, return_dict=True).logits.shape, [2, 4, 32])
+
+    def test_fused_head_and_loss(self):
+        fused_config = IndexConfig(
+            vocab_size=32,
+            hidden_size=16,
+            intermediate_size=32,
+            num_hidden_layers=1,
+            num_attention_heads=4,
+            norm_head=True,
+            use_fused_head_and_loss_fn=True,
+            pad_token_id=0,
+        )
+        model = IndexForCausalLM(fused_config)
+        result = model(self.input_ids, labels=self.input_ids, return_dict=True)
+        self.assertIsInstance(result.logits, tuple)
+        self.assertTrue(paddle.isfinite(result.loss))
+        head = NormHead(fused_config)
+        fused_output = head(paddle.randn([1, 4, 16]))
+        self.assertIsInstance(fused_output, tuple)
+        self.assertEqual(len(fused_output), 4)
+        self.assertTrue(fused_output[3])
+        row_norm = paddle.linalg.norm(fused_output[1], axis=-1)
+        self.assertTrue(paddle.allclose(row_norm, paddle.ones_like(row_norm), atol=1e-5))
+
+    def test_tied_embeddings(self):
+        tied_config = IndexConfig(
+            vocab_size=32,
+            hidden_size=16,
+            intermediate_size=32,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            tie_word_embeddings=True,
+        )
+        tied_model = IndexForCausalLM(tied_config)
+        self.assertIs(tied_model.lm_head.weight, tied_model.model.embed_tokens.weight)
+        self.assertEqual(tied_model(self.input_ids, return_dict=True).logits.shape, [2, 4, 32])
+
+        tied_norm_config = IndexConfig(
+            vocab_size=32,
+            hidden_size=16,
+            intermediate_size=32,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            tie_word_embeddings=True,
+            norm_head=True,
+        )
+        tied_norm_model = IndexForCausalLM(tied_norm_config)
+        self.assertIs(tied_norm_model.lm_head.weight, tied_norm_model.model.embed_tokens.weight)
+        logits = tied_norm_model(self.input_ids, return_dict=True).logits
+        self.assertEqual(logits.shape, [2, 4, 32])
+        self.assertTrue(paddle.isfinite(logits).all())
 
     def test_padding_and_causal_masks_match(self):
         model = IndexModel(self.config)
@@ -111,6 +223,10 @@ class IndexModelTest(unittest.TestCase):
         normal_inverse = IndexForCausalLM._gen_inv_aoa_config(self.config)["aoa_statements"]
         self.assertIn("lm_head.weight -> lm_head.weight", normal)
         self.assertIn("lm_head.weight -> lm_head.weight", normal_inverse)
+        self.assertIn(
+            "model.layers.$LAYER_ID.self_attn.q_proj.weight^T -> model.layers.$LAYER_ID.self_attn.q_proj.weight",
+            normal,
+        )
         tied_config = IndexConfig(tie_word_embeddings=True)
         tied = IndexForCausalLM._gen_aoa_config(tied_config)["aoa_statements"]
         tied_inverse = IndexForCausalLM._gen_inv_aoa_config(tied_config)["aoa_statements"]
@@ -122,45 +238,49 @@ class IndexModelTest(unittest.TestCase):
         self.assertIn("lm_head.weight -> lm_head.weight", norm)
         self.assertIn("lm_head.weight -> lm_head.weight", norm_inverse)
 
-    def test_norm_head_and_embeddings(self):
-        head = NormHead(4, 8)
-        hidden = paddle.randn([2, 3, 4])
-        head.train()
-        self.assertEqual(head(hidden).shape, [2, 3, 8])
-        head.eval()
-        head(hidden)
-        self.assertFalse(head.first_flag)
-        model = IndexForCausalLM(
-            IndexConfig(
-                vocab_size=32,
-                hidden_size=16,
-                intermediate_size=32,
-                num_hidden_layers=2,
-                num_attention_heads=4,
-                norm_head=True,
-            )
-        )
-        self.assertIs(model.get_output_embeddings(), model.lm_head)
-        self.assertIs(model.get_input_embeddings(), model.model.embed_tokens)
+        pp_config = IndexForCausalLMPipe._gen_aoa_config(self.config)["aoa_statements"]
+        pp_inverse = IndexForCausalLMPipe._gen_inv_aoa_config(self.config)["aoa_statements"]
+        self.assertEqual(pp_config, normal)
+        self.assertEqual(pp_inverse, normal_inverse)
 
-        tied_config = IndexConfig(
-            vocab_size=32,
-            hidden_size=16,
-            intermediate_size=32,
-            num_hidden_layers=2,
-            num_attention_heads=4,
-            tie_word_embeddings=True,
-        )
-        tied_model = IndexForCausalLM(tied_config)
-        self.assertIs(tied_model.lm_head.weight, tied_model.model.embed_tokens.weight)
-        self.assertEqual(tied_model(self.input_ids, return_dict=True).logits.shape, [2, 4, 32])
-
-    def test_attn_mask_start_row_indices_alias(self):
+    def test_attn_mask_alias_and_priority(self):
         model = IndexForCausalLM(self.config)
         indices = paddle.zeros([2, 1, 4, 1], dtype="int32")
         with mock.patch.object(model.model, "forward", wraps=model.model.forward) as model_forward:
             model(self.input_ids, attn_mask_start_row_indices=indices)
         self.assertIs(model_forward.call_args.kwargs["attn_mask_startend_row_indices"], indices)
+
+        alias = paddle.ones([2, 1, 4, 1], dtype="int32")
+        standard = paddle.zeros([2, 1, 4, 1], dtype="int32")
+        with mock.patch.object(model.model, "forward", wraps=model.model.forward) as model_forward:
+            model(
+                self.input_ids,
+                attn_mask_start_row_indices=alias,
+                attn_mask_startend_row_indices=standard,
+            )
+        self.assertIs(model_forward.call_args.kwargs["attn_mask_startend_row_indices"], standard)
+
+        with mock.patch.object(model.model, "forward", wraps=model.model.forward) as model_forward:
+            model(self.input_ids, attention_mask=self.mask, attn_mask_startend_row_indices=standard)
+        self.assertIsNone(model_forward.call_args.kwargs["attention_mask"])
+        self.assertIs(model_forward.call_args.kwargs["attn_mask_startend_row_indices"], standard)
+
+    def test_pp_class_bindings(self):
+        from paddleformers.transformers.index.modeling import (
+            IndexCriterionLayerPipe,
+            IndexDecoderLayer,
+            IndexLMHeadPipe,
+            IndexRotaryEmbedding,
+        )
+
+        self.assertTrue(issubclass(IndexForCausalLMPipe, GeneralModelForCausalLMPipe))
+        self.assertIs(IndexForCausalLMPipe.config_class, IndexConfig)
+        self.assertIs(IndexForCausalLMPipe._decoder_layer_cls, IndexDecoderLayer)
+        self.assertIs(IndexForCausalLMPipe._rotary_emb_cls, IndexRotaryEmbedding)
+        self.assertIs(IndexForCausalLMPipe._lmhead_pipe_cls, IndexLMHeadPipe)
+        self.assertIs(IndexForCausalLMPipe._criterion_pipe_cls, IndexCriterionLayerPipe)
+        self.assertEqual(IndexForCausalLMPipe._tied_weights_keys, ["lm_head.weight"])
+        self.assertEqual(IndexForCausalLMPipe.transpose_weight_keys, IndexForCausalLM.transpose_weight_keys)
 
     def test_save_load_and_generation(self):
         model = IndexForCausalLM(self.config)

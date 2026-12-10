@@ -186,7 +186,7 @@ import_structure = {
     "llama.tokenizer": ["LlamaTokenizer", "Llama3Tokenizer"],
     "llama.tokenizer_fast": ["LlamaTokenizerFast"],
     "index.configuration": ["IndexConfig"],
-    "index.modeling": ["IndexPretrainedModel", "IndexModel", "IndexForCausalLM", "NormHead"],
+    "index.modeling": ["IndexPretrainedModel", "IndexModel", "IndexForCausalLM", "IndexForCausalLMPipe"],
     "index.tokenizer": ["IndexTokenizer"],
     "optimization": [
         "LinearDecayWithWarmup",
