@@ -55,9 +55,6 @@ overwrite_output_dir: true
 lora: true
 lora_rank: 8
 save_safetensors: false
-
 compute_type: float32
-
 amp_master_grad: false
-
 to_static: false

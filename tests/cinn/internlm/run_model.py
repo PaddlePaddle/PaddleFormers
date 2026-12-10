@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Official-SFT LoRA and independent forward benchmark; no work at import time."""
+"""InternLM-7B 动态图 / CINN LoRA 训练与独立前向推理测试。"""
 import argparse
 import functools
 import hashlib
@@ -37,16 +37,16 @@ from benchmark_utils import (
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=["dynamic", "cinn"], required=True)
-    parser.add_argument("--task", choices=["train", "infer"], required=True)
-    parser.add_argument("--model-path", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--steps", type=int, default=500)
-    parser.add_argument("--warmup", type=int, default=20)
-    parser.add_argument("--infer-warmup", type=int, default=5)
-    parser.add_argument("--iterations", type=int, default=30)
-    parser.add_argument("--device", default="gpu:0")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    parser.add_argument("--mode", choices=["dynamic", "cinn"], required=True, help="运行模式：动态图或 CINN")
+    parser.add_argument("--task", choices=["train", "infer"], required=True, help="任务：LoRA 训练或独立前向推理")
+    parser.add_argument("--model-path", type=Path, required=True, help="与资源清单一致的 InternLM-7B 权重目录")
+    parser.add_argument("--output", type=Path, required=True, help="本次任务的新输出目录，不能已存在")
+    parser.add_argument("--steps", type=int, default=500, help="训练总步数，包含预热步")
+    parser.add_argument("--warmup", type=int, default=20, help="不计入训练性能统计的前若干步")
+    parser.add_argument("--infer-warmup", type=int, default=5, help="推理预热次数，包含首次编译")
+    parser.add_argument("--iterations", type=int, default=30, help="推理正式测量次数，不含预热")
+    parser.add_argument("--device", default="gpu:0", help="Paddle 设备名，GPU 编号基于可见设备")
     args = parser.parse_args(argv)
     require(args.steps > 0 and args.iterations > 0, "Steps and iterations must be positive")
     require(args.warmup >= 0 and args.infer_warmup >= 1, "Invalid warmup")

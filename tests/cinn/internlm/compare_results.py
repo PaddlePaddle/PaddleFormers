@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Compare matched eager/CINN runs; historical tolerances are not universal standards."""
+"""比较 InternLM-7B 动态图 / CINN 的配对结果，检查精度并统计性能。"""
 import argparse
 import math
 import statistics
@@ -169,13 +169,13 @@ def compare(root):
             fig.savefig(root / f"{filename}.png", dpi=150)
             plt.close(fig)
     except ImportError:
-        print("Install matplotlib and rerun comparison to generate plots")
+        print("安装 Matplotlib 后重新运行比较命令，即可生成 loss 对比图和 loss diff 图")
     return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("results", type=Path)
+    parser.add_argument("results", type=Path, help="包含两端训练与推理结果的 RESULTS_DIR")
     args = parser.parse_args()
     print(compare(args.results.resolve()))
 

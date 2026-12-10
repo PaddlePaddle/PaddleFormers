@@ -1,34 +1,54 @@
-# InternLM-7B: dynamic / CINN reproduction
+# InternLM-7B 动态图 / CINN 训练与推理测试
 
-This directory provides dynamic and CINN entry points using the same pretrained InternLM-7B model, inputs and configuration. Training calls the official PaddleFormers SFT launcher; inference measures an independent model forward.
+使用当前 PaddleFormers 仓库的 InternLM-7B 实现，保留完整的 32 层、隐藏维度和词表。
+动态图与 CINN 使用相同初始权重、输入和配置；训练调用官方 SFT 入口进行 FP32 LoRA 微调，推理测量独立的模型前向。
 
-## Scope and configuration
+## 固定配置
 
-| Item | Setting |
+| 项目 | 设置 |
 | --- | --- |
-| Model | InternLM-7B, all 32 decoder layers, original hidden size and vocabulary |
-| Training | FP32 LoRA + AdamW; batch size 1; no gradient accumulation |
-| LoRA | Rank 8, alpha 16, dropout 0; attention q/k/v/o and MLP gate/up/down projections |
-| Optimizer | Constant learning rate 1e-4; betas 0.9/0.999; epsilon 1e-8; weight decay 0; no gradient clipping |
-| Data | First 10 examples from `tests/fixtures/dummy/sft/train.jsonl` (included as a pinned fixture), repeated by the Trainer until 500 steps; fixed sequence length 128; no shuffle |
-| Reproducibility | Seed 23; identical deterministic LoRA A initialization and zero B; hashes of each training input and the initial adapters are checked |
-| Inference | Base model, FP32, eval mode, no KV cache; included input of shape `[1, 31]` |
-| CINN boundary | Each of the 32 decoder-layer forward methods is wrapped with `paddle.jit.to_static(full_graph=True, backend="CINN")` |
-| Other operations | Outer model, embeddings, RoPE preparation, LM head, loss, Trainer and optimizer retain their eager implementation |
-| Fusion policy | `FLAGS_enable_fuse_parallel_matmul_pass=false` in both modes |
-| Precision policy | AMP and TF32 disabled in both modes |
+| 模型 | InternLM-7B，32 个 decoder block，不缩层、不缩宽 |
+| 训练 | FP32 LoRA + AdamW，单卡，batch size 为 1，无梯度累积 |
+| LoRA | rank=8、alpha=16、dropout=0；作用于注意力 q/k/v/o 和 MLP gate/up/down 投影 |
+| 优化器 | 固定学习率 1e-4，betas=0.9/0.999，epsilon=1e-8，weight_decay=0，无梯度裁剪 |
+| 数据 | `data/train.jsonl`，固定为 `tests/fixtures/dummy/sft/train.jsonl` 的前 10 条样本；由 Trainer 重复训练至 500 步，固定序列长度 128，不打乱顺序 |
+| 随机性 | seed=23；LoRA A 使用确定性初始化，B 为 0；比较逐步输入和初始 adapter 的摘要 |
+| 推理 | 相同初始基础权重，FP32、eval 模式，关闭 KV cache；固定输入形状 `[1, 31]` |
+| CINN 编译范围 | 32 个 decoder block 的 forward，使用 `paddle.jit.to_static(full_graph=True, backend="CINN")` |
+| 动态执行范围 | 外层模型、embedding、RoPE 准备、LM head、loss、Trainer 和优化器 |
+| 融合策略 | 两端均设置 `FLAGS_enable_fuse_parallel_matmul_pass=false` |
+| 精度策略 | 两端均关闭 AMP 和 TF32 |
 
-The YAML intentionally sets `to_static: false`: this prevents the Trainer from compiling the whole model a second time. The CINN entry explicitly compiles the decoder blocks after the official LoRA model is created. It enables `FLAGS_use_cinn`, `FLAGS_prim_all` and `FLAGS_prim_enable_dynamic`; the dynamic entry disables all three. No operator blacklist or model implementation patch is applied.
+配置中的 `to_static: false` 用于避免 Trainer 再次编译整模型。
+CINN 入口在官方 LoRA 模型创建后编译 decoder block，并开启 `FLAGS_use_cinn`、`FLAGS_prim_all` 和 `FLAGS_prim_enable_dynamic`；动态图入口关闭这三个开关。
 
-This measures dynamic Paddle versus CINN Paddle with the same official training loop. It is a LoRA experiment, not full-parameter training, and is separate from the PyTorch / ms-swift accuracy alignment in the model PR. The small repeated fixture demonstrates reproducibility and decreasing loss; its final loss is not evidence of general-task convergence. Inference is a forward latency test, not autoregressive generation throughput.
+训练仅更新 LoRA 参数；推理测量固定输入的前向耗时。固定小样本用于检查流程复现与 loss 变化，实际任务效果需使用对应数据集评估。
 
-## Environment and assets
+## 准备环境
 
-The reference machine has one NVIDIA A100-SXM4-80GB. The validated software is Python 3.12.16, Paddle `3.4.0.post20260728`, commit `8a1040b3d08ef64fcf7aa8a41dad18cc861b7eb9`, CUDA 12.9 and cuDNN 9.9. Use the complete commit recorded in `run.json` when comparing environments. Install this PaddleFormers checkout and its SFT dependencies following the repository installation instructions. The comparison additionally needs NumPy; Matplotlib is optional for plots. A different Paddle build or accelerator requires a fresh measurement.
+参考环境为单张 NVIDIA A100-SXM4-80GB、Python 3.12.16、Paddle `3.4.0.post20260728`，
+Paddle commit 为 `8a1040b3d08ef64fcf7aa8a41dadd18cc861b7eb9`，CUDA 12.9、cuDNN 9.9。
+按仓库安装说明准备匹配的 GPU 版 Paddle、PaddleFleet 和 SFT 依赖；结果比较需要 NumPy，绘图需要 Matplotlib。
 
-The exact converted InternLM-7B checkpoint used by this benchmark is published in the [AIStudio model repository](https://git.aistudio.baidu.com/MiniCPM/InternLM.git), at commit `9fdb60c6c3ba0df120ce208f17f90b17c67e0be3`. It contains all eight safetensors shards, `model.safetensors.index.json`, `config.json`, `generation_config.json`, `tokenizer.model`, `tokenizer_config.json` and `special_tokens_map.json`: 14 required model files totaling 14,645,652,384 bytes. These are the already converted reference weights; no .bin conversion is needed. The safetensors preserve Hugging Face tensor names and layouts. Both benchmark training and inference enable `convert_from_hf=True` when loading them into Paddle. The model originates from [internlm/internlm-7b](https://huggingface.co/internlm/internlm-7b); the model repository retains the upstream model description and licensing information.
+以下命令在 PaddleFormers 仓库根目录、已安装上述依赖的环境中执行：
 
-Install Git LFS before downloading. From the PaddleFormers repository root, use a new destination directory and run:
+```bash
+export PYTHON_BIN=python
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+export GPU_ID=0
+export RESULTS_DIR="$PWD/tests/cinn/internlm/results/full-500"
+```
+
+实际软件版本、GPU、模型代码摘要和资源清单摘要写入每次运行的 `run.json`。更换 Paddle 版本或硬件后，需重新测量性能与精度。
+
+## 获取模型和数据
+
+权重来自 [internlm/internlm-7b](https://huggingface.co/internlm/internlm-7b)，已发布到
+[AIStudio 模型仓库](https://git.aistudio.baidu.com/MiniCPM/InternLM.git)，固定权重版本为 `9fdb60c6c3ba0df120ce208f17f90b17c67e0be3`。
+模型目录包含 8 个 safetensors 分片、索引、配置和分词器，共 14 个必要文件，合计 14,645,652,384 字节。
+权重保留 Hugging Face 的参数名与布局，训练和推理均设置 `convert_from_hf=True`，无需另行转换 `.bin`。
+
+安装 Git LFS 后，在新目录下载：
 
 ```bash
 git lfs install
@@ -38,31 +58,24 @@ GIT_LFS_SKIP_SMUDGE=1 git -C "$MODEL_PATH" checkout --detach 9fdb60c6c3ba0df120c
 git -C "$MODEL_PATH" lfs pull
 ```
 
-The repository supports anonymous read access; no upload Access Token is needed for these commands. Keep the pinned commit when reproducing the reference numbers. If the exact checkpoint is already available locally, set `MODEL_PATH` to that directory instead. Do not replace LFS pointer files with renamed .bin files.
+模型支持公开下载，无需 Access Token。已有同版本权重时，将 `MODEL_PATH` 设为模型目录的绝对路径。
+模型空间保留原始模型说明和授权信息。
 
-`asset_manifest.json` pins the byte size and SHA-256 of every model file used for this run and both included data files. The published checkpoint also includes a copy of this manifest. Each benchmark process verifies the manifest before importing Paddle or allocating GPU memory. The Git attributes preserve the fixture bytes, including recorded line endings, across checkouts. A differently serialized checkpoint can contain equivalent tensors but have different hashes: it is not the exact reference artifact. Do not edit the manifest merely to bypass a mismatch. Publish and record a separate manifest and new results when deliberately testing a different artifact.
+训练样本 `data/train.jsonl` 和推理输入 `data/inference.json` 已随脚本提供。
+`asset_manifest.json` 固定模型及这两份数据的字节数和 SHA-256；每个任务在加载 Paddle、分配显存前校验资源。
+复现参考结果时使用上述固定权重版本与原始数据，保留 `.gitattributes` 中的数据字节设置。
 
-Model weights are hosted in AIStudio rather than this GitHub repository. `MODEL_PATH`, `PYTHON_BIN`, `GPU_ID` and `RESULTS_DIR` are configurable; no server address, credentials or local Conda/CUDA path is embedded.
+## 运行
 
-## Run
-
-Run these commands from the PaddleFormers repository root, in the environment in which this checkout is installed. Ensure unrelated processes do not occupy the test GPU.
+统一入口分别运行训练和独立推理，各任务使用单独进程：
 
 ```bash
-: "${MODEL_PATH:?Download the matching AIStudio checkpoint first}"
-export PYTHON_BIN=python
-export GPU_ID=0
-export RESULTS_DIR="$PWD/tests/cinn/internlm/results/full-500"
-
-# Each entry runs training, then independent inference, in separate processes.
 bash tests/cinn/internlm/run_model.sh
 bash tests/cinn/internlm/run_model_cinn.sh
 "$PYTHON_BIN" tests/cinn/internlm/compare_results.py "$RESULTS_DIR"
 ```
 
-The default run is 500 training steps per mode and 5 warmup plus 30 measured inference forwards per mode. For a short functional check, set `STEPS=20` and use a new `RESULTS_DIR` for both entries. That run only validates early loss, logits and compilation; it does not produce the 400-500-step statistic, and its training FPS is null because the default 20 warmup steps consume the whole run.
-
-The individual task entries are also available, with the same environment variables:
+也可以单独运行训练或推理：
 
 ```bash
 MODE=dynamic bash tests/cinn/internlm/train.sh
@@ -72,51 +85,91 @@ MODE=cinn bash tests/cinn/internlm/infer.sh
 "$PYTHON_BIN" tests/cinn/internlm/compare_results.py "$RESULTS_DIR"
 ```
 
-Use either the combined entries or the individual entries for a given output directory. Existing run directories and logs are never overwritten; choose a new output directory for a rerun. `STEPS`, `WARMUP`, `INFER_WARMUP`, `ITERATIONS` and `DEVICE` can be overridden for experiments. Keep the values equal across the two modes and report any changes.
+同一结果目录使用其中一套入口；已有结果和日志不会被覆盖，重复运行时设置新的 `RESULTS_DIR`。
 
-CPU-only checks, which neither load Paddle nor start training:
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `MODEL_PATH` | 必填 | 同版本 safetensors 模型目录 |
+| `PYTHON_BIN` | `python` | 已安装依赖的 Python |
+| `GPU_ID` | 可选 | 设置后用于选择可见 GPU；本例使用 0 |
+| `RESULTS_DIR` | `tests/cinn/internlm/results` | 结果根目录；上例单独指定 `full-500` |
+| `STEPS` | `500` | 每种模式的训练总步数，包含预热步 |
+| `WARMUP` | `20` | 不计入训练性能的前若干步 |
+| `INFER_WARMUP` | `5` | 推理预热次数，包含首次编译 |
+| `ITERATIONS` | `30` | 正式测量的推理次数 |
+| `DEVICE` | `gpu:0` | Paddle 使用的设备 |
 
-```bash
-python -m unittest discover -s tests/cinn/internlm -p "test_*.py"
-python tests/cinn/internlm/run_model.py --help
-```
+短测可设置 `STEPS=20`，两端使用同一个新结果目录。
+默认预热步数也是 20，因此该短测仅检查早期 loss、logits 和编译路径，训练 FPS 为 `null`，不产生第 400–500 步统计。
+修改步数或预热窗口时，两端参数应保持一致。
 
-## Outputs and comparison
+## 输出和统计口径
 
 ```text
-RESULTS_DIR/
-  scripts/train_log/dy.log
-  scripts/train_log/cinn.log
-  scripts/infer_log/dy.log
-  scripts/infer_log/cinn.log
-  dynamic-train/  cinn-train/  # run.json, losses.jsonl, timing.jsonl, initial_lora.json, completed.json
-  dynamic-infer/  cinn-infer/  # run.json, logits.npy, timing.jsonl, result.json
-  comparison.json
-  loss-comparison.csv
-  loss-comparison.png          # if Matplotlib is installed
-  loss-diff.png                # if Matplotlib is installed
+$RESULTS_DIR/
+├── scripts/
+│   ├── train_log/
+│   │   ├── dy.log               # 动态图逐步 loss 和训练输出
+│   │   └── cinn.log             # CINN 逐步 loss 和训练输出
+│   └── infer_log/
+│       ├── dy.log
+│       └── cinn.log
+├── dynamic-train/               # 运行信息、逐步 loss、耗时、初始 adapter、完成标记
+├── cinn-train/
+├── dynamic-infer/               # 运行信息、logits、逐次耗时和统计结果
+├── cinn-infer/
+├── comparison.json
+├── loss-comparison.csv
+├── loss-comparison.png          # 安装 Matplotlib 后生成
+└── loss-diff.png                # 安装 Matplotlib 后生成
 ```
 
-Each training log includes a full-precision `CINN_BENCH_LOSS <step> <loss>` record for every optimizer step, in addition to the standard Trainer output. No loss smoothing is applied. CINN must populate a program cache for all 32 decoder blocks and emit `CINN_COMPILE_EVIDENCE` at completion; otherwise the run fails. This proves the block compilation path was exercised; it does not claim whole-model compilation or that every operation is a CINN kernel.
+训练目录包含 `run.json`、`losses.jsonl`、`timing.jsonl`、`initial_lora.json` 和 `completed.json`；
+推理目录包含 `run.json`、`logits.npy`、`timing.jsonl` 和 `result.json`。
+训练日志额外输出 `CINN_BENCH_LOSS <step> <loss>`，保留每次优化器更新的完整精度 loss，不做平滑。
+CINN 任务完成时必须输出 `CINN_COMPILE_EVIDENCE`，且全部 32 个 decoder block 均有程序缓存，否则判定失败。
 
-`compare_results.py` checks matching model/data manifests, model-source hashes, repository commit, software versions, device, mode flags, initial adapters, training input hashes and complete ordered step records before reporting results. It rejects nonfinite losses/logits/timings. It checks FP32 logits max absolute difference <= 1e-2, early loss max absolute difference over the first 20 steps <= 1e-3, and mean absolute loss difference over steps 400-500 <= 1e-5. These are fixed tolerances for this specific reference workload, not universal accuracy requirements. No first-gradient or generation-equivalence check is claimed.
+训练 FPS 为第 21–500 步的样本数除以总耗时，单位为 samples/s；计时前后同步 GPU，覆盖 forward、loss、backward、优化器更新和步内输入/loss 观测开销。
+模型加载、编译预热和步回调前的数据读取不计入该性能统计。
+推理耗时为 30 次同步前向的算术平均值，同时输出中位数；排除模型加载、预热、输入准备、日志写入和 logits 拷贝。
+计时区间不启用 profiler。
 
-Timing uses GPU synchronization at both boundaries. Training FPS means samples/s, computed as total samples divided by total measured step time over steps 21-500, with one sample per step. It includes the input/loss observation and synchronization overhead inside the step; it excludes initial model loading, compilation warmup and data fetching before the step callback. Inference latency is the arithmetic mean of the 30 synchronized forwards, excluding model loading, warmup, input preparation, log writing and logits copying. The output also reports the median. No profiler is active inside the measured regions.
+- 推理耗时降低比例：`(动态图耗时 - CINN 耗时) / 动态图耗时 × 100%`。
+- 推理吞吐提升比例：`(动态图耗时 / CINN 耗时 - 1) × 100%`。
+- 训练吞吐提升比例：`(CINN FPS / 动态图 FPS - 1) × 100%`。
+- 稳定阶段平均 loss：第 400–500 步，含首尾共 101 步；loss diff 按相同步数配对计算。
 
-The latency reduction is `(dynamic_ms - cinn_ms) / dynamic_ms`; inference throughput gain is `dynamic_ms / cinn_ms - 1`; training gain is `cinn_fps / dynamic_fps - 1`. Loss means use steps 400 through 500 inclusive (101 observations); loss difference is computed from paired steps. Performance improvement is reported even if negative and is not an acceptance threshold.
+比较脚本先校验模型与数据、代码版本、软件环境、设备、运行开关、初始 adapter 和逐步输入是否一致，再计算精度与性能。
+固定数值检查为：FP32 logits 最大绝对差不超过 `1e-2`，前 20 步 loss 最大绝对差不超过 `1e-3`，第 400–500 步 loss MAE 不超过 `1e-5`；同时拒绝缺失步骤和非有限数值。
+这些阈值用于本入口的固定任务；性能提升比例如实输出，包括负值。
 
-## Packaged-entry validation: 2026-12-08
+CPU 入口和结果比较检查：
 
-The commands above were rerun with both packaged entry points on the stated A100 environment, using 500 training steps per mode. The InternLM model source was based on `a7c34058128cc1786a77f2e89c0fe236aa6aa45d`; the new benchmark files were tested before their delivery commit. All four processes completed, and the comparison passed the fixed numerical checks, input/initial-adapter checks and runtime flag checks. Both CINN runs populated program caches for all 32 decoder blocks.
+```bash
+"$PYTHON_BIN" -m unittest discover -s tests/cinn/internlm -p "test_*.py"
+"$PYTHON_BIN" tests/cinn/internlm/run_model.py --help
+"$PYTHON_BIN" tests/cinn/internlm/compare_results.py --help
+```
 
-| Metric | Dynamic | CINN | Comparison |
+## 参考结果
+
+2026-12-08 在上述 A100 环境使用统一入口完成两端各 500 步训练和独立推理，数值、输入、初始 adapter 和运行开关检查通过，两个 CINN 任务均编译了全部 32 个 decoder block。
+该次测试的 InternLM 模型代码基于 `a7c34058128cc1786a77f2e89c0fe236aa6aa45d`，入口文件在交付提交前完成测试；每次运行的完整版本信息保存在 `run.json`。
+
+| 指标 | 动态图 | CINN | 对比 |
 | --- | ---: | ---: | ---: |
-| Forward latency (ms) | 45.5333 | 36.4931 | Latency -19.85%; throughput +24.77% |
-| Training FPS (samples/s) | 3.6973 | 3.9730 | +7.46% |
-| Mean loss, steps 400-500 | 9.79801082367e-05 | 9.79653559265e-05 | Paired loss MAE 7.83327e-08 |
+| 前向耗时（ms） | 45.5333 | 36.4931 | 耗时降低 19.85%，吞吐提升 24.77% |
+| 训练 FPS（samples/s） | 3.6973 | 3.9730 | 提升 7.46% |
+| 第 400–500 步平均 loss | 9.79801082367e-05 | 9.79653559265e-05 | 配对 loss MAE 为 7.83327e-08 |
 
-Across all 500 paired steps, loss MAE was 1.00066e-05 and max absolute difference was 0.000480182. FP32 forward logits MAE was 0.000219005, max absolute difference was 0.003753662109, and argmax agreement was 100%. The exact model/data manifest SHA-256 was `ba066b24f43c73b656ba559d68e04b3f292f3419fb5523d1b43a950223b7721c`. Raw per-step values, synchronized timings, flags and comparison plots are emitted in the output layout above; the numbers are reported directly from this validation run without smoothing.
+全部 500 步的 loss MAE 为 `1.00066e-05`，最大绝对差为 `0.000480182`。
+FP32 前向 logits MAE 为 `0.000219005`，最大绝对差为 `0.003753662109`，argmax 一致率为 100%。
+模型与数据清单的 SHA-256 为 `ba066b24f43c73b656ba559d68e04b3f292f3419fb5523d1b43a950223b77221c`。
+逐步原始数值、同步耗时、运行开关和对比图均由入口写入上述输出目录。
 
-## Separate AIStudio delivery
+## AIStudio 交付目录
 
-This Git change supplies reproduction code, configuration, fixtures, asset checks and expected effects. AIStudio upload is a separate action: place the usage instructions at `script/readme.md`, upload both per-step training logs at `scripts/train_log/dy.log` and `scripts/train_log/cinn.log`, and put inference logs plus `comparison.json` and the relevant inference metadata at `scripts/infer_log/`. Keep the complete structured result directories and loss plots with the delivered logs for auditing. The exact checkpoint is published at the pinned AIStudio model commit documented above; keep model weights and runtime logs out of this GitHub repository.
+使用说明放在 AIStudio 对应模型的 `script/readme.md`；模型空间提供上述固定权重版本。
+训练日志分别放在 `scripts/train_log/dy.log` 和 `scripts/train_log/cinn.log`，保留每步 loss。
+推理日志、`comparison.json` 和相应推理运行信息放在 `scripts/infer_log/`；完整结构化结果目录和 loss 对比图随日志保留。
+GitHub 的本目录保存复现脚本、配置、固定样本和资源清单，权重与运行日志放在模型空间和交付目录。
