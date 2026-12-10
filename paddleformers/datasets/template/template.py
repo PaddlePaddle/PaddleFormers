@@ -1318,6 +1318,10 @@ register_template(
     template_class=Llama2Template,
 )
 
+# Gemma3 uses the Gemma conversation format plus expanded image tokens.
+TEMPLATES["gemma3"] = deepcopy(TEMPLATES["gemma"])
+TEMPLATES["gemma3"].mm_plugin = get_mm_plugin(name="gemma3", image_token="<start_of_image>")
+
 register_template(
     name="granite",
     format_user=StringFormatter(

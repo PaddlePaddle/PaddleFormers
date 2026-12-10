@@ -30,7 +30,7 @@ def parallel_matmul(
     logit_weights,
     bias=None,
     transpose_y=False,
-    tensor_model_parallel_size=1,
+    tensor_model_parallel_size=None,
     tensor_parallel_output=True,
     training=True,
 ):
@@ -41,13 +41,21 @@ def parallel_matmul(
         logit_weights: y for matmul
         bias (Tensor, optional): Bias tensor. Default is None.
         transpose_y (bool, optional): Whether to transpose y. Default is False.
-        tensor_model_parallel_size (int, optional): Tensor parallel degree. Default is 1.
+        tensor_model_parallel_size (int, optional): Tensor parallel degree. When omitted,
+            use the initialized fleet group, or 1 when fleet is not initialized.
         tensor_parallel_output (bool, optional): Whether to output tensor parallel. Default is True.
         training (bool, optional): Training state. Default is False.
 
     Returns:
         rst for matmul
     """
+    if tensor_model_parallel_size is None:
+        try:
+            hcg = fleet.get_hybrid_communicate_group()
+            tensor_model_parallel_size = hcg.get_model_parallel_world_size()
+        except (AttributeError, RuntimeError, AssertionError):
+            tensor_model_parallel_size = 1
+
     if get_env_device() == "xpu":
         try:
             from paddle_xpu.layers.nn import parallel_matmul as xpu_parallel_matmul
@@ -66,20 +74,14 @@ def parallel_matmul(
         except ImportError:
             pass
 
-    is_fleet_init = True
-    try:
+    #  `is_distributed` in static mode is always False
+    is_logit_weight_distributed = tensor_model_parallel_size > 1 and (
+        logit_weights.is_distributed or in_declarative_mode()
+    )
+
+    if is_logit_weight_distributed:
         hcg = fleet.get_hybrid_communicate_group()
         model_parallel_group = hcg.get_model_parallel_group()
-        tensor_model_parallel_size = hcg.get_model_parallel_world_size()
-    except:
-        is_fleet_init = False
-
-    is_logit_weight_distributed = logit_weights.is_distributed
-    #  `is_distributed` in static mode is always False
-    if in_declarative_mode() and tensor_model_parallel_size > 1:
-        is_logit_weight_distributed = True
-
-    if is_fleet_init and tensor_model_parallel_size > 1 and is_logit_weight_distributed:
         input_parallel = paddle.distributed.collective._c_identity(lm_output, group=model_parallel_group)
 
         if transpose_y:
@@ -90,11 +92,10 @@ def parallel_matmul(
             return logits
 
         return paddle.distributed.collective._c_concat(logits, group=model_parallel_group)
-    else:
-        logits = paddle.matmul(lm_output, logit_weights, transpose_y=transpose_y)
-        if bias is not None:
-            logits += bias
-        return logits
+    logits = paddle.matmul(lm_output, logit_weights, transpose_y=transpose_y)
+    if bias is not None:
+        logits += bias
+    return logits
 
 
 def fused_head_and_loss_fn(
