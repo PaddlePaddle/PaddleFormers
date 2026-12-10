@@ -10,7 +10,7 @@
 |GPT-OSS|✓|✓|✓|x|x|
 |Seed-OSS|✓|✓|✓|x|x|
 |Granite|✓|✓|✓|✓|✓|
-|Granite 4 (granitemoehybrid)|✓|✓|x|x|x|
+|Granite 4|✓|✓|x|x|x|
 |Hunyuan Dense V1|✓|✓|✓|x|x|
 |LLaMA3|✓|✓|✓|✓|✓|
 |LLaMA4-Text|✓|✓|✓|x|x|
@@ -45,7 +45,7 @@
 |GPT-OSS|✓|✓|x|x|✓|✓|
 |Seed-OSS|✓|✓|-|x|✓|✓|
 |Granite|✓|✓|-|x|✓|✓|
-|Granite 4 (granitemoehybrid)|✓|✓|-|x|✓|✓|
+|Granite 4|✓|✓|-|x|✓|✓|
 |Hunyuan Dense V1|✓|✓|-|x|✓|✓|
 |LLaMA3|✓|✓|-|x|✓|✓|
 |LLaMA4-Text|x|x|x|x|✓|✓|
