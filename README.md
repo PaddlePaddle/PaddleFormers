@@ -55,7 +55,7 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
   <tbody>
     <!-- LLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="24" style="vertical-align: top;">LLM</td>
+      <td rowspan="25" style="vertical-align: top;">LLM</td>
       <td>DeepSeekv3</td>
       <td>deepseek-ai/DeepSeek-V3-Base、deepseek-ai/DeepSeek-V3、deepseek-ai/DeepSeek-V3-0324</td>
       <td>deepseek3</td>
@@ -114,6 +114,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>Hunyuan Dense V1</td>
       <td>tencent/Hunyuan-0.5B-Pretrain、tencent/Hunyuan-0.5B-Instruct</td>
       <td>hunyuan</td>
+    </tr>
+    <tr>
+      <td>Index</td>
+      <td>IndexTeam/Index-1.9B-Chat</td>
+      <td>jinja</td>
     </tr>
     <tr>
       <td>InternLM</td>

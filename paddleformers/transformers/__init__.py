@@ -331,6 +331,14 @@ import_structure = {
         "HunYuanDenseV1ForCausalLMDeprecated",
         "HunYuanDenseV1ForCausalLMPipeDeprecated",
     ],
+    "index.configuration": ["IndexConfig"],
+    "index.modeling": [
+        "IndexPretrainedModel",
+        "IndexModel",
+        "IndexForCausalLM",
+        "IndexForCausalLMPipe",
+    ],
+    "index.tokenizer": ["IndexTokenizer"],
     "qwen2.configuration": ["Qwen2Config"],
     "qwen2.modeling": [
         "Qwen2Model",
@@ -683,6 +691,7 @@ if TYPE_CHECKING:
     from .gpt_oss import *
     from .granite import *
     from .hunyuan import *
+    from .index import *
     from .intern import *
     from .intern_lm2 import InternLM2Tokenizer
     from .intern_lm2_5 import *

@@ -98,7 +98,7 @@ def get_lora_target_modules(model):
             ".*ff_proj.*",
             ".*ff_out.*",
         ]
-    elif model.config.model_type == "olmo3":
+    elif model.config.model_type in ["olmo3", "index"]:
         target_modules = [
             ".*q_proj.*",
             ".*k_proj.*",

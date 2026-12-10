@@ -11,6 +11,7 @@
 |Seed-OSS|✓|✓|✓|x|x|
 |Granite|✓|✓|✓|✓|✓|
 |Hunyuan Dense V1|✓|✓|✓|x|x|
+|Index|✓|✓|✓|x|x|
 |InternLM|✓|✓|✓|x|x|
 |LLaMA3|✓|✓|✓|✓|✓|
 |LLaMA4-Text|✓|✓|✓|x|x|
@@ -49,6 +50,7 @@
 |Seed-OSS|✓|✓|-|x|✓|✓|
 |Granite|✓|✓|-|x|✓|✓|
 |Hunyuan Dense V1|✓|✓|-|x|✓|✓|
+|Index|✓|✓|-|x|✓|x|
 |InternLM|✓|✓|-|x|x|x|
 |LLaMA3|✓|✓|-|x|✓|✓|
 |LLaMA4-Text|x|x|x|x|✓|✓|
@@ -73,6 +75,8 @@
 |InternVL3.5|✓|x|x|x|✓|✓|
 |Qwen2.5-VL|✓|x|-|x|✓|✓|
 |Qwen3-VL|x|x|✓|x|✓|✓|
+
+> Index：TP+SP 与 PP 已在可整除小词表配置上完成双卡实测；官方词表大小 65029 不能被 TP=2 整除，官方 checkpoint 的 TP=2 未验证。DP/FSDP 本轮未验证。
 
 # 多硬件训练支持
 |模型|昆仑芯 P800|天数智芯天垓150|沐曦 C550|摩尔线程 S5000|
