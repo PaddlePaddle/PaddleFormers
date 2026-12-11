@@ -264,6 +264,7 @@ class SmolLM3Template(Template):
         return encoded
 
 
+@dataclass
 class ReasoningTemplate(Template):
     r"""A template that add thought to assistant message."""
 
