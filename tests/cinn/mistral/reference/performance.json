@@ -1,0 +1,43 @@
+{
+  "run_date": "2026-12-11",
+  "source_commit": "e4c9446988d2a6b3899f4556cfaa040f3c0a5857",
+  "source_identity": {
+    "initial_checkpoint_sha256": "9ae6c0d67d2f13a2ad207923f620ab1543cc5d43b7485a4a3052db5ad5c1e935",
+    "config_sha256": "f2c3305dc7b2ea6ec6c2b36b588c018fb44983af8874ec38208c16557f46740f",
+    "input_sha256": "f8a360cb91dfb323f90d44179c3c5f54ec5bf24e829c8a0cd3f52d82c83e4801",
+    "entry_sha256": "a409777b503a2f4e5fc83adb78bcd22b0953107523edd2ab3e91064c9a5ecae7",
+    "model_sha256": "8e3dc1b4b258776adad9017913d430eed935ab774538b47237324d211778e484"
+  },
+  "environment": {
+    "paddle_version": "3.4.0.dev20260324",
+    "paddle_commit": "cc7f1fc73707bb34414a986d2103bdccd9e5f0b7",
+    "cuda_version": "12.6",
+    "cudnn_version": "9.5.1",
+    "gpu": "NVIDIA GeForce RTX 3090"
+  },
+  "scope": "Mistral-7B-Instruct-v0.3 width with 32 -> 2 layers, random initialization, synthetic tokens",
+  "speedup_formula": "(dynamic_ms / cinn_ms - 1) * 100",
+  "inference_protocol": "5 warmup forwards, 30 synchronized fixed-128-token forward calls; no KV-cache generation",
+  "training_protocol": "100 SGD steps; warmup steps 1-20 excluded from steady-state timing; steps 21-100 include forward/loss/backward/update",
+  "dynamic": {
+    "inference_mean_ms": 9.804135328158736,
+    "inference_30_calls_seconds": 0.2941240598447621,
+    "training_mean_step_ms": 39.46954903949518,
+    "training_80_measured_steps_seconds": 3.157563923159614,
+    "training_all_100_steps_seconds_including_warmup": 4.394762065028772,
+    "training_samples_per_second": 25.335987472249826
+  },
+  "cinn": {
+    "inference_mean_ms": 12.000228681912025,
+    "inference_30_calls_seconds": 0.36000686045736074,
+    "training_mean_step_ms": 41.267523387796246,
+    "training_80_measured_steps_seconds": 3.3014018710236996,
+    "training_all_100_steps_seconds_including_warmup": 33.006925023393705,
+    "training_samples_per_second": 24.23213020570367
+  },
+  "inference_speedup_ratio": 0.8169957080015094,
+  "inference_speedup_percent": -18.300429199849056,
+  "training_speedup_ratio": 0.9564312514854533,
+  "training_speedup_percent": -4.356874851454673,
+  "interpretation": "Negative percentages indicate lower throughput with CINN in this paired run."
+}

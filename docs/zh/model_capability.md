@@ -13,6 +13,7 @@
 |Hunyuan Dense V1|✓|✓|✓|x|x|
 |InternLM|✓|✓|✓|x|x|
 |LLaMA3|✓|✓|✓|✓|✓|
+|Mistral|x|✓|✓|x|x|
 |LLaMA4-Text|✓|✓|✓|x|x|
 |MiniMax-Text-01|✓|✓|✓|x|x|
 |OpenELM|✓|✓|✓|✓|✓|
@@ -51,6 +52,7 @@
 |Hunyuan Dense V1|✓|✓|-|x|✓|✓|
 |InternLM|✓|✓|-|x|x|x|
 |LLaMA3|✓|✓|-|x|✓|✓|
+|Mistral|✓|✓|-|x|✓|x|
 |LLaMA4-Text|x|x|x|x|✓|✓|
 |MiniMax-Text-01|x|x|x|x|✓|✓|
 |OpenELM|x|✓|-|x|✓|✓|
