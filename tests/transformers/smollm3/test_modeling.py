@@ -86,6 +86,8 @@ class SmolLM3ModelingTest(unittest.TestCase):
                 json.dump(values, f)
             loaded = AutoConfig.from_pretrained(tmpdir)
         self.assertIsInstance(loaded, SmolLM3Config)
+        self.assertEqual(loaded.architectures, ["SmolLM3ForCausalLM"])
+        self.assertIsInstance(AutoModel.from_config(loaded), SmolLM3Model)
         self.assertEqual(loaded.rope_parameters["rope_theta"], 5e6)
         self.assertEqual(loaded.no_rope_layers, config.no_rope_layers)
 
@@ -101,6 +103,28 @@ class SmolLM3ModelingTest(unittest.TestCase):
             model(self.ids, inputs_embeds=model.embed_tokens(self.ids))
         with self.assertRaises(ValueError):
             model()
+
+    def test_lora_projection_targets(self):
+        from paddleformers.cli.utils.llm_utils import get_lora_target_modules
+        from paddleformers.peft import LoRAConfig, LoRAModel
+
+        model = SmolLM3ForCausalLM(tiny_smollm3_config()).eval()
+        expected = model(self.ids, return_dict=True).logits.detach()
+        adapted = LoRAModel(
+            model,
+            LoRAConfig(r=2, lora_alpha=4, target_modules=get_lora_target_modules(model), dtype="float32"),
+        )
+        adapted.mark_only_lora_as_trainable()
+        output = adapted(self.ids, return_dict=True)
+        np.testing.assert_allclose(expected.numpy(), output.logits.numpy(), atol=1e-6)
+        trainable = [
+            (name, parameter) for name, parameter in adapted.named_parameters() if not parameter.stop_gradient
+        ]
+        self.assertEqual(len(trainable), model.config.num_hidden_layers * 7 * 2)
+        self.assertTrue(all("lora_A" in name or "lora_B" in name for name, _ in trainable))
+        output.logits.mean().backward()
+        self.assertTrue(all(parameter.grad is not None for _, parameter in trainable))
+        self.assertTrue(all(bool(paddle.isfinite(parameter.grad).all()) for _, parameter in trainable))
 
     def test_nope_bypasses_rotary(self):
         config = tiny_smollm3_config()

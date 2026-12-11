@@ -176,31 +176,6 @@ if [[ ${FLAGS_enable_CI} == "True" ]] || [[ ${FLAGS_enable_CE} != "False" ]];the
     echo "Regression model: ${models}, Update baseline models: ${update_baseline_models}"
     export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
     export FLAGS_tcp_store_using_libuv=0
-    # SmolLM3's deterministic local tests need no externally hosted tiny checkpoint
-    # or unmeasured loss baseline. Run them in PR CI and every full CE sweep.
-    if [[ "$models" == "all" ]] || [[ ",${models// /,}," == *",smollm3,"* ]]; then
-        PYTHONPATH=$(pwd) python -m unittest discover -s tests/transformers/smollm3 -v \
-            > ${log_path}/model_unittest.log 2>&1
-        smollm3_exit=$?
-        print_info $smollm3_exit model_unittest
-        cp ${log_path}/model_unittest.log ${log_path}/smollm3_unittest.log
-        if [[ $smollm3_exit -ne 0 ]]; then
-            exit $smollm3_exit
-        fi
-        if [[ "$models" != "all" ]]; then
-            remaining_models=()
-            IFS=',' read -ra requested_models <<< "${models// /,}"
-            for requested_model in "${requested_models[@]}"; do
-                if [[ -n "$requested_model" && "$requested_model" != "smollm3" ]]; then
-                    remaining_models+=("$requested_model")
-                fi
-            done
-            models=$(IFS=,; echo "${remaining_models[*]}")
-            if [[ -z "$models" ]]; then
-                exit 0
-            fi
-        fi
-    fi
     PYTHONPATH=$(pwd) \
     COVERAGE_SOURCE=paddleformers \
     python -m pytest -s -v --alluredir=result --models=${models} --update-baseline=${update_baseline_models} scripts/regression/test_models.py > ${log_path}/model_unittest.log 2>&1

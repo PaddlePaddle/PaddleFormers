@@ -36,7 +36,6 @@ from ..masking_utils import (
 from ..model_outputs import BaseModelOutputWithPast, CausalLMOutputWithPast
 from ..model_utils import PretrainedModel, register_base_model
 from ..modeling_rope_utils import ROPE_INIT_FUNCTIONS, dynamic_rope_update
-from .auto_dist_config import get_dist_config
 from .configuration import SmolLM3Config
 
 __all__ = [
@@ -689,10 +688,6 @@ class SmolLM3ForCausalLM(SmolLM3PretrainedModel):
             hidden_states=outputs.hidden_states,
             attentions=outputs.attentions,
         )
-
-    def auto_dist_config(self, prefix=""):
-        assert self.config.use_single_model_implementation, "Use `get_dist_config` only in single card mode."
-        return get_dist_config(self, prefix)
 
 
 class SmolLM3ForCausalLMPipe(GeneralModelForCausalLMPipe):
