@@ -55,7 +55,7 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
   <tbody>
     <!-- LLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="24" style="vertical-align: top;">LLM</td>
+      <td rowspan="25" style="vertical-align: top;">LLM</td>
       <td>DeepSeekv3</td>
       <td>deepseek-ai/DeepSeek-V3-Base、deepseek-ai/DeepSeek-V3、deepseek-ai/DeepSeek-V3-0324</td>
       <td>deepseek3</td>
@@ -114,6 +114,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>Hunyuan Dense V1</td>
       <td>tencent/Hunyuan-0.5B-Pretrain、tencent/Hunyuan-0.5B-Instruct</td>
       <td>hunyuan</td>
+    </tr>
+    <tr>
+      <td>InternLM</td>
+      <td>internlm/internlm-7b</td>
+      <td>-（基础模型）</td>
     </tr>
     <tr>
       <td>Llama-3</td>
@@ -177,7 +182,7 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     </tr>
     <!-- VLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="12" style="vertical-align: top;">VLM</td>
+      <td rowspan="13" style="vertical-align: top;">VLM</td>
       <td>FastVLM</td>
       <td>KamilaMila/FastVLM-0.5B（Transformers 原生格式）</td>
       <td>fast_vlm</td>
@@ -216,6 +221,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>Molmo</td>
       <td>allenai/Molmo-7B-D-0924、allenai/Molmo-7B-O-0924、allenai/Molmo-72B-0924</td>
       <td>molmo</td>
+    </tr>
+    <tr>
+      <td>Ovis2</td>
+      <td>AIDC-AI/Ovis2-1B（Qwen2 文本骨干）</td>
+      <td>ovis2</td>
     </tr>
     <tr>
       <td>InternVL3</td>

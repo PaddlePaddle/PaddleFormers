@@ -265,6 +265,18 @@ import_structure = {
         "Gemma3Model",
         "Gemma3ForConditionalGeneration",
     ],
+    "ovis2.configuration": ["Ovis2Config", "Ovis2VisionConfig"],
+    "ovis2.image_processor": ["Ovis2ImageProcessor"],
+    "ovis2.processor": ["Ovis2Processor", "Ovis2ProcessorKwargs"],
+    "ovis2.modeling": [
+        "BaseModelOutputWithVisualIndicatorFeatures",
+        "Ovis2ModelOutputWithPast",
+        "Ovis2CausalLMOutputWithPast",
+        "Ovis2PreTrainedModel",
+        "Ovis2VisionModel",
+        "Ovis2Model",
+        "Ovis2ForConditionalGeneration",
+    ],
     "shieldgemma2.configuration": ["ShieldGemma2Config", "ShieldGemma2VisionConfig"],
     "shieldgemma2.modeling": [
         "ShieldGemma2ForImageClassification",
@@ -442,6 +454,7 @@ import_structure = {
     "hunyuan": [],
     "llama4": [],
     "qwen2": [],
+    "ovis2": [],
     "glm_ocr": [],
     "qwen3": [],
     "deepseek_v3": [],
@@ -565,6 +578,13 @@ import_structure = {
         "Olmo3ForCausalLMDeprecated",
         "Olmo3ForCausalLMPipeDeprecated",
     ],
+    "internlm.configuration": ["InternLMConfig"],
+    "internlm.modeling": [
+        "InternLMModel",
+        "InternLMForCausalLM",
+        "InternLMForCausalLMPipe",
+    ],
+    "internlm.tokenizer": ["InternLMTokenizer"],
     "intern_lm3.configuration": ["InternLM3Config"],
     "intern_lm3.modeling": [
         "InternLM3Model",
@@ -676,6 +696,7 @@ if TYPE_CHECKING:
     from .intern_lm2 import InternLM2Tokenizer
     from .intern_lm2_5 import *
     from .intern_lm3 import *
+    from .internlm import *
     from .kimi_k2 import *
     from .kimi_k3 import *
     from .kimi_k25 import *
@@ -691,6 +712,7 @@ if TYPE_CHECKING:
     from .olmo3 import *
     from .openelm import *
     from .optimization import *
+    from .ovis2 import *
     from .paddleocr_vl import *
     from .phi3 import *
     from .phi4 import *

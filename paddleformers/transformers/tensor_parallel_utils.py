@@ -66,15 +66,11 @@ def parallel_matmul(
         except ImportError:
             pass
 
-    is_fleet_init = False
+    is_fleet_init = True
     try:
-        # The public getter asserts when Fleet has no group, which SOT cannot trace.
-        # Check initialization without changing XPU dispatch or the effective TP degree.
-        if getattr(fleet.fleet, "_hcg", None) is not None:
-            hcg = fleet.get_hybrid_communicate_group()
-            model_parallel_group = hcg.get_model_parallel_group()
-            tensor_model_parallel_size = hcg.get_model_parallel_world_size()
-            is_fleet_init = True
+        hcg = fleet.get_hybrid_communicate_group()
+        model_parallel_group = hcg.get_model_parallel_group()
+        tensor_model_parallel_size = hcg.get_model_parallel_world_size()
     except:
         is_fleet_init = False
 
