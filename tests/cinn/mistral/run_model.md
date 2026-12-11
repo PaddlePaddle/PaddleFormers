@@ -28,7 +28,36 @@
 按仓库说明安装 GPU 版 Paddle 和 PaddleFormers 依赖，另需 NumPy；CINN 需要匹配的 CUDA 工具链。
 `result.json` 记录 Paddle commit、CUDA/cuDNN 版本、GPU、模型和入口代码摘要。
 
-从仓库根目录执行，选择一张空闲 GPU：
+## 复现权重（AIStudio）
+
+模型库：[yubb/Mistral-7B-Instruct-v0.3-Paddle](https://aistudio.baidu.com/modelsdetail/56626)。
+本次自测使用库内 `cinn/depth2-20261211/checkpoint/` 的原宽度两层初始权重（约 2.82 GB），
+与本文参考记录的 checkpoint SHA-256 一致；不是旧版 tiny 权重或训练完成后的权重。
+
+- [初始权重 initial.pdparams](https://git.aistudio.baidu.com/api/v1/repos/yubb/Mistral-7B-Instruct-v0.3-Paddle/media/cinn/depth2-20261211/checkpoint/initial.pdparams)
+- [配置 config.json](https://git.aistudio.baidu.com/api/v1/repos/yubb/Mistral-7B-Instruct-v0.3-Paddle/media/cinn/depth2-20261211/checkpoint/config.json)
+- [文件清单与 SHA-256](https://git.aistudio.baidu.com/api/v1/repos/yubb/Mistral-7B-Instruct-v0.3-Paddle/media/cinn/depth2-20261211/manifest.json)
+
+从仓库根目录下载并核对权重：
+
+```bash
+export CHECKPOINT_DIR="$PWD/output/cinn/mistral-depth2-checkpoint"
+export AISTUDIO_BASE="https://git.aistudio.baidu.com/api/v1/repos/yubb/Mistral-7B-Instruct-v0.3-Paddle/media/cinn/depth2-20261211"
+mkdir -p "$CHECKPOINT_DIR"
+wget -c "$AISTUDIO_BASE/checkpoint/config.json" -O "$CHECKPOINT_DIR/config.json"
+wget -c "$AISTUDIO_BASE/checkpoint/initial.pdparams" -O "$CHECKPOINT_DIR/initial.pdparams"
+(
+  cd "$CHECKPOINT_DIR"
+  sha256sum -c <<'SHA256'
+f2c3305dc7b2ea6ec6c2b36b588c018fb44983af8874ec38208c16557f46740f  config.json
+9ae6c0d67d2f13a2ad207923f620ab1543cc5d43b7485a4a3052db5ad5c1e935  initial.pdparams
+SHA256
+)
+```
+
+## 执行训练与推理
+
+使用上面设置的 `CHECKPOINT_DIR`，从仓库根目录执行，选择一张空闲 GPU：
 
 ```bash
 export PYTHON_BIN=python
@@ -42,20 +71,20 @@ bash tests/cinn/mistral/run_model_cinn.sh
 "$PYTHON_BIN" tests/cinn/mistral/run.py --output "$RESULTS_DIR" --compare-only
 ```
 
-首次运行按 seed=23 创建 `checkpoint/config.json`、`checkpoint/initial.pdparams` 和 `input_ids.npy`；
+首次运行加载 `CHECKPOINT_DIR` 的初始权重并保存到输出目录的 `checkpoint/`，同时生成固定的 `input_ids.npy`；
 后续后端严格检查参数名、形状和 FP32 dtype，并加载这份初始权重，不能从另一端训练结束后的权重继续。
-无需下载 7B 权重。也可通过 `CHECKPOINT_DIR=/absolute/path/to/checkpoint` 使用同配置的已保存初始权重。
+未设置 `CHECKPOINT_DIR` 时，入口按 seed=23 随机初始化；复现本文自测请使用上面发布的同一权重。无需下载完整 7B 权重。
 两个后端须使用相同环境与配置；更换软件版本后应重新生成配对产物。
 
 也可用一个命令执行两端及对比：
 
 ```bash
 "$PYTHON_BIN" tests/cinn/mistral/run.py --profile depth2 --steps 100 --warmup 20 \
-  --output "$PWD/output/cinn/mistral-depth2-paired"
+  --checkpoint-dir "$CHECKPOINT_DIR" --output "$PWD/output/cinn/mistral-depth2-paired"
 ```
 
 输出目录必须是新的；已经存在的后端记录不会被覆盖。重新运行请修改 `RESULTS_DIR`。
-`PROFILE=tiny STEPS=20 WARMUP=5` 可做快速检查。`INFER_WARMUP=5`、`ITERATIONS=30` 为默认推理设置。
+快速检查可用 `PROFILE=tiny STEPS=20 WARMUP=5`，先 `unset CHECKPOINT_DIR` 以免误加载原宽度权重。`INFER_WARMUP=5`、`ITERATIONS=30` 为默认推理设置。
 `TASK=train` / `TASK=infer` 可只执行一项；`train.sh` 和 `infer.sh` 支持 `MODE=dynamic/cinn/both`。
 同一对照目录中的两端必须使用相同 profile、任务、步数和预热参数。
 
@@ -111,3 +140,32 @@ $RESULTS_DIR/
 ```bash
 "$PYTHON_BIN" tests/cinn/mistral/plot_results.py "$RESULTS_DIR"
 ```
+
+## 自测耗时与加速效果（2026-12-11）
+
+使用上面的 AIStudio 原宽度两层 checkpoint，在所列 RTX 3090 环境中完成一次配对自测。
+推理为固定 128 token 的前向，预热 5 次后统计 30 次；训练两端各执行 100 步，排除前 20 步，统计第 21–100 步。
+
+| 任务 | 不开 CINN | 开启 CINN | 加速比 | 加速百分比 |
+| --- | ---: | ---: | ---: | ---: |
+| 推理前向（ms/次） | 9.8041 | 12.0002 | 0.8170x | -18.30% |
+| 训练（ms/步） | 39.4695 | 41.2675 | 0.9564x | -4.36% |
+
+加速比 = `不开 CINN 耗时 / 开启 CINN 耗时`；加速百分比 = `(加速比 - 1) × 100%`，与 `tests/cinn/olmo2` 的吞吐提升口径一致。
+负百分比表示本次自测 CINN 吞吐降低；这次测量没有获得加速。
+
+| 累计计时 | 不开 CINN（s） | 开启 CINN（s） |
+| --- | ---: | ---: |
+| 30 次推理前向（不含预热） | 0.294124 | 0.360007 |
+| 训练第 21–100 步 | 3.157564 | 3.301402 |
+| 全部 100 步训练（含预热与首次编译） | 4.394762 | 33.006925 |
+
+上述累计值为入口内部同步计时之和，不含模型加载、日志/梯度落盘和权重保存。
+CINN 首次编译开销包含在全部 100 步计时内；推理不是 KV-cache 解码或文本生成。
+单次自测仅对应上述环境、配置和计时窗口，设备、软件版本或负载变化时应重新测量。
+
+[reference/performance.json](reference/performance.json) 保存未四舍五入的计时及百分比计算，
+[reference/run.json](reference/run.json) 记录配置和环境，
+[reference/comparison.json](reference/comparison.json) 保存数值比较和实际 CINN 编译检查。
+AIStudio 同目录的 `dynamic/` 和 `cinn/` 提供此次自测的原始 `result.json`、`loss.jsonl`、`run.log.txt`，
+`performance.json` 与本目录计时摘要一致。
