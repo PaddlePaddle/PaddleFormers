@@ -24,7 +24,7 @@
 
 ## 环境
 
-本次参考环境为单张 NVIDIA GeForce RTX 3090（24 GiB）、Python 3.10、Paddle GPU `3.4.0.dev20260324`、CUDA 12.6、cuDNN 9.5.1。
+复现环境为单张 NVIDIA GeForce RTX 3090（24 GiB）、Python 3.10、Paddle GPU `3.4.0.dev20260324`、CUDA 12.6、cuDNN 9.5.1。
 按仓库说明安装 GPU 版 Paddle 和 PaddleFormers 依赖，另需 NumPy；CINN 需要匹配的 CUDA 工具链。
 `result.json` 记录 Paddle commit、CUDA/cuDNN 版本、GPU、模型和入口代码摘要。
 
@@ -45,7 +45,7 @@ bash tests/cinn/mistral/run_model_cinn.sh
 首次运行按 seed=23 创建 `checkpoint/config.json`、`checkpoint/initial.pdparams` 和 `input_ids.npy`；
 后续后端严格检查参数名、形状和 FP32 dtype，并加载这份初始权重，不能从另一端训练结束后的权重继续。
 无需下载 7B 权重。也可通过 `CHECKPOINT_DIR=/absolute/path/to/checkpoint` 使用同配置的已保存初始权重。
-参考摘要记录在 `reference/run.json`；复现该数值结果需使用相同环境与配置。换软件版本后应重新生成配对结果。
+两个后端须使用相同环境与配置；更换软件版本后应重新生成配对产物。
 
 也可用一个命令执行两端及对比：
 
@@ -98,7 +98,7 @@ $RESULTS_DIR/
 上述容差是本固定实验的诊断标准。
 推理耗时为预热 5 次后的 30 次同步前向均值，训练吞吐为排除预热步后的样本数 / 总同步耗时。
 训练计时包含 forward、loss、backward 和 SGD 更新，不含梯度拷贝/压缩、loss 日志写入、模型加载和权重保存。
-前期编译超过预热窗口时仍会计入耗时，因此该结果是本入口的测量值，不保证有加速。
+前期编译超过预热窗口时仍会计入耗时。
 
 运行结果校验器的 CPU 回归：
 
@@ -106,39 +106,7 @@ $RESULTS_DIR/
 "$PYTHON_BIN" -m unittest discover -s tests/cinn/mistral -p test_compare.py -v
 ```
 
-## 参考结果
-
-2026-12-11 在上述 RTX 3090 环境，`depth2` 两端各完成 100 步训练、5 次推理预热及 30 次独立前向。
-参数量为 704,663,552；训练性能统计第 21–100 步。所有数值检查通过，并观察到实际 CINN 子图编译。
-
-| 指标 | 动态图 | CINN |
-| --- | ---: | ---: |
-| 首步 loss | 11.467666626 | 11.467666626 |
-| 第 100 步 loss | 0.00623756088 | 0.00623755157 |
-| 推理平均耗时（ms） | 9.8041 | 12.0002 |
-| 训练吞吐（samples/s） | 25.3360 | 24.2321 |
-
-| 数值对照 | 最大绝对差 | 平均绝对差 |
-| --- | ---: | ---: |
-| 推理 logits | 1.31130e-5 | 1.90760e-6 |
-| 首步完整梯度 | 1.08033e-6 | 1.45686e-9 |
-| 100 步 loss | 9.53674e-7 | 2.38232e-8 |
-
-这一次测量中 CINN 推理耗时增加约 22.4%，训练吞吐降低约 4.4%，因此不宣称加速。
-结果仅属于本配置、软件版本和单次配对运行；真实任务或完整模型需另行测量。
-
-快速 `tiny` 配置也通过双 shell 入口、推理及各 20 步训练；logits / 梯度 / loss 最大绝对差分别为
-`1.90735e-6` / `5.96046e-7` / `4.76837e-7`。
-
-`reference/comparison.json` 保存数值与性能汇总，`reference/run.json` 固定配置、环境、源码和权重摘要，
-`reference/losses.csv` 保存未平滑的逐步数值。完整 checkpoint、梯度、逐步耗时和原始日志由入口生成。
-历史公共模块修改版本的通过记录不作为本次验收结果。
-
-![100 步原始 loss](reference/loss_comparison.png)
-
-![逐步 loss 绝对差](reference/loss_diff.png)
-
-可安装 Matplotlib 后为新的运行生成同样的图：
+可安装 Matplotlib 后为当前运行生成 loss 对比图：
 
 ```bash
 "$PYTHON_BIN" tests/cinn/mistral/plot_results.py "$RESULTS_DIR"
