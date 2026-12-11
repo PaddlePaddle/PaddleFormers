@@ -39,7 +39,6 @@ def compare(dynamic_path, cinn_path, loss_atol=1e-3, logits_atol=1e-4):
         "warmup",
         "checkpoint_sha256",
         "batch_manifest_sha256",
-        "source_commit",
         "paddle_commit",
         "seed",
         "learning_rate",

@@ -4,7 +4,10 @@ The comparison requires the dynamic result first and the CINN result second. Leg
 
 This entry runs the verified original-width two-layer Aya Expanse checkpoint with FP16 storage and FP32 computation. Set `CHECKPOINT_DIR` to the external downloaded `aya_expanse_originalwidth_fp16_2text` directory and `CINN_RESOURCE_DIR` to the external asset root containing `data/causal-128-20261124-a/{train,eval}` and the pinned metadata directory. The manifest and original source config/index hashes are checked before model loading.
 
-The source baseline is `1d7c2679f24d9d245422afa4d59014cdd9689fd6`; the PR contains only the Cohere static-head fix. Training uses the v1 code policy, while production inference used the v2 lock with parallel-matmul fusion disabled. This entry is a fixed-sequence prefill/optimizer regression and makes no decode or full-model claim.
+The PR contains the Cohere static-head fix. Training uses the v1 code policy,
+while production inference used the v2 policy with parallel-matmul fusion
+disabled. This entry is a fixed-sequence prefill/optimizer regression and
+makes no decode or full-model claim.
 
 ```bash
 export CHECKPOINT_DIR=/path/to/aya_expanse_originalwidth_fp16_2text
@@ -40,6 +43,10 @@ Set `CHECKPOINT_DIR=/path/to/aya_expanse_originalwidth_fp16_2text`. The reposito
 The uploaded file list and SHA256 values can be read from the [AI Studio checkpoint manifest](https://git.aistudio.baidu.com/api/v1/repos/sainalu/aya_expanse_originalwidth_fp16_2text/media/upload_manifest.json).
 
 Recorded dynamic and CINN training logs contain all 500 loss steps per mode. The corresponding inference directory contains the recorded inputs, outputs and performance logs. [Training logs](https://git.aistudio.baidu.com/sainalu/aya_expanse_originalwidth_fp16_2text/src/branch/master/scripts/train_log) · [Inference data and logs](https://git.aistudio.baidu.com/sainalu/aya_expanse_originalwidth_fp16_2text/src/branch/master/scripts/infer_log)
+
+The recorded 500-step training timing uses steps 1–499 for both modes:
+16.8000 samples/s dynamically and 17.0828 samples/s with CINN (+1.68%). The
+first step is retained separately because CINN includes compilation there.
 
 AI Studio rejects the `.log` suffix. `dy.txt` and `cinn.txt` preserve the original log bytes, and `logs.tgz` preserves the original `dy.log` and `cinn.log` filenames. Extract the archive in its downloaded directory with `tar -xzf logs.tgz`. Large NPZ files use `.lfs.npz` filenames under the existing repository LFS rules. `metadata.json` records their original filenames and SHA256 values.
 
