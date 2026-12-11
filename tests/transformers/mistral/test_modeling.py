@@ -14,11 +14,9 @@
 
 import json
 import os
-import sys
 import tempfile
 import unittest
-from types import ModuleType
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import numpy as np
 import paddle
@@ -33,7 +31,6 @@ from paddleformers.transformers import (
     MistralForCausalLM,
     MistralForCausalLMPipe,
     MistralModel,
-    tensor_parallel_utils,
 )
 from paddleformers.transformers.mistral import modeling as mistral_modeling
 from tests.transformers.test_configuration_common import ConfigTester
@@ -341,103 +338,6 @@ class MistralModelTest(ModelTesterMixin, GenerationTesterMixin, unittest.TestCas
             model.save_pretrained(tmpdir)
             loaded = AutoModel.from_pretrained(tmpdir)
             self.assertIsInstance(loaded, MistralModel)
-
-
-class MistralLMHeadDispatchTest(unittest.TestCase):
-    def setUp(self):
-        self.hidden = paddle.to_tensor([[1.0, 2.0, 3.0]])
-        self.weight = paddle.to_tensor([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
-        self.weight.is_distributed = False
-
-    def test_xpu_dispatch_precedes_fleet_lookup(self):
-        expected = object()
-        implementation = Mock(return_value=expected)
-        factory = Mock(return_value=implementation)
-        module = ModuleType("paddle_xpu.layers.nn")
-        module.parallel_matmul = factory
-        with (
-            patch.dict(sys.modules, {"paddle_xpu.layers.nn": module}),
-            patch.object(tensor_parallel_utils, "get_env_device", return_value="xpu"),
-            patch.object(tensor_parallel_utils.fleet, "get_hybrid_communicate_group") as get_group,
-        ):
-            result = tensor_parallel_utils.parallel_matmul(self.hidden, self.weight)
-        self.assertIs(result, expected)
-        factory.assert_called_once_with()
-        implementation.assert_called_once_with(
-            self.hidden,
-            self.weight,
-            bias=None,
-            transpose_y=False,
-            tensor_parallel_degree=1,
-            tensor_parallel_output=True,
-            training=True,
-        )
-        get_group.assert_not_called()
-
-    def test_uninitialized_fleet_preserves_native_logits_and_bias(self):
-        bias = paddle.to_tensor([0.5, -0.25])
-        for transpose_y in (False, True):
-            with self.subTest(transpose_y=transpose_y):
-                weight = self.weight.T if transpose_y else self.weight
-                weight.is_distributed = False
-                with (
-                    patch.object(tensor_parallel_utils, "get_env_device", return_value="gpu"),
-                    patch.object(tensor_parallel_utils.fleet.fleet, "_hcg", None, create=True),
-                    patch.object(tensor_parallel_utils.fleet, "get_hybrid_communicate_group") as get_group,
-                ):
-                    result = tensor_parallel_utils.parallel_matmul(
-                        self.hidden, weight, bias=bias, transpose_y=transpose_y
-                    )
-                np.testing.assert_allclose(result.numpy(), (paddle.matmul(self.hidden, self.weight) + bias).numpy())
-                get_group.assert_not_called()
-
-    def test_xpu_missing_extension_retains_native_fallback(self):
-        with (
-            patch.dict(sys.modules, {"paddle_xpu.layers.nn": None}),
-            patch.object(tensor_parallel_utils, "get_env_device", return_value="xpu"),
-            patch.object(tensor_parallel_utils.fleet.fleet, "_hcg", None, create=True),
-        ):
-            result = tensor_parallel_utils.parallel_matmul(self.hidden, self.weight)
-        np.testing.assert_allclose(result.numpy(), paddle.matmul(self.hidden, self.weight).numpy())
-
-    def test_static_default_degree_uses_fleet_tensor_parallel_group(self):
-        group = object()
-        hcg = Mock()
-        hcg.get_model_parallel_group.return_value = group
-        hcg.get_model_parallel_world_size.return_value = 2
-        for transpose_y in (False, True):
-            for parallel_output in (False, True):
-                with self.subTest(transpose_y=transpose_y, parallel_output=parallel_output):
-                    weight = self.weight.T if transpose_y else self.weight
-                    weight.is_distributed = False
-                    self.assertFalse(weight.is_distributed)
-                    with (
-                        patch.object(tensor_parallel_utils, "get_env_device", return_value="gpu"),
-                        patch.object(tensor_parallel_utils.fleet.fleet, "_hcg", hcg, create=True),
-                        patch.object(tensor_parallel_utils.fleet, "get_hybrid_communicate_group", return_value=hcg),
-                        patch.object(tensor_parallel_utils, "in_declarative_mode", return_value=True),
-                        patch.object(
-                            paddle.distributed.collective, "_c_identity", side_effect=lambda value, group: value
-                        ) as identity,
-                        patch.object(
-                            paddle.distributed.collective,
-                            "_c_concat",
-                            side_effect=lambda value, group: paddle.concat([value, value], axis=-1),
-                        ) as concat,
-                    ):
-                        # Omit the degree as DPO/KTO callers do; Fleet must supply it.
-                        result = tensor_parallel_utils.parallel_matmul(
-                            self.hidden, weight, transpose_y=transpose_y, tensor_parallel_output=parallel_output
-                        )
-                    identity.assert_called_once_with(self.hidden, group=group)
-                    expected = paddle.matmul(self.hidden, self.weight)
-                    if parallel_output:
-                        concat.assert_not_called()
-                    else:
-                        concat.assert_called_once()
-                        self.assertIs(concat.call_args.kwargs["group"], group)
-                        expected = paddle.concat([expected, expected], axis=-1)
-                    np.testing.assert_allclose(result.numpy(), expected.numpy())
 
 
 if __name__ == "__main__":

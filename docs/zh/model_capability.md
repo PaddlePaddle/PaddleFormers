@@ -12,7 +12,7 @@
 |Granite|✓|✓|✓|✓|✓|
 |Hunyuan Dense V1|✓|✓|✓|x|x|
 |LLaMA3|✓|✓|✓|✓|✓|
-|Mistral|待验证|✓|待验证|待验证|待验证|
+|Mistral|x|✓|✓|x|x|
 |LLaMA4-Text|✓|✓|✓|x|x|
 |MiniMax-Text-01|✓|✓|✓|x|x|
 |OpenELM|✓|✓|✓|✓|✓|
@@ -49,7 +49,7 @@
 |Granite|✓|✓|-|x|✓|✓|
 |Hunyuan Dense V1|✓|✓|-|x|✓|✓|
 |LLaMA3|✓|✓|-|x|✓|✓|
-|Mistral|待验证|待验证|-|x|待验证|待验证|
+|Mistral|✓|✓|-|x|✓|x|
 |LLaMA4-Text|x|x|x|x|✓|✓|
 |MiniMax-Text-01|x|x|x|x|✓|✓|
 |OpenELM|x|✓|-|x|✓|✓|
