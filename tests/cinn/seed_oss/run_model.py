@@ -17,7 +17,6 @@ import argparse
 import json
 import os
 import platform
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -171,12 +170,6 @@ def main():
                 }
             )
             print(json.dumps(records[-1]), flush=True)
-    try:
-        source_commit = subprocess.check_output(
-            ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL, timeout=15
-        ).strip()
-    except (OSError, subprocess.SubprocessError):
-        source_commit = None
     steady_seconds = [row["seconds"] for row in records[args.warmup :]]
     mean_step_seconds = sum(steady_seconds) / len(steady_seconds)
     write_json(
@@ -191,7 +184,6 @@ def main():
             "warmup": args.warmup,
             "checkpoint_sha256": sha256(checkpoint / "checkpoint_manifest.json"),
             "batch_manifest_sha256": sha256(args.batches / "manifest.json"),
-            "source_commit": source_commit,
             "paddle_commit": paddle.version.commit,
             "steady_elapsed_s": sum(steady_seconds),
             "steady_mean_step_s": mean_step_seconds,
