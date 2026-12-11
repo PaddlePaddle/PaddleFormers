@@ -15,7 +15,6 @@
 """Run a layer-reduced ShieldGemma 2 checkpoint on one GPU."""
 
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -26,14 +25,6 @@ from pathlib import Path
 
 MODEL = Path(__file__).resolve().parent
 PROJECT = Path(__file__).resolve().parents[3]
-
-
-def digest_file(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(8 * 1024**2), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def write_json(path, value):
@@ -80,16 +71,10 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     args.output.mkdir(parents=True, exist_ok=False)
-    runtime_names = [p.name for p in MODEL.iterdir() if p.suffix in (".py", ".json")]
-    before_runtime = {name: digest_file(MODEL / name) for name in runtime_names}
-    write_json(args.output / "runtime-lock.json", before_runtime)
     sys.path.insert(0, str(PROJECT))
     sys.path.insert(0, str(MODEL))
     sys.path.insert(0, str(args.source.resolve()))
 
-    from source_snapshot import source_state
-
-    before_source = source_state(args.source.resolve())
     for flag in ("FLAGS_prim_enable_dynamic", "FLAGS_prim_all", "FLAGS_use_cinn"):
         os.environ[flag] = "true" if args.mode == "cinn" else "false"
     os.environ["NVIDIA_TF32_OVERRIDE"] = "0"
@@ -105,15 +90,12 @@ def main(argv=None):
     from run_classification import checkpoint_assets
     from training_checks import TrainingChecks
 
-    import paddleformers
     from paddleformers.transformers import (
         ShieldGemma2Config,
         ShieldGemma2ForImageClassification,
     )
     from paddleformers.transformers.model_utils import dtype_guard
 
-    if Path(paddleformers.__file__).resolve().parent != args.source.resolve() / "paddleformers":
-        raise ValueError("PaddleFormers import differs from the locked checkout")
     config = json.loads((args.checkpoint / "config.json").read_text())
     text_layers = config["text_config"]["num_hidden_layers"]
     vision_layers = config["vision_config"]["num_hidden_layers"]
@@ -184,7 +166,6 @@ def main(argv=None):
         args.output / "model.json",
         {
             "assets": assets,
-            "source": before_source,
             "hyperparameters": {
                 "seed": args.seed,
                 "learning_rate": args.learning_rate,
@@ -261,7 +242,6 @@ def main(argv=None):
         "compiled_boundary": f"reduced {text_layers}-text/{vision_layers}-vision classifier and CE; optimizer outside graph",
         "timing_scope": "GPU-synchronized forward or forward+loss+backward+AdamW+requested gradient audits; input loading/logging excluded",
         "safety_accuracy_claim": False,
-        "code_verified_unchanged": True,
         "environment": {
             "python": platform.python_version(),
             "paddle": paddle.__version__,
@@ -271,18 +251,10 @@ def main(argv=None):
             "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),
             "physical_gpu_index": args.gpu_index,
             "allocator_strategy": os.environ["FLAGS_allocator_strategy"],
-            **before_source,
-            "runner_sha256": digest_file(Path(__file__)),
-            "graph_sha256": digest_file(MODEL / "classification_graph.py"),
-            "loader_sha256": digest_file(MODEL / "run_classification.py"),
         },
     }
     if training:
         result.update(training_checks.finish(model, optimizer, args.output / "training-audit.json"))
-    if before_source != source_state(args.source.resolve()):
-        raise ValueError("locked PaddleFormers source changed during execution")
-    if before_runtime != {name: digest_file(MODEL / name) for name in runtime_names}:
-        raise ValueError("reduced runner or runtime helper changed during execution")
     write_json(args.output / "result.json", result)
     print(
         "FINISHED " + json.dumps({key: result[key] for key in ("task", "mode", "steps", "steady_mean_step_s")}),

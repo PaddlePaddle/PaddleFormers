@@ -2,17 +2,27 @@
 
 This entry validates the real original text17/vision14 structural prefix in FP32. Set `CHECKPOINT_DIR` to the external checkpoint and `CINN_RESOURCE_DIR` to the external root containing `data/docling-structure-20261201-17x14/{train-batches,eval-batches}`. The asset manifest fixes all checkpoint and batch manifests; no safety accuracy claim is made and no weights/results are committed.
 
-The source baseline is `1d7c2679f24d9d245422afa4d59014cdd9689fd6`, with the ShieldGemma2/Gemma3 CINN patch in this PR. GPU runs require physical GPU0; CPU is dynamic-only. Training uses the real image-policy classifier, binary loss, backward, AdamW and gradient clearing. Inference is fixed image-policy classification, not generation or KV-cache decode.
+The entry applies the ShieldGemma2/Gemma3 CINN compatibility patch included
+in this PR. It fixes the checkpoint and input assets needed for the recorded
+run, while allowing ordinary PaddleFormers source updates. GPU runs require
+physical GPU0; CPU is dynamic-only. Training uses the real image-policy
+classifier, binary loss, backward, AdamW and gradient clearing. Inference is
+fixed image-policy classification, not generation or KV-cache decode.
 
 ```bash
 export PADDLEFORMERS_DIR=/path/to/PaddleFormers
 export CHECKPOINT_DIR=/path/to/shieldgemma2-17text-14vision-bf16
 export CINN_RESOURCE_DIR=/path/to/shieldgemma2-assets
-RESULTS_DIR=/tmp/shield-dynamic bash tests/cinn/shieldgemma2/run_model.sh
-RESULTS_DIR=/tmp/shield-cinn bash tests/cinn/shieldgemma2/run_model_cinn.sh
+WARMUP=1 RESULTS_DIR=/tmp/shield-dynamic bash tests/cinn/shieldgemma2/run_model.sh
+WARMUP=1 RESULTS_DIR=/tmp/shield-cinn bash tests/cinn/shieldgemma2/run_model_cinn.sh
 ```
 
-Set `TASK=train|infer`, `STEPS`, `WARMUP`, `LEARNING_RATE`, and `TIMEOUT_S` to bound a run. CPU is dynamic-only; GPU uses physical GPU0.
+Set `TASK=train|infer`, `STEPS`, `WARMUP`, `LEARNING_RATE`, and `TIMEOUT_S` to
+bound a run. For a paired throughput measurement, use `WARMUP=1`: the first
+CINN step includes graph compilation, so the reported steady-state mean uses
+steps 1 through 499. The same window is used for the dynamic result so both
+backends use the same 500-step record. CPU is dynamic-only; GPU uses physical
+GPU0.
 
 The runner checks the Paddle core CUBLAS/CUDNN switch APIs before calling them.
 Paddle versions that do not expose either API skip that optional precision
