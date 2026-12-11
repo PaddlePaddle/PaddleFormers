@@ -1,0 +1,40 @@
+{
+  "model": "seed_oss",
+  "files": [
+    {
+      "root": "checkpoint",
+      "path": "checkpoint_manifest.json",
+      "bytes": 13793,
+      "sha256": "c1956adbecc058d03fa0e9ab2fbb5b34f0091ed7c4d4030754e8cc09178802fc",
+      "manifest": true
+    },
+    {
+      "root": "resource",
+      "path": "data/causal-128/train/manifest.json",
+      "bytes": 1965,
+      "sha256": "50bc228678496dff1aebe5d3af4536019183ab18845316fe93a012a7fb363569",
+      "manifest": true
+    },
+    {
+      "root": "resource",
+      "path": "data/causal-128/eval/manifest.json",
+      "bytes": 1964,
+      "sha256": "e10759be8abb58059321f3e1471d62a37d6d763397322e146298084d6879b30d",
+      "manifest": true
+    }
+  ],
+  "checkpoint": {
+    "repo_id": "sainalu/seed_oss_originalwidth_bf16_2text",
+    "revision": "master",
+    "storage_dtype": "bf16",
+    "text_layers": 2,
+    "vision_layers": 0,
+    "weight_files": [
+      {
+        "file": "model.safetensors",
+        "bytes": 5337355272,
+        "sha256": "9b527fed8904c521e5afeac1d2a45ae16b216d175e62056f6c26ad570e804916"
+      }
+    ]
+  }
+}
