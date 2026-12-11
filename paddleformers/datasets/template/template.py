@@ -219,6 +219,52 @@ class Template:
 
 
 @dataclass
+class SmolLM3Template(Template):
+    """Render the checkpoint's official template without adding a second BOS/EOS."""
+
+    @staticmethod
+    def _get_today():
+        return datetime.now().strftime("%d %B %Y")
+
+    def _encode(self, tokenizer, messages, system, tools):
+        import json
+
+        from transformers.utils.chat_template_utils import _compile_jinja_template
+
+        if not isinstance(tokenizer.chat_template, str):
+            raise ValueError("SmolLM3 requires the official chat_template.jinja from its checkpoint")
+        if len(messages) % 2:
+            raise ValueError("SmolLM3 SFT requires complete user/assistant turns")
+        compiled = _compile_jinja_template(tokenizer.chat_template)
+        # Freeze once per conversation so prompt/response renders agree at midnight.
+        today = self._get_today()
+        kwargs = dict(
+            enable_thinking=self.enable_thinking,
+            strftime_now=lambda fmt: today,
+            tools=json.loads(tools) if isinstance(tools, str) and tools else tools,
+        )
+        history = (
+            [{"role": "system", "content": system or self.default_system}] if system or self.default_system else []
+        )
+        encoded, consumed = [], []
+        for index in range(0, len(messages), 2):
+            user, assistant = messages[index : index + 2]
+            if user["role"] != "user" or assistant["role"] != "assistant":
+                raise ValueError("SmolLM3 SFT expects alternating user and assistant messages")
+            history.append(user)
+            prompt = compiled.render(messages=history, add_generation_prompt=True, **kwargs)
+            prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
+            history.append(assistant)
+            full = compiled.render(messages=history, add_generation_prompt=False, **kwargs)
+            full_ids = tokenizer.encode(full, add_special_tokens=False)
+            if prompt_ids[: len(consumed)] != consumed or full_ids[: len(prompt_ids)] != prompt_ids:
+                raise ValueError("SmolLM3 template token boundaries are not prefix-stable")
+            encoded.extend([prompt_ids[len(consumed) :], full_ids[len(prompt_ids) :]])
+            consumed = full_ids
+        return encoded
+
+
+@dataclass
 class ReasoningTemplate(Template):
     r"""A template that add thought to assistant message."""
 
@@ -682,6 +728,17 @@ def get_template_and_fix_tokenizer(dataset_config) -> "Template":
         logger.warning("suffix is not specified, using eos token as suffix.")
     return template
 
+
+register_template(
+    name="smollm3",
+    format_user=StringFormatter(slots=["<|im_start|>user\n{{content}}<|im_end|>\n<|im_start|>assistant\n"]),
+    format_assistant=StringFormatter(slots=["{{content}}<|im_end|>\n"]),
+    suffix=["<|im_end|>"],
+    stop_words=["<|im_end|>"],
+    efficient_eos=False,
+    auto_add_bos=False,
+    template_class=SmolLM3Template,
+)
 
 register_template(
     name="default",
