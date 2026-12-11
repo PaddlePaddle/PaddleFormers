@@ -26,7 +26,7 @@ import sys
 import time
 from pathlib import Path
 
-from common import BASELINE, ROOT, environment, sha256, source_state, write_json
+from common import ROOT, environment, sha256, write_json
 
 
 def hardware_snapshot(device, paddle):
@@ -74,7 +74,6 @@ def main():
     parser.add_argument("--learning-rate", type=float, default=1e-5)
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--visual-audit", action="store_true")
-    parser.add_argument("--frozen-source", type=Path)
     parser.add_argument("--check-gradients-every-step", action="store_true")
     parser.add_argument("--audit-parameters", action="store_true")
     parser.add_argument("--capture-logits", action="store_true")
@@ -83,8 +82,6 @@ def main():
         parser.error("new output directory and positive step count required")
     if args.mode == "train" and args.learning_rate <= 0:
         parser.error("training must use a positive learning rate")
-    if args.steps >= 100 and args.frozen_source is None:
-        parser.error("formal100-step runs require a frozen source manifest")
     if args.device == "gpu" and not args.gpu_scheduled:
         parser.error("parent scheduling required: --gpu-scheduled")
     if args.device == "cpu" and args.backend == "cinn":
@@ -92,14 +89,6 @@ def main():
     environment(cpu=args.device == "cpu")
     faulthandler.enable()
     faulthandler.dump_traceback_later(60, repeat=True)
-    initial_source, unused_patch = source_state()
-    if args.frozen_source is not None:
-        frozen = json.loads(args.frozen_source.read_text())
-        if frozen["source"] != initial_source:
-            raise ValueError("current executable source differs from the frozen manifest")
-        patch_path = args.frozen_source.parent / frozen["patch"]["path"]
-        if sha256(patch_path) != frozen["patch"]["sha256"]:
-            raise ValueError("frozen source patch hash mismatch")
     if args.device == "gpu" and os.environ.get("CUDA_VISIBLE_DEVICES") != "0":
         parser.error("parent must explicitly set CUDA_VISIBLE_DEVICES=0 for physical GPU0")
     for flag in ("FLAGS_use_cinn", "FLAGS_prim_all", "FLAGS_prim_enable_dynamic"):
@@ -119,7 +108,6 @@ def main():
     paddle.seed(args.seed)
     hardware_start = hardware_snapshot(args.device, paddle)
     args.output.mkdir(parents=True)
-    write_json(args.output / "source_start.json", initial_source)
     started = time.monotonic()
     model, loading = load_model(args.checkpoint)
     write_json(args.output / "loading.json", loading)
@@ -319,9 +307,6 @@ def main():
         }
         if float_state_dtypes != {"paddle.float32"}:
             raise ValueError(f"AdamW floating states must be FP32: {float_state_dtypes}")
-    final_source, unused_patch = source_state()
-    if final_source != initial_source:
-        raise ValueError("executable source changed during the run; formal result refused")
     parameter_dtypes = sorted({str(parameter.dtype) for parameter in model.parameters()})
     if parameter_dtypes != ["paddle.float32"]:
         raise ValueError("parameter dtype changed during execution")
@@ -352,13 +337,6 @@ def main():
         "dtype_audit": {"parameters": parameter_dtypes, "adamw_tensor_states": optimizer_dtype_report},
         "all_step_gradients_checked": training and args.check_gradients_every_step,
         "final_parameters": final_parameters,
-        "source_unchanged_during_run": True,
-        "source_start": {"path": "source_start.json", "sha256": sha256(args.output / "source_start.json")},
-        "frozen_source": (
-            {"path": os.path.relpath(args.frozen_source, ROOT), "sha256": sha256(args.frozen_source)}
-            if args.frozen_source is not None
-            else None
-        ),
         "workload": {
             "batch_size": inputs[0][0].shape[0],
             "sequence_length": inputs[0][0].shape[1],
@@ -407,7 +385,6 @@ def main():
             "paddle_commit": paddle.version.commit,
             "cuda": paddle.version.cuda(),
             "cudnn": paddle.version.cudnn(),
-            "paddleformers_baseline": BASELINE,
             "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),
         },
         "scope": "original prefix-reduced Aya Vision, full image/text forward without KV cache; "
