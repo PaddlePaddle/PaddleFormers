@@ -117,6 +117,8 @@ class SmolLM3Config(PretrainedConfig):
         self.rope_parameters = kwargs.pop("rope_parameters", None) or self.rope_scaling
         standardize_rope_params(self, rope_theta=rope_theta)
         rope_config_validation(self)
+        if kwargs.get("architectures") is None:
+            kwargs["architectures"] = ["SmolLM3ForCausalLM"]
         super().__init__(
             pad_token_id=pad_token_id,
             bos_token_id=bos_token_id,
