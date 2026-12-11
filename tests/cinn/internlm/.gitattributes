@@ -1,0 +1,2 @@
+# Keep hash-pinned fixture bytes unchanged across Git checkouts.
+data/* -text whitespace=cr-at-eol
