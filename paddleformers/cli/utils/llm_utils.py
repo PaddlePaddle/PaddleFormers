@@ -77,7 +77,7 @@ def get_lora_target_modules(model):
         ]
     elif model.config.model_type == "bloom":
         target_modules = [".*query_key_value.*", ".*dense.*", ".*dense_h_to_4h.*", ".*dense_4h_to_h.*"]
-    elif model.config.model_type in ["llama", "llama4_text", "llama4", "jamba", "olmo2", "cohere"]:
+    elif model.config.model_type in ["llama", "llama4_text", "llama4", "jamba", "olmo2", "cohere", "internlm"]:
         target_modules = [
             ".*q_proj.*",
             ".*v_proj.*",
@@ -229,6 +229,28 @@ def get_lora_target_modules(model):
             ".*w1.*",
             ".*w2.*",
             ".*w3.*",
+        ]
+    elif model.config.model_type == "ovis2":
+        target_modules = [
+            # Language model, including fused and unfused Qwen2 projections.
+            "model.language_model.*qkv_proj.*",
+            "model.language_model.*up_gate_proj.*",
+            "model.language_model.*q_proj.*",
+            "model.language_model.*k_proj.*",
+            "model.language_model.*v_proj.*",
+            "model.language_model.*o_proj.*",
+            "model.language_model.*gate_proj.*",
+            "model.language_model.*up_proj.*",
+            "model.language_model.*down_proj.*",
+            # Visual tokenizer; its embedding table is not a linear LoRA target.
+            "model.vision_tower.*attention.q_proj.*",
+            "model.vision_tower.*attention.k_proj.*",
+            "model.vision_tower.*attention.v_proj.*",
+            "model.vision_tower.*attention.out_proj.*",
+            "model.vision_tower.*ffn.gate_proj.*",
+            "model.vision_tower.*ffn.up_proj.*",
+            "model.vision_tower.*ffn.down_proj.*",
+            "model.vision_tower.head_linear",
         ]
     elif model.config.model_type == "qwen2_5_vl":
         target_modules = [
