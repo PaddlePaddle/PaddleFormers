@@ -17,7 +17,6 @@ import argparse
 import json
 import os
 import platform
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -183,12 +182,6 @@ def main():
                 }
             )
             print(json.dumps(records[-1]), flush=True)
-    try:
-        source_commit = subprocess.check_output(
-            ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL, timeout=15
-        ).strip()
-    except (OSError, subprocess.SubprocessError):
-        source_commit = None
     if not training:
         logits_path.parent.mkdir(parents=True, exist_ok=True)
         with logits_path.open("xb") as stream:
@@ -212,7 +205,6 @@ def main():
                 "warmup": args.warmup,
                 "checkpoint_sha256": sha256(checkpoint / "checkpoint_manifest.json"),
                 "batch_manifest_sha256": sha256(args.batches / "manifest.json"),
-                "source_commit": source_commit,
                 "paddle_commit": paddle.version.commit,
                 "seed": args.seed,
                 "learning_rate": args.learning_rate if training else None,
