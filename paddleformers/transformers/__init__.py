@@ -303,6 +303,14 @@ import_structure = {
     "llama.modeling": ["LlamaForCausalLM", "LlamaModel", "LlamaForCausalLMPipe", "LlamaRotaryEmbedding"],
     "llama.tokenizer": ["LlamaTokenizer", "Llama3Tokenizer"],
     "llama.tokenizer_fast": ["LlamaTokenizerFast"],
+    "llavaonevision1_5.configuration": ["Llavaonevision1_5Config", "LLaVAOneVision1_5TextConfig", "RiceConfig"],
+    "llavaonevision1_5.modeling": [
+        "LLaVAOneVision1_5ForConditionalGeneration",
+        "LLaVAOneVision1_5Model",
+        "LLaVAOneVision1_5PretrainedModel",
+        "LLaVAOneVision1_5TextModel",
+        "RiceTransformerPretrainedModel",
+    ],
     "llama4.configuration": ["Llama4Config", "Llama4TextConfig", "Llama4VisionConfig"],
     "llama4.image_processor": ["Llama4ImageProcessor", "Llama4ImageProcessorKwargs"],
     "llama4.image_processor_fast": ["Llama4ImageProcessorFast"],
@@ -462,6 +470,7 @@ import_structure = {
     "qwen2_vl": [],
     "qwen3_moe": [],
     "qwen3_next": [],
+    "llavaonevision1_5": [],
     "cohere": [],
     "minicpm3": [],
     "glm4_moe.configuration": ["Glm4MoeConfig"],
@@ -692,6 +701,7 @@ if TYPE_CHECKING:
     from .kimi_k3 import *
     from .kimi_k25 import *
     from .llama import *
+    from .llavaonevision1_5 import *
     from .minicpm import *
     from .minicpm3 import *
     from .minicpm4_1 import *

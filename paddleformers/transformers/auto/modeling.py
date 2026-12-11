@@ -69,6 +69,7 @@ MAPPING_NAMES = OrderedDict(
         ("Lfm2", "lfm2"),
         ("HunYuanDenseV1", "hunyuan"),
         ("Llama", "llama"),
+        ("LLaVAOneVision1_5", "llavaonevision1_5"),
         ("Llama4", "llama4"),
         ("KimiK2", "kimi_k2"),
         ("KimiK3", "kimi_k3"),
