@@ -81,9 +81,14 @@ def compare(root):
             runs[mode] = dict(result=result, rows=rows, directory=directory, markers=markers)
         for key in IDENTITY_KEYS:
             require(runs["dynamic"]["result"][key] == runs["cinn"]["result"][key], f"Metadata mismatch: {task}/{key}")
+        # compiler_policy was added with the fusion ablation; legacy results do not record it.
+        policies = [runs[m]["result"].get("compiler_policy") for m in ("dynamic", "cinn")]
+        if any(policy is not None for policy in policies):
+            require(policies[0] == policies[1], f"Metadata mismatch: {task}/compiler_policy")
         report[task] = {
             "dynamic_compile_markers": runs["dynamic"]["markers"],
             "cinn_compile_markers": runs["cinn"]["markers"],
+            "compiler_policy": policies[0] if policies[0] is not None else "legacy run without compiler_policy",
         }
         medians, windows = [], []
         for mode in ("dynamic", "cinn"):

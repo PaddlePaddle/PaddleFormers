@@ -9,13 +9,15 @@
 
 ## 资源链接
 
+CINN 补充 PR：https://github.com/PaddlePaddle/PaddleFormers/pull/5064
+
 | 资源 | 地址 |
 |---|---|
 | AIStudio 模型空间 | https://aistudio.baidu.com/modelsdetail/56798/space |
 | AIStudio 模型介绍 | https://aistudio.baidu.com/modelsdetail/56798/intro |
 | 模型仓库 Repo ID | `PaddleCFD/PaliGemma2-3B-PT-448-CINN` |
 | Git 仓库（LFS） | https://git.aistudio.baidu.com/PaddleCFD/PaliGemma2-3B-PT-448-CINN.git |
-| 固定 commit | `200f0e683d584fb87f42e794fe3e7aa678d86db4` |
+| 权重固定 commit | `200f0e683d584fb87f42e794fe3e7aa678d86db4` |
 | 模型迁移 PR | https://github.com/PaddlePaddle/PaddleFormers/pull/4770 |
 | CINN 参考 PR | https://github.com/PaddlePaddle/PaddleFormers/pull/4591 |
 | 上游模型卡 | https://ai.google.dev/gemma/docs/paligemma |
@@ -38,6 +40,7 @@
 | 训练 | 全参数 AdamW，lr=2e-5，weight_decay=0.01，seed=23；正式 300 步，前 50 步为性能预热 |
 | 精度 | FP32、TF32 关闭；无 AMP、无分布式 |
 | CINN | 顶层显式 Tensor 参数 wrapper，`to_static(full_graph=False, backend="CINN")`，SOT 自动分图 |
+| 编译策略 | 默认关闭 `FLAGS_enable_fuse_parallel_matmul_pass`（`--fuse-parallel-matmul off`）；可显式设为 `on` 或 `default`（框架默认，本环境为 True） |
 | 推理 | 相同初始权重上的固定图文前向（150 次，前 50 次预热）；非 KV cache / decode / 自由生成 |
 
 Dynamic 不调用 `to_static`。CINN 不手选层、不设算子黑名单、不冻结任何模块；配置对象的纯 Python `get`
@@ -124,10 +127,12 @@ export DATA_DIR=/path/to/fixed-sample
 export RESULTS_DIR=/path/to/results
 
 # 快速流程：两端各 10 步训练与 10 次推理（前 5 步/次预热）
+export RESULTS_DIR=/path/to/results/quick
 STEPS=10 WARMUP=5 INFER_STEPS=10 bash tests/cinn/paligemma2/run_model.sh
 STEPS=10 WARMUP=5 INFER_STEPS=10 bash tests/cinn/paligemma2/run_model_cinn.sh
 
 # 正式流程：两端各 300 步训练与 150 次推理（前 50 步/次预热）
+export RESULTS_DIR=/path/to/results/formal
 bash tests/cinn/paligemma2/run_model.sh          # dynamic train+infer
 bash tests/cinn/paligemma2/run_model_cinn.sh     # cinn train+infer
 
@@ -144,6 +149,61 @@ CINN 侧用 `run_model_cinn.sh` 并设同名环境变量。
 训练包含 forward、loss、backward、AdamW；两端均释放梯度缓冲。
 吞吐提升 = `(动态图耗时 / CINN 耗时 - 1) × 100%`，负值如实保留。
 
+## 编译策略与性能定位（2026-12-14）
+
+### 默认策略
+
+本入口默认 `--fuse-parallel-matmul off`，即关闭 `FLAGS_enable_fuse_parallel_matmul_pass`，
+其余 CINN 编译保持开启；`on` 与 `default`（保留框架默认，本环境 Paddle 3.3.0 为 True）均可通过
+`CINN_FUSE_PARALLEL_MATMUL` 或 Python 参数复现。实际值经 `paddle.get_flags` 校验后写入
+`run.json`/`result.json` 的 `compiler_policy`，`compare_results.py` 将其列为配对一致性字段，
+不同编译策略的结果不会被相互比较。
+
+Profiler 结果表明该 pass 减少了部分并行 matmul 调用，同时产生额外 concat
+与权重搬运。Profiler（推理，按每步 5 次同步事件确认捕获 5 步；仅用于定位，不作为性能结果）显示：
+
+| 指标（每步） | Dynamic | CINN fusion on（旧默认） | CINN fusion off（新默认） |
+|---|---:|---:|---:|
+| GPU kernel 数 | 582 | 456 | 461 |
+| GPU busy 时间 | 34.4 ms | 33.8 ms | 33.9 ms |
+| matmul kernel 数 / 耗时 | 73 / 30.9 ms | 61 / 30.6 ms | 73 / 31.1 ms |
+| concat kernel 数 / 耗时 | 12 / 0.066 ms | **18 / 0.191 ms** | 12 / 0.070 ms |
+| softmax kernel 数 | 8 | 4 | 4 |
+| nonzero kernel 数 / 耗时 | 1 / 0.042 ms | 1 / 0.068 ms | 1 / 0.072 ms |
+
+fusion on 每步减少 12 次 matmul 启动，但多出 6 次 concat（合并 MLP/注意力并行权重），净效果是推理变慢；
+off 后 concat 回落到 dynamic 同等水平，配对短测中推理差距由 -0.75% 收窄至 -0.31%。
+CINN 的 kernel 数明显少于 dynamic，但 GPU busy 33.8 ms 低于端到端 34.6 ms，存在约 0.8 ms/步的
+GPU 空转（fusion off 后约 0.5 ms）；dynamic 的 GPU busy 与端到端基本相等，说明剩余差距来自
+CINN 运行期调度/同步间隙，而不是 kernel 数量。
+
+训练阶段拆解（dynamic，CUDA event 插桩，5 步）：forward 36.74 ms、backward 56.36 ms、
+optimizer 15.05 ms。forward 内 lm_head 22.32 ms（约 61%）、视觉塔 3.23 ms（约 9%）、
+多模态投影 0.10 ms，文本塔其余约 11 ms（约 30%）。CINN 静态图内子模块 hook 不触发，
+无法用同一方法拆分，故不给出 CINN 模块占比。
+
+### 3 轮配对短测（50 步预热 + 100 步计时，交替运行顺序，同卡依次执行）
+
+| 策略 | 训练配对增益（3 轮） | 推理配对增益（3 轮） |
+|---|---|---|
+| fusion on（原默认） | +0.73% / -0.44% / -0.09%，均值 **+0.07%** | -0.73% / -0.65% / -0.87%，均值 **-0.75%** |
+| fusion off（新默认） | +0.36% / +0.33% / -0.08%，均值 **+0.20%** | -0.20% / -0.32% / -0.40%，均值 **-0.31%** |
+
+增益 = `(dynamic / cinn - 1) × 100%`。原始实验报告的推理 -2.77%、训练 -0.10% 未在本次
+3 轮配对中按原幅度复现；当前环境可稳定复现的是 fusion on 下约 -0.75% 的推理差距。
+
+### 剩余瓶颈与未做模型修改的原因
+
+Profiler 显示每步最大的单个 kernel 是 LM Head 的 FP32 cutlass SIMT SGEMM（约 22.4 ms，
+占 forward 的 61%），其后是文本塔/视觉塔的 GEMM；FP32 下无法使用张量核，CINN 对该部分
+无可观收益。CINN 的 kernel 数比 dynamic 少约 22%，但端到端仍略慢，差异主要来自运行期调度与
+阻塞式同步：trace 中 CINN 的 `cudaMemcpy`（阻塞 D2H）单次约 1.2–1.7 ms，dynamic 约 0.5–0.8 ms；
+`forward()` 中 L512 的 `int(...sum().item())` token 数量校验、L517 的 `nonzero` 与 L519 的原地
+索引赋值都会触发数据相关同步/图断裂（编译日志见
+`eager_utils.cc: Paddle static graph(PIR) not support input out tensor`）。
+由于仅通过脚本级编译策略已缩小多轮短测中的推理性能差距，按要求未修改模型源码；图文融合写回逻辑保持不变，
+避免为 CINN 单独引入不同的计算路径。
+
 ## 验收与输出
 
 `acceptance.json` 固定本地门槛；阈值按初始 checkpoint 实测幅值（loss ≈ 1.37e2、logits ≈ 2.7e2）
@@ -159,22 +219,35 @@ CINN 侧用 `run_model_cinn.sh` 并设同名环境变量。
 - 输出含逐步 loss 与耗时（`steps.jsonl`）、首步梯度审计（`gradient_audit.json`）、
   初始 logits/argmax（`first_*.npy`）、`run.json`、`result.json`；汇总写 `comparison.json`。
 
-## 实测结果（RTX 5090 单卡 FP32，2026-12-14，来源 `comparison.json` 与原始日志）
+## 实测结果
+
+### 当前默认策略（fusion off，2026-12-14 正式 300 步 + 150 次，RTX 5090 单卡 FP32）
 
 | 指标 | 门槛 | 实测 |
 |---|---|---|
-| 初始 logits 最大 / 平均绝对差（幅值 265.56） | 0.5 / 0.05 | 1.14e-4 / 1.03e-5 |
+| 初始 logits 最大 / 平均绝对差（幅值 265.56） | 0.5 / 0.05 | 9.92e-5 / 4.75e-6 |
 | 全位置 argmax 一致率 | ≥0.99 | 1.0（14 个监督位置一致） |
-| 前 10 步 loss 最大差 | 0.05 | 5.44e-5 |
-| 首步梯度采样最大差 | 0.05 | 3.62e-5 |
-| 末 100 步 loss MAE | 0.5 | 5.11e-10 |
-| 末 100 步平均 loss | — | 1.11038e-5 / 1.11040e-5 |
-| 训练稳态耗时中位数 | — | dynamic 108.10 ms/步 / CINN 108.21 ms/步（-0.10%） |
-| 推理稳态耗时中位数 | — | dynamic 34.48 ms/次 / CINN 35.47 ms/次（-2.77%） |
+| 前 10 步 loss 最大差 | 0.05 | 2.29e-5 |
+| 首步梯度采样最大差 | 0.05 | 1.14e-5 |
+| 末 100 步 loss MAE | 0.5 | 2.55e-10 |
+| 末 100 步平均 loss | — | 1.11040e-5 / 1.11040e-5 |
+| 训练稳态耗时中位数 | — | dynamic 107.92 ms/步 / CINN 107.73 ms/步（**+0.18%**） |
+| 推理稳态耗时中位数 | — | dynamic 34.48 ms/次 / CINN 34.39 ms/次（**+0.28%**） |
 | 峰值显存（训练 / 推理） | — | 14.17 GiB / 8.04 GiB |
 
-CINN 编译证据：CINN 训练与推理日志各含 1 处 `Compiling subgraph with CINN backend`，
-dynamic 日志为 0 处。**当前缩层配置（2+2 层）未获得性能提升**，以上数值如实保留。
+### 历史结果（fusion on，2026-12-14 早期正式实验，保留不改）
+
+| 指标 | 实测 |
+|---|---|
+| 训练稳态耗时中位数 | dynamic 108.10 ms/步 / CINN 108.21 ms/步（-0.10%） |
+| 推理稳态耗时中位数 | dynamic 34.48 ms/次 / CINN 35.47 ms/次（-2.77%） |
+| 末 100 步平均 loss | 1.11038e-5 / 1.11040e-5 |
+| 初始 logits 最大差 / argmax | 1.14e-4 / 1.0 |
+
+历史结果在 fusion on 下测得，对应 AIStudio 历史版本日志；新结果在 fusion off 下重新配对测得，
+两者不混用。CINN 编译证据：两组 CINN 训练与推理日志各含 1 处
+`Compiling subgraph with CINN backend`，dynamic 日志为 0 处。
+**当前缩层配置的收益很小（+0.18% / +0.28%），接近噪声，不宣称统计显著加速**。
 
 ## AIStudio 实验日志
 
@@ -183,6 +256,9 @@ dynamic 日志为 0 处。**当前缩层配置（2+2 层）未获得性能提升
   内容与原始 `.log` 逐字节一致）
 - 推理日志：`scripts/infer_log/dy.txt`、`scripts/infer_log/cinn.txt`
 - 对比结果：`scripts/infer_log/comparison.json`
+- 当前 AIStudio 日志对应 **fusion off** 的300步训练及150次推理复测。
+- fusion on 历史日志保留于 AIStudio 固定历史版本 `200f0e683d584fb87f42e794fe3e7aa678d86db4`。
+- 缩层 checkpoint 未发生变化，继续使用原固定权重版本。
 
 ## 使用许可与已知限制
 

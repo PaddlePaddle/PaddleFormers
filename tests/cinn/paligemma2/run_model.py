@@ -59,6 +59,13 @@ def parse_args(argv=None):
     parser.add_argument("--warmup", type=int, default=50)
     parser.add_argument("--checkpoint-dir", type=Path, required=True)
     parser.add_argument("--data-dir", type=Path, required=True)
+    parser.add_argument(
+        "--fuse-parallel-matmul",
+        choices=("on", "off", "default"),
+        default="off",
+        help="CINN parallel-matmul pass: off avoids concatenating large MLP weights each step; "
+        "default keeps the framework setting (True on Paddle 3.3.0)",
+    )
     args = parser.parse_args(argv)
     if args.steps is None:
         args.steps = 300 if args.task == "train" else 150
@@ -187,11 +194,23 @@ def main():
     os.environ["NVIDIA_TF32_OVERRIDE"] = "0"
     os.environ["FLAGS_use_cinn"] = "true" if args.mode == "cinn" else "false"
     os.environ["ENABLE_CINN_IN_DY2ST"] = "1" if args.mode == "cinn" else "0"
+    # "default" reproduces the framework policy: do not inject any value, but surface the
+    # inherited setting instead of silently mixing policies between the paired runs.
+    if args.fuse_parallel_matmul == "default":
+        os.environ.pop("FLAGS_enable_fuse_parallel_matmul_pass", None)
+    else:
+        os.environ["FLAGS_enable_fuse_parallel_matmul_pass"] = "true" if args.fuse_parallel_matmul == "on" else "false"
 
     import paddle
     import transformers
 
     from paddleformers.transformers.configuration_utils import PretrainedConfig
+
+    compiler_policy = paddle.get_flags(["FLAGS_enable_fuse_parallel_matmul_pass"])
+    actual_fusion = bool(compiler_policy["FLAGS_enable_fuse_parallel_matmul_pass"])
+    if args.fuse_parallel_matmul != "default" and actual_fusion != (args.fuse_parallel_matmul == "on"):
+        raise RuntimeError(f"Paddle did not apply the requested parallel-matmul policy: {actual_fusion}")
+    compiler_policy = dict(compiler_policy, requested_fuse_parallel_matmul=args.fuse_parallel_matmul)
 
     manifest, meta = verify_assets(args.checkpoint_dir, args.data_dir)
     args.output.mkdir(parents=True, exist_ok=False)
@@ -305,6 +324,7 @@ def main():
             "no random initialization; lm_head tied to the input embedding"
         ),
         boundary="whole model SOT; automatic graph breaks; no manually selected layers or operator blacklist",
+        compiler_policy=compiler_policy,
         gradient_prefixes=gradient_prefixes,
         label_policy="shifted next-token cross entropy on the caption suffix; image and prompt positions ignored",
         inference_scope="fixed image+text forward on the initial checkpoint; no cache or generation",
