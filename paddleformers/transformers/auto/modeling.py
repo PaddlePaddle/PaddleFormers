@@ -92,6 +92,7 @@ MAPPING_NAMES = OrderedDict(
         ("DeepseekV4", "deepseek_v4"),
         ("GptOss", "gpt_oss"),
         ("MiniCPM3", "minicpm3"),
+        ("SmolLM3", "smollm3"),
         ("SeedOss", "seed_oss"),
         ("Cohere", "cohere"),
         ("Granite", "granite"),
