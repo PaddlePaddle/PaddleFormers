@@ -114,8 +114,10 @@ class Moondream2TextConfig(PretrainedConfig):
             raise ValueError("text hidden_size must be divisible by num_attention_heads")
         if self.num_attention_heads % self.num_key_value_heads:
             raise ValueError("num_attention_heads must be divisible by num_key_value_heads")
-        if self.rotary_dim % 2 or self.rotary_dim > self.hidden_size // self.num_attention_heads:
-            raise ValueError("rotary_dim must be even and no greater than head_dim")
+        head_dim = self.hidden_size // self.num_attention_heads
+        # The reference model rotates exactly the first half of every head.
+        if self.rotary_dim != head_dim // 2:
+            raise ValueError(f"rotary_dim must be head_dim // 2 ({head_dim // 2}), got {self.rotary_dim}")
         if not 0 <= self.prefix_attn <= self.max_position_embeddings:
             raise ValueError("prefix_attn must be in [0, max_position_embeddings]")
 
@@ -153,10 +155,11 @@ class Moondream2Config(PretrainedConfig):
     checkpoints can be loaded through the standard PaddleFormers Auto classes.
 
     The reference checkpoint ships a flat layout (``text.dim``,
-    ``vision.enc_dim``, ...) and declares ``model_type="moondream1"``.
-    ``from_dict`` translates that layout into the conventional PaddleFormers
-    field names (``text_config.hidden_size``, ...) so the rest of the library
-    only ever sees one naming scheme.
+    ``vision.enc_dim``, ...) inside a nested ``config`` entry and declares
+    ``model_type="moondream1"``. ``from_dict`` unwraps that container and
+    translates the sections into the conventional PaddleFormers field names
+    (``text_config.hidden_size``, ...) so the rest of the library only ever
+    sees one naming scheme.
     """
 
     model_type = MODEL_TYPE
@@ -227,6 +230,13 @@ class Moondream2Config(PretrainedConfig):
         self.region_config = self._make_sub_config("region_config", region_config)
         self.vocab_size = self.text_config.vocab_size
         self.hidden_size = self.text_config.hidden_size
+        # The reference model injects one BOS plus one token per ViT patch.
+        expected_prefix = 1 + (self.vision_config.crop_size // self.vision_config.patch_size) ** 2
+        if self.text_config.prefix_attn != expected_prefix:
+            raise ValueError(
+                f"prefix_attn must be 1 + (crop_size // patch_size) ** 2 ({expected_prefix}), "
+                f"got {self.text_config.prefix_attn}"
+            )
         self.use_cache = use_cache
         self.lm_head_bias = lm_head_bias
         # Placeholder token expanded in place by the model when the template
@@ -255,7 +265,20 @@ class Moondream2Config(PretrainedConfig):
 
     @classmethod
     def from_dict(cls, config_dict, **kwargs):
-        """Accept both the reference flat layout and the PaddleFormers layout."""
+        """Accept the reference nested layout and the PaddleFormers layout."""
+        if isinstance(config_dict, dict):
+            config_dict = dict(config_dict)
+            # Released checkpoints keep the architecture under a nested
+            # ``config`` entry and only expose the wrapper fields
+            # (``architectures``, ``auto_map``, ``torch_dtype``) on the top
+            # level, so unwrap that container before reading the sections.
+            nested = config_dict.pop("config", None)
+            if isinstance(nested, dict) and any(
+                section in nested for section in ("text", "vision", "region", "tokenizer")
+            ):
+                merged = dict(nested)
+                merged.update(config_dict)
+                config_dict = merged
         if isinstance(config_dict, dict) and any(
             section in config_dict for section in ("text", "vision", "region", "tokenizer")
         ):

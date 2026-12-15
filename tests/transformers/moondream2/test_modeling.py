@@ -93,7 +93,7 @@ class Moondream2ModelTester:
             num_attention_heads=self.num_attention_heads,
             num_key_value_heads=self.num_key_value_heads,
             prefix_attn=self.image_prefix_length,
-            rotary_dim=8,
+            rotary_dim=4,
             rope_theta=10000.0,
             layer_norm_eps=1e-5,
         )
@@ -499,6 +499,86 @@ class Moondream2ModelTest(ModelTesterMixin, unittest.TestCase):
                 ).logits
         self.assertEqual(loaded.config.text_config.hidden_size, self.model_tester.hidden_size)
         self.assertTrue(paddle.allclose(expected, actual, atol=1e-6, rtol=1e-6))
+
+
+class Moondream2ConfigTest(unittest.TestCase):
+    """Config parsing and validation for the reference checkpoint layout."""
+
+    TINY_SECTIONS = {
+        "text": {
+            "dim": 64,
+            "ff_dim": 128,
+            "n_layers": 1,
+            "vocab_size": 97,
+            "max_context": 64,
+            "n_heads": 4,
+            "n_kv_heads": 2,
+            "prefix_attn": 17,
+            "rotary_dim": 8,
+        },
+        "vision": {
+            "enc_dim": 24,
+            "enc_patch_size": 2,
+            "enc_n_layers": 1,
+            "enc_ff_dim": 48,
+            "enc_n_heads": 4,
+            "proj_out_dim": 32,
+            "crop_size": 8,
+            "in_channels": 3,
+            "max_crops": 2,
+            "overlap_margin": 1,
+            "proj_inner_dim": 64,
+        },
+        "region": {
+            "dim": 32,
+            "coord_feat_dim": 8,
+            "coord_out_dim": 16,
+            "size_feat_dim": 8,
+            "size_out_dim": 16,
+            "inner_dim": 64,
+        },
+        "tokenizer": {"bos_id": 1, "eos_id": 2},
+    }
+
+    def test_from_dict_reads_nested_reference_config(self):
+        config = Moondream2Config.from_dict(
+            {
+                "architectures": ["HfMoondream"],
+                "model_type": "moondream1",
+                "config": self.TINY_SECTIONS,
+            }
+        )
+
+        self.assertEqual(config.text_config.hidden_size, 64)
+        self.assertEqual(config.text_config.num_attention_heads, 4)
+        self.assertEqual(config.text_config.num_key_value_heads, 2)
+        self.assertEqual(config.text_config.rotary_dim, 8)
+        self.assertEqual(config.vision_config.hidden_size, 24)
+        self.assertEqual(config.vision_config.overlap_margin, 1)
+        self.assertEqual(config.region_config.coordinate_feature_dim, 8)
+        self.assertEqual(config.bos_token_id, 1)
+        self.assertEqual(config.eos_token_id, 2)
+
+    def test_tiny_config_round_trip(self):
+        config = Moondream2Config.from_dict({"model_type": "moondream1", "config": self.TINY_SECTIONS})
+        with tempfile.TemporaryDirectory() as tempdir:
+            config.save_pretrained(tempdir)
+            loaded = Moondream2Config.from_pretrained(tempdir)
+
+        self.assertEqual(loaded.text_config.hidden_size, 64)
+        self.assertEqual(loaded.vision_config.crop_size, 8)
+        self.assertEqual(loaded.region_config.intermediate_size, 64)
+
+    def test_rejects_rotary_dim_that_is_not_half_head_dim(self):
+        with self.assertRaisesRegex(ValueError, "rotary_dim must be head_dim // 2"):
+            Moondream2TextConfig(hidden_size=32, num_attention_heads=4, num_key_value_heads=2, rotary_dim=8)
+
+    def test_rejects_prefix_attn_that_does_not_match_the_vision_grid(self):
+        with self.assertRaisesRegex(ValueError, "prefix_attn must be 1"):
+            Moondream2Config(
+                vision_config={"crop_size": 8, "patch_size": 2, "overlap_margin": 1},
+                text_config={"prefix_attn": 99},
+            )
 
 
 if __name__ == "__main__":

@@ -14,8 +14,10 @@
 
 """Processor helpers for Moondream2."""
 
+import os
 from typing import List, Optional, Union
 
+from ..configuration_utils import PretrainedConfig
 from ..feature_extraction_utils import BatchFeature
 from ..image_utils import ImageInput
 from ..processing_utils import ProcessingKwargs, ProcessorMixin, Unpack
@@ -58,6 +60,34 @@ class Moondream2Processor(ProcessorMixin):
 
     def __init__(self, image_processor=None, tokenizer=None, chat_template=None, **kwargs):
         super().__init__(image_processor, tokenizer, chat_template=chat_template)
+
+    @classmethod
+    def from_pretrained(cls, pretrained_model_name_or_path, *inputs, **kwargs):
+        processor = super().from_pretrained(pretrained_model_name_or_path, *inputs, **kwargs)
+        # The released checkpoint ships tokenizer files that disagree with the
+        # reference tokenizer, while ``tokenizer_name_or_path`` records the
+        # source the weights were trained with. Only fall back to it when the
+        # checkpoint tokenizer does not even match the configured vocabulary,
+        # so checkpoints that bundle the right tokenizer stay self-contained.
+        try:
+            config_dict, _ = PretrainedConfig.get_config_dict(pretrained_model_name_or_path)
+        except OSError:
+            # Processor-only directories do not ship a model config.
+            return processor
+        nested_config = config_dict.get("config") or {}
+        text_section = config_dict.get("text_config") or nested_config.get("text") or {}
+        vocab_size = text_section.get("vocab_size", config_dict.get("vocab_size"))
+        tokenizer_name_or_path = config_dict.get("tokenizer_name_or_path")
+        tokenizer = processor.tokenizer
+        if (
+            tokenizer is not None
+            and tokenizer_name_or_path
+            and vocab_size is not None
+            and len(tokenizer) != vocab_size
+            and os.fspath(tokenizer_name_or_path) != os.fspath(pretrained_model_name_or_path)
+        ):
+            processor.tokenizer = type(tokenizer).from_pretrained(tokenizer_name_or_path)
+        return processor
 
     @classmethod
     def build_task_prompt(cls, task, text=None, length="normal"):

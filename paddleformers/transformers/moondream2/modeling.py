@@ -142,9 +142,13 @@ class Moondream2MLP(nn.Layer):
 class Moondream2VisionAttention(nn.Layer):
     def __init__(self, config: Moondream2VisionConfig):
         super().__init__()
+        self.config = config
         self.num_heads = config.num_attention_heads
         self.head_dim = config.hidden_size // config.num_attention_heads
         self.scale = self.head_dim**-0.5
+        self.num_key_value_groups = 1
+        self.is_causal = False
+        self.attention_dropout = 0.0
         self.qkv = GeneralLinear.create(
             config=config,
             in_features=config.hidden_size,
@@ -153,12 +157,17 @@ class Moondream2VisionAttention(nn.Layer):
             tp_plan="colwise",
             gather_output=True,
         )
+        # The reference checkpoint fuses q/k/v as ``[q; k; v]``, which a
+        # contiguous tensor-parallel split would cut in the middle of a
+        # projection. The gathered attention output therefore feeds the
+        # row-wise projection in full instead of as a shard.
         self.proj = GeneralLinear.create(
             config=config,
             in_features=config.hidden_size,
             out_features=config.hidden_size,
             has_bias=True,
             tp_plan="rowwise",
+            input_is_parallel=False,
         )
 
     def forward(self, hidden_states):
@@ -166,9 +175,22 @@ class Moondream2VisionAttention(nn.Layer):
         qkv = self.qkv(hidden_states).reshape([batch_size, sequence_length, 3, self.num_heads, self.head_dim])
         query, key, value = qkv.unbind(axis=2)
         query, key, value = query.transpose([0, 2, 1, 3]), key.transpose([0, 2, 1, 3]), value.transpose([0, 2, 1, 3])
-        scores = paddle.matmul(query * self.scale, key, transpose_y=True)
-        attention = F.softmax(scores, axis=-1)
-        output = paddle.matmul(attention, value).transpose([0, 2, 1, 3]).reshape([batch_size, sequence_length, -1])
+        interface_name = getattr(self.config, "_attn_implementation", "eager")
+        if interface_name not in ALL_ATTENTION_FUNCTIONS:
+            interface_name = "eager"
+        # The ViT always runs full bidirectional attention without a mask, so
+        # flashmask (which only consumes start/end row indices) is not usable.
+        if interface_name == "flashmask":
+            interface_name = "eager"
+        output, _ = ALL_ATTENTION_FUNCTIONS[interface_name](
+            self,
+            query=query,
+            key=key,
+            value=value,
+            attention_mask=None,
+            dropout=0.0 if not self.training else self.attention_dropout,
+            scaling=self.scale,
+        )
         return self.proj(output)
 
 
@@ -215,13 +237,17 @@ class Moondream2VisionModel(nn.Layer):
         patches = patches.transpose([0, 2, 4, 1, 3, 5]).reshape([batch_size, grid * grid, -1])
         hidden_states = self.patch_embed(patches) + self.position_embedding
         for block in self.blocks:
-            # A native image contains one global and up to twelve local crops.
-            # Storing every ViT block's activations for all crops exceeds a 46 GB
-            # GPU during full FP32 SFT, although inference itself fits normally.
-            # Recompute each vision block in backward to retain only its input.
-            # This changes memory/runtime trade-offs only while training and
-            # leaves the eager inference/parity path untouched.
-            if self.training:
+            # Vision activations of a global + local crop batch are large, but
+            # recomputation is only worth it when the trainer asked for it, so
+            # follow the same condition as the other VL models instead of
+            # forcing it for every training step.
+            has_gradient = not hidden_states.stop_gradient
+            if (
+                getattr(self.config, "recompute_granularity", None) == "full"
+                and getattr(self.config, "recompute_method", None) == "uniform"
+                and getattr(self.config, "recompute_num_layers", 0) == 1
+                and has_gradient
+            ):
                 hidden_states = recompute(block, hidden_states)
             else:
                 hidden_states = block(hidden_states)
@@ -268,6 +294,9 @@ class Moondream2TextAttention(nn.Layer):
             out_features=config.hidden_size,
             has_bias=True,
             tp_plan="rowwise",
+            # ``qkv`` gathers ``[q; k; v]`` before the head split, so the
+            # projection consumes the full activation instead of a shard.
+            input_is_parallel=False,
         )
         if self.rotary_dim > 0:
             self.register_buffer(
@@ -525,9 +554,10 @@ class Moondream2Model(Moondream2PreTrainedModel):
     def __init__(self, config: Moondream2Config):
         super().__init__(config)
         # The attention backend is chosen on the top-level config by the loader;
-        # propagate it to the text sub-config before the decoder is built.
+        # propagate it to both sub-configs before the towers are built.
         if getattr(config, "_attn_implementation", None) is not None:
             config.text_config._attn_implementation = config._attn_implementation
+            config.vision_config._attn_implementation = config._attn_implementation
         self.vision_model = Moondream2VisionModel(config.vision_config)
         self.vision_projector = Moondream2VisionProjector(config.vision_config)
         self.region_model = Moondream2RegionModel(config.region_config)
