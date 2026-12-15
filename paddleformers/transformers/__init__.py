@@ -202,6 +202,14 @@ import_structure = {
     "internvl.processor": ["InternVLProcessor"],
     "gpt_oss.configuration": ["GptOssConfig"],
     "gpt_oss.modeling": ["GptOssModel", "GptOssForCausalLM", "GptOssForCausalLMPipe"],
+    "mistral.configuration": ["MistralConfig"],
+    "mistral.modeling": [
+        "MistralDecoderLayer",
+        "MistralForCausalLM",
+        "MistralForCausalLMPipe",
+        "MistralModel",
+        "MistralPretrainedModel",
+    ],
     "minicpm3.configuration": ["MiniCPM3Config"],
     "minicpm3.modeling": [
         "MiniCPMDecoderLayer",
@@ -442,6 +450,7 @@ import_structure = {
     ],
     "molmo.processing": ["MolmoProcessor"],
     "llama": [],
+    "mistral": [],
     "hunyuan": [],
     "llama4": [],
     "qwen2": [],
@@ -697,6 +706,7 @@ if TYPE_CHECKING:
     from .minicpm4_1 import *
     from .minimax import *
     from .minimax_m2 import *
+    from .mistral import *
     from .molmo import *
     from .olmo2 import *
     from .olmo3 import *
