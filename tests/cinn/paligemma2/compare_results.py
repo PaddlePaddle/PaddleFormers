@@ -99,12 +99,14 @@ def compare(root):
         report[task][
             "timing_scope"
         ] = f"median of up to 100 timed steps after {runs['dynamic']['result']['warmup']} warmup steps"
+        peaks = [runs[m]["result"].get("peak_allocated_bytes") for m in ("dynamic", "cinn")]
+        require(all(peak is not None for peak in peaks), f"Missing peak memory in {task}")
         report[task].update(
             dynamic_ms=medians[0],
             cinn_ms=medians[1],
             throughput_gain_percent=(medians[0] / medians[1] - 1) * 100,
-            dynamic_peak_gib=runs["dynamic"]["result"]["peak_allocated_bytes"] / 2**30,
-            cinn_peak_gib=runs["cinn"]["result"]["peak_allocated_bytes"] / 2**30,
+            dynamic_peak_gib=peaks[0] / 2**30,
+            cinn_peak_gib=peaks[1] / 2**30,
         )
         tasks[task] = runs
 

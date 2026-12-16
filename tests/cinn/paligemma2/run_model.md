@@ -55,7 +55,7 @@ SOT 自动分图不等于所有算子进入一个静态大图：图像特征写�
 ## 环境
 
 单张 RTX 5090（32 GB），Python 3.12.16，Paddle 3.3.0（CUDA 12.9，cuDNN 9.9.0），
-Transformers 5.3.0、NumPy 1.26.4、safetensors 0.7.0、Pillow 12.1.0；绘图依赖 matplotlib（可选）。
+Transformers 5.3.0、NumPy 1.26.4、safetensors 0.7.0、Pillow 12.1.0；`--stage data` 默认示例图及绘图依赖 matplotlib（data 阶段可用 `--image` 指定自有图片替代，绘图缺失时仅告警）。
 从当前 PaddleFormers checkout 导入模型；实际依赖版本、GPU、代码和资源哈希写入每次运行的 `run.json`。
 
 ## 获取权重（AIStudio 分片）
