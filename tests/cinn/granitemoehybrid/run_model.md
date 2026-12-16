@@ -14,7 +14,7 @@ This directory mirrors PR #4766 (`feat/add-granite-model`, baseline commit `92b1
 - Model space: https://aistudio.baidu.com/modelsdetail/56808/space
 - Repo ID: `PaddleCFD/Granite-4.0-350M-Base-CINN`
 - Git repository: https://git.aistudio.baidu.com/PaddleCFD/Granite-4.0-350M-Base-CINN.git
-- Pinned revision: `509c1f4651dc8a7eab6514f3881c56dcf889d6aa`
+- Pinned revision: `53cb82d909e8b73e7d2bdee2455222f013df3b8f`
 - Checkpoint: `checkpoint/model_state.pdparams`
 - Prepared GSM8K data: `datasets/gsm8k/` (`train_ids.npy`, `infer_ids.npy`, `infer_labels.npy`, `dataset_info.json`)
 - Size: 1820586544 bytes
@@ -31,7 +31,7 @@ GIT_LFS_SKIP_SMUDGE=1 git clone \
     "$ASSETS_DIR/granite4-cinn-assets"
 
 GIT_LFS_SKIP_SMUDGE=1 git -C "$ASSETS_DIR/granite4-cinn-assets" \
-    checkout --detach 509c1f4651dc8a7eab6514f3881c56dcf889d6aa
+    checkout --detach 53cb82d909e8b73e7d2bdee2455222f013df3b8f
 
 git -C "$ASSETS_DIR/granite4-cinn-assets" lfs pull
 
