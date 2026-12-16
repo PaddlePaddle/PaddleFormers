@@ -9,23 +9,89 @@ This directory mirrors PR #4766 (`feat/add-granite-model`, baseline commit `92b1
 - Data: GSM8K main at commit `3101c7d5072418e28b9008a6636bde82a006892c`; 7473 training examples are formatted as `Question: ...\nAnswer: ...\n\n` with EOS and concatenated in file order (`shuffle=False`) into a 1,220,303-token stream. Step `s`, row `r` reads `train_ids[((s-1)*batch+r)*128:+128]`; 1000 steps use 256,000 tokens and need no wrap-around. Inference uses the first two GSM8K test examples truncated/padded to `(2, 128)`.
 - Labels: explicit host-side next-token shift, `label[t] = input_ids[t+1]`, final position `-100` ignored by the unmodified `CriterionLayer`.
 
-Run `python tests/cinn/granitemoehybrid/prepare_assets.py` once to download the weights, build the FP32 checkpoint, tokenize GSM8K, and refresh `asset_manifest.json`. Weights, data, logs and caches stay outside Git.
+## AIStudio assets and data preparation
+
+- Model space: https://aistudio.baidu.com/modelsdetail/56808/space
+- Repo ID: `PaddleCFD/Granite-4.0-350M-Base-CINN`
+- Git repository: https://git.aistudio.baidu.com/PaddleCFD/Granite-4.0-350M-Base-CINN.git
+- Pinned revision: `fb3efd45c749e539819029bc58a485cdf45b537d`
+- Checkpoint: `checkpoint/model_state.pdparams`
+- Size: 1820586544 bytes
+- SHA256: `60ebf69bc20ba22328cc44efafe308d4b9a12e788433fc858c01a9167978b269`
+
+Run from the PaddleFormers repository root with Git LFS installed:
+
+```bash
+export ASSETS_DIR="$(cd .. && pwd)/assets"
+mkdir -p "$ASSETS_DIR"
+
+GIT_LFS_SKIP_SMUDGE=1 git clone \
+    https://git.aistudio.baidu.com/PaddleCFD/Granite-4.0-350M-Base-CINN.git \
+    "$ASSETS_DIR/granite4-cinn-assets"
+
+GIT_LFS_SKIP_SMUDGE=1 git -C "$ASSETS_DIR/granite4-cinn-assets" \
+    checkout --detach fb3efd45c749e539819029bc58a485cdf45b537d
+
+git -C "$ASSETS_DIR/granite4-cinn-assets" lfs pull
+
+export CHECKPOINT_DIR="$ASSETS_DIR/granite4-cinn-assets/checkpoint"
+export DATA_DIR="$ASSETS_DIR/datasets/gsm8k"
+
+python tests/cinn/granitemoehybrid/prepare_assets.py \
+    --assets-dir "$ASSETS_DIR" \
+    --checkpoint-dir "$CHECKPOINT_DIR"
+```
+
+The preparation script verifies the published checkpoint and tokenizer,
+prepares the pinned GSM8K data, and checks the resulting data against the
+committed asset manifest. It does not download or reconvert model weights
+when `--checkpoint-dir` is supplied, and does not overwrite the manifest.
+
+The original ModelScope conversion path remains available without
+`--checkpoint-dir`, but all resulting assets must match the frozen
+manifest before they can be used for the reported benchmark.
+
+### Published benchmark files
+
+- Instructions: `script/readme.md`
+- Training: `scripts/train_log/dy.log.txt`, `scripts/train_log/cinn.log.txt`
+- Inference: `scripts/infer_log/dy.log.txt`, `scripts/infer_log/cinn.log.txt`
+- Comparison: `scripts/infer_log/comparison.json`
+- Compilation evidence: `scripts/compile_logs/`
+- Environment: `environment.json`
+- File checksums: `SHA256SUMS.txt`
+
+The `.log.txt` files preserve the original log contents.
 
 ## Commands
 
-```bash
-# smoke (20 training steps, 5 warmup, 10 inference iterations)
-RUN_ID=smoke STAGE=smoke GPU_ID=0 bash tests/cinn/granitemoehybrid/run_model.sh
-RUN_ID=smoke STAGE=smoke GPU_ID=0 bash tests/cinn/granitemoehybrid/run_model_cinn.sh
-python tests/cinn/granitemoehybrid/compare_results.py experiments/cinn/smoke
+Use the checkpoint and data paths exported above.
+Use a fresh run ID to avoid overwriting existing results.
 
-# formal (1000 training steps, 50 warmup, 150 inference iterations)
-RUN_ID=formal GPU_ID=0 bash tests/cinn/granitemoehybrid/run_model.sh
-RUN_ID=formal GPU_ID=0 bash tests/cinn/granitemoehybrid/run_model_cinn.sh
-python tests/cinn/granitemoehybrid/compare_results.py experiments/cinn/formal --convergence
+```bash
+# Smoke
+export RUN_ID="smoke_$(date +%Y%m%d_%H%M%S)"
+export RESULTS_DIR="$(cd .. && pwd)/experiments/cinn/$RUN_ID"
+
+STAGE=smoke GPU_ID=0 bash tests/cinn/granitemoehybrid/run_model.sh
+STAGE=smoke GPU_ID=0 bash tests/cinn/granitemoehybrid/run_model_cinn.sh
+
+python tests/cinn/granitemoehybrid/compare_results.py "$RESULTS_DIR"
+
+# Formal
+export RUN_ID="formal_$(date +%Y%m%d_%H%M%S)"
+export RESULTS_DIR="$(cd .. && pwd)/experiments/cinn/$RUN_ID"
+
+GPU_ID=0 bash tests/cinn/granitemoehybrid/run_model.sh
+GPU_ID=0 bash tests/cinn/granitemoehybrid/run_model_cinn.sh
+
+python tests/cinn/granitemoehybrid/compare_results.py \
+    "$RESULTS_DIR" --convergence
 ```
 
-Independent entry points: `train.sh` and `infer.sh`, each with `MODE=dynamic|cinn`. `run_model.sh`/`run_model_cinn.sh` run both tasks. `CHECKPOINT_DIR`, `DATA_DIR`, `RESULTS_DIR`, `STEPS`, `WARMUP`, `INFER_WARMUP`, `ITERATIONS`, `GPU_ID`, `PYTHON_BIN` and `PROJECT_ROOT` are environment-configurable; no server-specific path is hard-coded.
+Independent training and inference entry points are `train.sh` and
+`infer.sh`, each accepting `MODE=dynamic|cinn`. Both modes must use
+the same checkpoint, data, precision, and benchmark configuration.
 
 ## Implementation
 
@@ -60,62 +126,3 @@ Independent entry points: `train.sh` and `infer.sh`, each with `MODE=dynamic|cin
 The host is shared, so SM clocks swing between 180 MHz idle and 2827 MHz under load; the 40-92 s CINN compile leaves the GPU idle and lowers clocks, and other tenant jobs appeared during the formal run. Seven formal repeats were recorded (`formal01`-`formal07`, see the delivery readme). Warm-clock medians are 39-43 ms/step and 13.2-13.4 ms/iteration for dynamic, 45-47 ms/step and 20.5-20.8 ms/iteration for CINN (0.89-0.92x training, 0.64x inference); no repeat shows a stable speedup. Rows where one mode ran at low clocks or under contention are listed but not used to claim speedup. Locking SM clocks requires root (`nvidia-smi -lgc`), which is unavailable here.
 
 CINN does not accelerate this model on the local RTX 5090; both training and inference are slower. The numbers are reported as measured without tuning for a positive speedup. Thresholds were frozen in `acceptance.json` before the formal run and were not relaxed afterwards.
-
-## AIStudio
-
-The delivery bundle is generated outside Git at `Granite4/cinn_delivery/` (`checkpoint/`, `script/readme.md`, `scripts/train_log/{dy,cinn}.log`, `scripts/infer_log/{dy,cinn}.log`, `scripts/infer_log/comparison.json`, plus loss curve, compile logs and environment). No real AIStudio model-space link exists yet for Granite 4 CINN; the bundle is marked pending upload and no link is fabricated.
-
-## AIStudio 复现资源
-
-- 模型空间：https://aistudio.baidu.com/modelsdetail/56808/space
-- Repo ID：`PaddleCFD/Granite-4.0-350M-Base-CINN`
-- Git 仓库：https://git.aistudio.baidu.com/PaddleCFD/Granite-4.0-350M-Base-CINN.git
-- 固定资源版本：`502dd7d6a8ecb4511f2d0c06941efe7423b0d1d7`
-- 初始权重：`checkpoint/model_state.pdparams`
-- 权重大小：1820586544 bytes
-- SHA256：`60ebf69bc20ba22328cc44efafe308d4b9a12e788433fc858c01a9167978b269`
-
-模型空间提供完整初始 Paddle 权重、模型配置、
-Tokenizer、训练推理使用说明、逐步 Loss、
-推理对比结果及 CINN 编译日志。
-
-### 权重下载
-
-在 PaddleFormers 仓库根目录执行：
-
-```bash
-GIT_LFS_SKIP_SMUDGE=1 git clone \
-    https://git.aistudio.baidu.com/PaddleCFD/Granite-4.0-350M-Base-CINN.git \
-    granite4-cinn-assets
-
-GIT_LFS_SKIP_SMUDGE=1 git -C granite4-cinn-assets checkout 502dd7d6a8ecb4511f2d0c06941efe7423b0d1d7
-
-git -C granite4-cinn-assets lfs pull
-
-(cd granite4-cinn-assets && sha256sum -c SHA256SUMS.txt)
-
-export CHECKPOINT_DIR="$(pwd)/granite4-cinn-assets/checkpoint"
-```
-
-按照本文已有的数据准备流程生成固定 GSM8K 输入，
-随后执行以下训练及推理命令：
-
-```bash
-MODE=dynamic bash tests/cinn/granitemoehybrid/train.sh
-MODE=cinn bash tests/cinn/granitemoehybrid/train.sh
-MODE=dynamic bash tests/cinn/granitemoehybrid/infer.sh
-MODE=cinn bash tests/cinn/granitemoehybrid/infer.sh
-```
-
-### AIStudio 日志目录
-
-- 使用说明：`script/readme.md`
-- 动态图训练：`scripts/train_log/dy.log.txt`
-- CINN 训练：`scripts/train_log/cinn.log.txt`
-- 动态图推理：`scripts/infer_log/dy.log.txt`
-- CINN 推理：`scripts/infer_log/cinn.log.txt`
-- 推理对比：`scripts/infer_log/comparison.json`
-- 编译日志：`scripts/compile_logs/`
-- 环境记录：`environment.json`
-
-日志文件仅调整上传后缀，原始日志内容保持不变。

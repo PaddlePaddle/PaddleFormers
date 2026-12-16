@@ -226,54 +226,55 @@ def prepare_dataset(data_dir, tokenizer_dir):
     return {"num_train_tokens": int(train_ids.size), "inference_ids_shape": list(infer_ids.shape)}
 
 
-def build_manifest(checkpoint_dir, data_dir):
-    files = {}
-    for name in sorted(p.name for p in checkpoint_dir.iterdir() if p.is_file()):
-        path = checkpoint_dir / name
-        files[name] = {"bytes": path.stat().st_size, "sha256": sha256_file(path)}
-    data_files = {}
-    for name in ["dataset_info.json", "infer_ids.npy", "infer_labels.npy", "train_ids.npy"]:
-        path = data_dir / name
-        data_files[name] = {"bytes": path.stat().st_size, "sha256": sha256_file(path)}
-    manifest = {
-        "model": {
-            "repo": MODEL_REPO,
-            "repo_url": f"https://www.modelscope.cn/models/{MODEL_REPO}",
-            "checkpoint_dir": os.path.relpath(checkpoint_dir, PROJECT),
-            "files": files,
-        },
-        "data": {
-            "dataset": "GSM8K main train/test, pinned commit",
-            "commit": GSM8K_COMMIT,
-            "data_dir": os.path.relpath(data_dir, PROJECT),
-            "files": data_files,
-        },
-    }
-    write_json(HERE / "asset_manifest.json", manifest)
-    print(f"MANIFEST {HERE / 'asset_manifest.json'}", flush=True)
+def verify_files(directory, files):
+    for name, expected in files.items():
+        path = directory / name
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing asset: {path}")
+        if path.stat().st_size != expected["bytes"]:
+            raise ValueError(f"Asset size mismatch: {path}")
+        if sha256_file(path) != expected["sha256"]:
+            raise ValueError(f"Asset SHA256 mismatch: {path}")
+    print(f"VERIFIED {directory}: {len(files)} files", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--assets-dir", type=Path, default=DEFAULT_ASSETS)
     parser.add_argument(
-        "--force-checkpoint", action="store_true", help="Reconvert even if the Paddle checkpoint exists"
+        "--checkpoint-dir",
+        type=Path,
+        help="Use an existing verified Paddle checkpoint without downloading or converting model weights",
+    )
+    parser.add_argument(
+        "--force-checkpoint",
+        action="store_true",
+        help="Reconvert even if the Paddle checkpoint exists",
     )
     args = parser.parse_args()
-    original_dir = args.assets_dir / "weights" / "original"
-    checkpoint_dir = args.assets_dir / "weights" / "initial"
+
+    manifest = read_json(HERE / "asset_manifest.json")
     data_dir = args.assets_dir / "datasets" / "gsm8k"
 
-    download_model(original_dir)
-    if args.force_checkpoint or not (checkpoint_dir / "model_state.pdparams").is_file():
-        convert_checkpoint(original_dir, checkpoint_dir)
-    for name in TOKENIZER_FILES:
-        source = original_dir / name
-        target = checkpoint_dir / name
-        if not target.is_file() or sha256_file(source) != sha256_file(target):
-            target.write_bytes(source.read_bytes())
+    if args.checkpoint_dir is not None:
+        if args.force_checkpoint:
+            parser.error("--checkpoint-dir and --force-checkpoint are mutually exclusive")
+        checkpoint_dir = args.checkpoint_dir.resolve()
+    else:
+        original_dir = args.assets_dir / "weights" / "original"
+        checkpoint_dir = args.assets_dir / "weights" / "initial"
+        download_model(original_dir)
+        if args.force_checkpoint or not (checkpoint_dir / "model_state.pdparams").is_file():
+            convert_checkpoint(original_dir, checkpoint_dir)
+        for name in TOKENIZER_FILES:
+            source = original_dir / name
+            target = checkpoint_dir / name
+            if not target.is_file() or sha256_file(source) != sha256_file(target):
+                target.write_bytes(source.read_bytes())
+
+    verify_files(checkpoint_dir, manifest["model"]["files"])
     info = prepare_dataset(data_dir, checkpoint_dir)
-    build_manifest(checkpoint_dir, data_dir)
+    verify_files(data_dir, manifest["data"]["files"])
     print(json.dumps(info), flush=True)
 
 
