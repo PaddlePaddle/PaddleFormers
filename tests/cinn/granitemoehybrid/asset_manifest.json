@@ -73,7 +73,7 @@
     "repo_id": "PaddleCFD/Granite-4.0-350M-Base-CINN",
     "space_url": "https://aistudio.baidu.com/modelsdetail/56808/space",
     "git_url": "https://git.aistudio.baidu.com/PaddleCFD/Granite-4.0-350M-Base-CINN.git",
-    "revision": "fb3efd45c749e539819029bc58a485cdf45b537d",
+    "revision": "509c1f4651dc8a7eab6514f3881c56dcf889d6aa",
     "checkpoint_path": "checkpoint/model_state.pdparams",
     "size_bytes": 1820586544,
     "sha256": "60ebf69bc20ba22328cc44efafe308d4b9a12e788433fc858c01a9167978b269"
