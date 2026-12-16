@@ -16,10 +16,13 @@
 
 from __future__ import annotations
 
-import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 
 from benchmark_utils import diff_stats, read_latencies, read_losses, speedup, tail_stats
 
