@@ -59,6 +59,7 @@ PROCESSOR_MAPPING_NAMES = OrderedDict(
         ("paddleocr_vl", "PaddleOCRVLProcessor"),
         ("ernie4_5_moe_vl", "Ernie4_5_VLProcessor"),
         ("gemma3", "Gemma3Processor"),
+        ("ovis2", "Ovis2Processor"),
         ("llama4", "Llama4Processor"),
         ("shieldgemma2", "ShieldGemma2Processor"),
         ("glm4v_moe", "Glm4vProcessor"),
@@ -68,6 +69,7 @@ PROCESSOR_MAPPING_NAMES = OrderedDict(
         ("llava", "LlavaProcessor"),
         ("fast_vlm", "LlavaProcessor"),
         ("lfm2_vl", "Lfm2VlProcessor"),
+        ("internvl_chat", "InternVLProcessor"),
     ]
 )
 
