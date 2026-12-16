@@ -1,7 +1,7 @@
 # TeleChat 文本 CINN 训推测试
 
 模型实现与测试入口同属 [PR #4768](https://github.com/PaddlePaddle/PaddleFormers/pull/4768)，
-人工验收基线为 `ec6cae4`。本目录只做 TeleChat 纯文本 CausalLM 的固定子集训推对比，
+人工验收基线为 `ec6cae4`，CINN 复现入口自 `10c50cf` 起提供。本目录只做 TeleChat 纯文本 CausalLM 的固定子集训推对比，
 不引入视觉、多模态或生成依赖。
 
 ## 固定配置
@@ -288,5 +288,7 @@ P95 15.181、标准差 0.302，分段中位 14.33–14.51 ms 平稳。两种模�
 （不代表任务泛化）。CINN 训练与推理原始日志各 1 次
 `Compiling subgraph with CINN backend`，动态图两份日志均为 0 次。
 
-完整数值见正式结果目录 `cinn_results_full_graph/formal_20261214_230334/comparison.json`，
-待上传材料在 `cinn_delivery_full_graph/`；本轮未登录或上传 AIStudio。
+完整数值见正式结果目录 `cinn_results_full_graph/formal_20261214_230334/comparison.json`。
+权重、固定输入与日志已发布到 AIStudio 模型空间 `PaddleCFD/TeleChat-1B-CINN`
+（https://git.aistudio.baidu.com/PaddleCFD/TeleChat-1B-CINN.git，
+模型页面 https://aistudio.baidu.com/modelsdetail/56812/intro）。
