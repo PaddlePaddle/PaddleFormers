@@ -1,0 +1,70 @@
+{
+  "model": {
+    "config.json": {
+      "bytes": 791,
+      "sha256": "37c32357a5d95c69c7cf6ec539ba2b4fd5d757a9fb81f11aed3d7bc8f77906cf"
+    },
+    "generation_config.json": {
+      "bytes": 132,
+      "sha256": "aa623d87d755778cf432a1a64dcc436c27010924ea7cca4abe3b0b6ef4ccca2c"
+    },
+    "model-00001-of-00008.safetensors": {
+      "bytes": 1969362072,
+      "sha256": "6d77eaf477d0f7181418d9133561c22355c0e46b8c90f2660eb255cf47b18a4a"
+    },
+    "model-00002-of-00008.safetensors": {
+      "bytes": 1933828880,
+      "sha256": "525d587c91aebda2e911a4ed404af345786a7c511652c8ef57b3a23e63b6abe5"
+    },
+    "model-00003-of-00008.safetensors": {
+      "bytes": 1933828912,
+      "sha256": "e9f30980d079e85eaa15119ede43612b2ca50094793c8036ad21ef1de327c9d2"
+    },
+    "model-00004-of-00008.safetensors": {
+      "bytes": 1990443400,
+      "sha256": "738d21b4b1485448ae7e088258cb5f0e9fa09c2bc2132d50ed1fb3d918755675"
+    },
+    "model-00005-of-00008.safetensors": {
+      "bytes": 1990443760,
+      "sha256": "f1185db0ff5f3f534960aa88863b116afbf6641ef6909ca4ca11d062e93dad95"
+    },
+    "model-00006-of-00008.safetensors": {
+      "bytes": 1990443768,
+      "sha256": "93a94299f9eb30d73099a0ebf88b01eece48477b8f81d849ebcf3101a32871ae"
+    },
+    "model-00007-of-00008.safetensors": {
+      "bytes": 1990452040,
+      "sha256": "475d47a9373aab676aab0389c08b015f1f5eea55d7394155ff198e1d78e92fe8"
+    },
+    "model-00008-of-00008.safetensors": {
+      "bytes": 845152384,
+      "sha256": "b8343e5fb26a257203bd2957b40f0fe09553bfec5f2c955b1d418fc901108aa7"
+    },
+    "model.safetensors.index.json": {
+      "bytes": 37116,
+      "sha256": "cf10eec9c98e082271ff390afa40d86de13fab860db937ffb2b93507362e2fd2"
+    },
+    "special_tokens_map.json": {
+      "bytes": 95,
+      "sha256": "833c7a70faf348f64bc7e62aa070b575205b5acc47201e109ec37a3516e0eba8"
+    },
+    "tokenizer.model": {
+      "bytes": 1658691,
+      "sha256": "aab622d98c98677a1a51f969e25765154487bf3e85c7819db105db2fcacba83f"
+    },
+    "tokenizer_config.json": {
+      "bytes": 343,
+      "sha256": "f447aaf3b5e4868df7eef513b7a638c5684cfabf2922b6eda7c9cbd01805638f"
+    }
+  },
+  "data": {
+    "data/train.jsonl": {
+      "bytes": 2301,
+      "sha256": "f024b6da471deefb32645f402665c60856f9155721c11da0aee75ad254b6e82e"
+    },
+    "data/inference.json": {
+      "bytes": 433,
+      "sha256": "778b2b8ce2cebe5f0d19ccff6a36c7c4a8a48efb3cac4c5235285123556599f1"
+    }
+  }
+}

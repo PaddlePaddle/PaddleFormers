@@ -1,0 +1,44 @@
+{
+  "passed": true,
+  "checks": {
+    "logits": true,
+    "gradients": true,
+    "losses": true,
+    "cinn_compilation_observed": true,
+    "dynamic_not_compiled": true
+  },
+  "errors": {
+    "logits": {
+      "max_abs_diff": 1.3113021850585938e-05,
+      "mean_abs_diff": 1.9075971699547556e-06
+    },
+    "gradients": {
+      "max_abs_diff": 1.080334186553955e-06,
+      "mean_abs_diff": 1.456858870729711e-09
+    },
+    "losses": {
+      "max_abs_diff": 9.5367431640625e-07,
+      "mean_abs_diff": 2.382323145866394e-08
+    }
+  },
+  "scope": "Mistral-7B-Instruct-v0.3 width with 32 -> 2 layers, random initialization, synthetic tokens",
+  "rtol": 0.0001,
+  "atol": 1e-05,
+  "identity": {
+    "initial_checkpoint_sha256": "9ae6c0d67d2f13a2ad207923f620ab1543cc5d43b7485a4a3052db5ad5c1e935",
+    "config_sha256": "f2c3305dc7b2ea6ec6c2b36b588c018fb44983af8874ec38208c16557f46740f",
+    "input_sha256": "f8a360cb91dfb323f90d44179c3c5f54ec5bf24e829c8a0cd3f52d82c83e4801",
+    "entry_sha256": "a409777b503a2f4e5fc83adb78bcd22b0953107523edd2ab3e91064c9a5ecae7",
+    "model_sha256": "8e3dc1b4b258776adad9017913d430eed935ab774538b47237324d211778e484"
+  },
+  "performance": {
+    "dynamic": {
+      "inference_ms": 9.804135328158736,
+      "training_samples_per_second": 25.335987472249826
+    },
+    "cinn": {
+      "inference_ms": 12.000228681912025,
+      "training_samples_per_second": 24.23213020570367
+    }
+  }
+}
