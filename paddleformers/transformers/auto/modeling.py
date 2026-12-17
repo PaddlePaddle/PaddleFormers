@@ -96,6 +96,7 @@ MAPPING_NAMES = OrderedDict(
         ("SeedOss", "seed_oss"),
         ("Cohere", "cohere"),
         ("Granite", "granite"),
+        ("GraniteMoeHybrid", "granitemoehybrid"),
         ("Phi3", "phi3"),
         ("Phi4MM", "phi4_multimodal"),
         ("Phi4Multimodal", "phi4_multimodal"),

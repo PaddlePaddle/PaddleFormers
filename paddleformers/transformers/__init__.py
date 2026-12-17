@@ -227,6 +227,14 @@ import_structure = {
         "MiniCPM3Model",
         "MiniCPM3PreTrainedModel",
     ],
+    "granitemoehybrid.configuration": ["GraniteMoeHybridConfig"],
+    "granitemoehybrid.modeling": [
+        "GraniteMoeHybridDecoderLayer",
+        "GraniteMoeHybridModel",
+        "GraniteMoeHybridPretrainedModel",
+        "GraniteMoeHybridForCausalLM",
+        "GraniteMoeHybridForCausalLMPipe",
+    ],
     "granite.configuration": ["GraniteConfig"],
     "granite.modeling": [
         "GraniteDecoderLayer",
@@ -489,6 +497,7 @@ import_structure = {
     "glm_moe_dsa.configuration": ["GlmMoeDsaConfig"],
     "glm_moe_dsa": ["GlmMoeDsaForCausalLMPipe", "GlmMoeDsaForCausalLM"],
     "granite": [],
+    "granitemoehybrid": [],
     "minimax_m2.configuration": ["MiniMaxM2Config"],
     "minimax_m2": ["MiniMaxM2ForCausalLMPipe", "MiniMaxM2ForCausalLM"],
     "minicpm.configuration": ["MiniCPMConfig"],
@@ -701,6 +710,7 @@ if TYPE_CHECKING:
     from .glm_ocr import *
     from .gpt_oss import *
     from .granite import *
+    from .granitemoehybrid import *
     from .hunyuan import *
     from .intern import *
     from .intern_lm2 import InternLM2Tokenizer

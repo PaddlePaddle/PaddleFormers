@@ -22,7 +22,11 @@ from unittest.mock import patch
 from paddleformers.trainer import TrainingArguments
 from paddleformers.trainer.argparser import PdArgumentParser
 from paddleformers.trainer.utils.doc import add_start_docstrings
-from paddleformers.transformers.configuration_utils import llmmetaclass
+from paddleformers.transformers.configuration_utils import (
+    LlmMetaConfig,
+    PretrainedConfig,
+    llmmetaclass,
+)
 
 
 @dataclass
@@ -182,3 +186,86 @@ class ArgparserTest(unittest.TestCase):
             if key not in ["min_learning_rate", "max_steps", "log_on_each_node"]:
                 self.assertEqual(model_args.get(key), value)
         os.remove(tmpfile_path)
+
+    def _parse_cmd(self, *cmd_args):
+        with patch("sys.argv", [ArgparserTest.script_name, *cmd_args]):
+            return parse_args()[0]
+
+    def _parse_config_file(self, suffix, content):
+        with tempfile.NamedTemporaryFile(mode="w", suffix=suffix, delete=False) as tmpfile:
+            tmpfile.write(content)
+            tmpfile_path = tmpfile.name
+        try:
+            parser = PdArgumentParser((PreTrainingArguments,))
+            with patch("sys.argv", [ArgparserTest.script_name, tmpfile_path]):
+                if suffix == ".yaml":
+                    return parser.parse_yaml_file_and_cmd_lines()[0]
+                return parser.parse_json_file_and_cmd_lines()[0]
+        finally:
+            os.remove(tmpfile_path)
+
+    _base_args = ("--output_dir", "./tmp", "--amp_master_grad", "False")
+    _base_config = {"output_dir": "./tmp", "amp_master_grad": False}
+
+    def test_position_embedding_type_not_specified(self):
+        model_args = self._parse_cmd(*self._base_args)
+        self.assertIsNone(model_args.position_embedding_type)
+
+        config = PretrainedConfig()
+        LlmMetaConfig.set_llm_config(config, model_args)
+        self.assertEqual(config.position_embedding_type, "rope")
+
+    def test_position_embedding_type_explicit_rope(self):
+        model_args = self._parse_cmd(*self._base_args, "--position_embedding_type", "rope")
+        self.assertEqual(model_args.position_embedding_type, "rope")
+
+        config = PretrainedConfig()
+        config.position_embedding_type = None
+        LlmMetaConfig.set_llm_config(config, model_args)
+        self.assertEqual(config.position_embedding_type, "rope")
+
+    def test_position_embedding_type_explicit_disable(self):
+        model_args = self._parse_cmd(*self._base_args, "--position_embedding_type", "none")
+        self.assertEqual(model_args.position_embedding_type, "none")
+
+        config = PretrainedConfig()
+        LlmMetaConfig.set_llm_config(config, model_args)
+        self.assertIsNone(config.position_embedding_type)
+
+    def test_position_embedding_type_yaml_null_is_not_specified(self):
+        config_dict = {**self._base_config, "position_embedding_type": None}
+        import yaml
+
+        model_args = self._parse_config_file(".yaml", yaml.safe_dump(config_dict))
+        # The YAML reader stringifies null, so it reaches the merge as "None".
+        self.assertEqual(model_args.position_embedding_type, "None")
+
+        config = PretrainedConfig()
+        config.position_embedding_type = None
+        LlmMetaConfig.set_llm_config(config, model_args)
+        self.assertIsNone(config.position_embedding_type)
+
+    def test_position_embedding_type_yaml_none_disables(self):
+        import yaml
+
+        model_args = self._parse_config_file(
+            ".yaml", yaml.safe_dump({**self._base_config, "position_embedding_type": "none"})
+        )
+        self.assertEqual(model_args.position_embedding_type, "none")
+
+        config = PretrainedConfig()
+        LlmMetaConfig.set_llm_config(config, model_args)
+        self.assertIsNone(config.position_embedding_type)
+
+    def test_position_embedding_type_serialization_roundtrip(self):
+        cases = [
+            (self._parse_cmd(*self._base_args, "--position_embedding_type", "none"), None),
+            (self._parse_cmd(*self._base_args), "rope"),
+        ]
+        for model_args, expected in cases:
+            with self.subTest(position_embedding_type=model_args.position_embedding_type):
+                config_dict = {**self._base_config, "position_embedding_type": model_args.position_embedding_type}
+                reparsed = self._parse_config_file(".json", json.dumps(config_dict))
+                config = PretrainedConfig()
+                LlmMetaConfig.set_llm_config(config, reparsed)
+                self.assertEqual(config.position_embedding_type, expected)

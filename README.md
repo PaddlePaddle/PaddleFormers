@@ -55,7 +55,7 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
   <tbody>
     <!-- LLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="26" style="vertical-align: top;">LLM</td>
+      <td rowspan="27" style="vertical-align: top;">LLM</td>
       <td>DeepSeekv3</td>
       <td>deepseek-ai/DeepSeek-V3-Base、deepseek-ai/DeepSeek-V3、deepseek-ai/DeepSeek-V3-0324</td>
       <td>deepseek3</td>
@@ -113,6 +113,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     <tr>
       <td>Granite</td>
       <td>ibm-granite/granite-3.2-2b-base、ibm-granite/granite-3.2-2b-instruct、ibm-granite/granite-3.2-8b-base、ibm-granite/granite-3.2-8b-instruct</td>
+      <td>granite</td>
+    </tr>
+    <tr>
+      <td>Granite 4</td>
+      <td>ibm-granite/granite-4.0-350m-base（granitemoehybrid，attention-only 代码适配）</td>
       <td>granite</td>
     </tr>
     <tr>
