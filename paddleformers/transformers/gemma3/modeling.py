@@ -87,9 +87,11 @@ def _use_high_precision_cublas_for_fp32(tensor: paddle.Tensor) -> None:
     # backbone and backward pass as well as for the vision tower.
     from paddle.base import core
 
-    if core.get_cublas_switch():
+    # Paddle 3.5 removed these switch APIs; skip the optional precision switch
+    # when they are unavailable because FP32 GEMM precision is already correct.
+    if getattr(core, "get_cublas_switch", None) is not None and core.get_cublas_switch():
         core.set_cublas_switch(False)
-    if core.get_cudnn_switch():
+    if getattr(core, "get_cudnn_switch", None) is not None and core.get_cudnn_switch():
         core.set_cudnn_switch(False)
 
 
