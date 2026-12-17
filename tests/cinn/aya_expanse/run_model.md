@@ -34,7 +34,31 @@ from aistudio_sdk.snapshot_download import snapshot_download
 snapshot_download(repo_id='sainalu/aya_expanse_originalwidth_fp16_2text', revision='master', local_dir='/path/to/aya_expanse_originalwidth_fp16_2text')
 ```
 
-Set `CHECKPOINT_DIR=/path/to/aya_expanse_originalwidth_fp16_2text`. The repository includes the matching configuration, tokenizer/processor, `checkpoint_manifest.json` and `upload_manifest.json`. The PR's `asset_manifest.json` pins the uploaded manifest and weight hashes; its verifier rejects missing or changed files. The preprocessed training/evaluation NPZ data remains a separate external input, specified below through the data/resource environment variables.
+Set `CHECKPOINT_DIR=/path/to/aya_expanse_originalwidth_fp16_2text`. The repository includes the matching configuration, tokenizer/processor, `checkpoint_manifest.json` and `upload_manifest.json`. The PR's `asset_manifest.json` pins the uploaded manifest and weight hashes; its verifier rejects missing or changed files.
+
+The preprocessed batches and their pinned source metadata are available in the
+same AI Studio repository under `data/causal-128-20261124-a/` and
+`metadata/8ecc5547085e9fe2fab9a7afcf4f68bd23af006b/`. Download them with the
+checkpoint or separately:
+
+```python
+from aistudio_sdk.snapshot_download import snapshot_download
+
+snapshot_download(
+    repo_id="sainalu/aya_expanse_originalwidth_fp16_2text",
+    revision="master",
+    allow_patterns=[
+        "data/causal-128-20261124-a/**",
+        "metadata/8ecc5547085e9fe2fab9a7afcf4f68bd23af006b/**",
+    ],
+    local_dir="/path/to/aya-expanse-assets",
+)
+```
+
+Set `CINN_RESOURCE_DIR=/path/to/aya-expanse-assets` (or the checkpoint
+repository root when both are downloaded together). The verifier checks the
+four training and four evaluation batches together with the pinned original
+config and index metadata.
 
 | Weight file | Bytes | SHA256 |
 |---|---:|---|
@@ -59,4 +83,4 @@ python tests/cinn/aya_expanse/compare_results.py /tmp/aya-expanse-dynamic-eval.j
 
 Inference writes the associated `.logits.npz` file and its checksum in the result JSON. Each record marks warmup steps, and `steady_mean_step_s` and `steady_samples_per_second` exclude them.
 
-The checkpoint, prepared batches and source config/index files listed in `asset_manifest.json` are required. Raw text sources referenced by batch manifests are optional provenance files and are checked against their recorded SHA256 when present.
+The checkpoint, prepared batches and source config/index files listed in `asset_manifest.json` are required. Raw text sources referenced by batch manifests are included under `data/causal-128-20261124-a/source/` and are checked against their recorded SHA256 values when present.
