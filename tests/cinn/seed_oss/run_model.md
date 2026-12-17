@@ -35,7 +35,27 @@ from aistudio_sdk.snapshot_download import snapshot_download
 snapshot_download(repo_id='sainalu/seed_oss_originalwidth_bf16_2text', revision='master', local_dir='/path/to/seed_oss_originalwidth_bf16_2text')
 ```
 
-Set `CHECKPOINT_DIR=/path/to/seed_oss_originalwidth_bf16_2text`. The repository includes the matching configuration, tokenizer/processor, `checkpoint_manifest.json` and `upload_manifest.json`. The PR's `asset_manifest.json` pins the uploaded manifest and weight hashes; its verifier rejects missing or changed files. The preprocessed training/evaluation NPZ data remains a separate external input, specified below through the data/resource environment variables.
+Set `CHECKPOINT_DIR=/path/to/seed_oss_originalwidth_bf16_2text`. The repository includes the matching configuration, tokenizer/processor, `checkpoint_manifest.json` and `upload_manifest.json`. The PR's `asset_manifest.json` pins the uploaded manifest and weight hashes; its verifier rejects missing or changed files.
+
+The preprocessed training and evaluation batches are available in the same AI
+Studio repository under `data/causal-128/train/` and
+`data/causal-128/eval/`. Download them with the checkpoint or separately:
+
+```python
+from aistudio_sdk.snapshot_download import snapshot_download
+
+snapshot_download(
+    repo_id="sainalu/seed_oss_originalwidth_bf16_2text",
+    revision="master",
+    allow_patterns=["data/causal-128/**"],
+    local_dir="/path/to/seed-oss-assets",
+)
+```
+
+Set `CINN_RESOURCE_DIR=/path/to/seed-oss-assets` (or the checkpoint repository
+root when both are downloaded together). The manifest pins the four training
+and four evaluation batches, and `verify_assets.py` checks them before
+execution.
 
 | Weight file | Bytes | SHA256 |
 |---|---:|---|

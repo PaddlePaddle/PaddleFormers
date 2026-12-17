@@ -475,6 +475,9 @@ class SeedOssModel(SeedOssPretrainedModel):
             padding_idx=config.pad_token_id,
         )
         self.padding_idx = config.pad_token_id
+        # CINN workaround: at TP=1, use a functional embedding and detach only
+        # padding rows so the static graph matches HuggingFace padding semantics
+        # without collecting padding-token gradients.
         self._detach_padding_embeds = config.tensor_model_parallel_size == 1
         self.layers = nn.LayerList(
             [SeedOssDecoderLayer(config, layer_idx) for layer_idx in range(config.num_hidden_layers)]
@@ -589,6 +592,8 @@ class SeedOssForCausalLM(SeedOssPretrainedModel):
         self.model = SeedOssModel(config)
         self.lm_head = GeneralLMHead(config)
         self.criterion = CriterionLayer(config)
+        # CINN workaround: bypass GeneralLMHead's traced path and compute the
+        # logits directly when no tensor-parallel or fused-head path is needed.
         self._plain_lm_head = (
             config.tensor_model_parallel_size == 1
             and not config.sequence_parallel
