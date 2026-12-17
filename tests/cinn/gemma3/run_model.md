@@ -123,7 +123,29 @@ from aistudio_sdk.snapshot_download import snapshot_download
 snapshot_download(repo_id='sainalu/gemma3_originalwidth_bf16_4text_2vision', revision='master', local_dir='/path/to/gemma3_originalwidth_bf16_4text_2vision')
 ```
 
-Set `CHECKPOINT_DIR=/path/to/gemma3_originalwidth_bf16_4text_2vision`. The repository includes the matching configuration, tokenizer/processor, `checkpoint_manifest.json` and `upload_manifest.json`. The PR's `asset_manifest.json` pins the uploaded manifest and weight hashes; its verifier rejects missing or changed files. The preprocessed training/evaluation NPZ data remains a separate external input, specified below through the data/resource environment variables.
+Set `CHECKPOINT_DIR=/path/to/gemma3_originalwidth_bf16_4text_2vision`. The repository includes the matching configuration, tokenizer/processor, `checkpoint_manifest.json` and `upload_manifest.json`. The PR's `asset_manifest.json` pins the uploaded manifest and weight hashes; its verifier rejects missing or changed files.
+
+The preprocessed multimodal batches are available in the same AI Studio
+repository under `data/processed/`. Download them with the checkpoint or
+separately:
+
+```python
+from aistudio_sdk.snapshot_download import snapshot_download
+
+snapshot_download(
+    repo_id="sainalu/gemma3_originalwidth_bf16_4text_2vision",
+    revision="master",
+    allow_patterns=["data/processed/**"],
+    local_dir="/path/to/gemma3-assets",
+)
+```
+
+Set `BATCHES_DIR=/path/to/gemma3-assets/data/processed` (or the checkpoint
+repository's `data/processed` directory when both are downloaded together).
+`fixed-train` and `fixed-eval` are required for the default verification;
+`mini` and `long-train-100` back the optional smoke and long-run commands
+above. `verify_assets.py` checks the manifests and batch hashes before
+execution.
 
 | Weight file | Bytes | SHA256 |
 |---|---:|---|
