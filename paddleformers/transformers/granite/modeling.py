@@ -565,13 +565,29 @@ class GraniteModel(GranitePretrainedModel):
         )
 
 
+class GraniteLMHead(GeneralLMHead):
+    def __init__(self, config):
+        super().__init__(config)
+        self._direct_matmul = (
+            config.tensor_model_parallel_size == 1
+            and not config.sequence_parallel
+            and not config.get("use_fused_head_and_loss_fn", False)
+        )
+
+    def forward(self, hidden_states, tensor_parallel_output=None):
+        if self._direct_matmul:
+            logits = paddle.matmul(hidden_states, self.weight, transpose_y=True)
+            return logits + self.bias if self.bias is not None else logits
+        return super().forward(hidden_states, tensor_parallel_output)
+
+
 class GraniteForCausalLM(GranitePretrainedModel):
     _tied_weights_keys = ["lm_head.weight"]
 
     def __init__(self, config: GraniteConfig):
         super().__init__(config)
         self.model = GraniteModel(config)
-        self.lm_head = GeneralLMHead(config)
+        self.lm_head = GraniteLMHead(config)
         self.criterion = CriterionLayer(config)
         self.tie_weights()
 
@@ -603,7 +619,14 @@ class GraniteForCausalLM(GranitePretrainedModel):
             attn_mask_startend_row_indices=attn_mask_startend_row_indices,
         )
         hidden_states = outputs[0]
-        logits = self.lm_head(hidden_states) / self.config.logits_scaling
+        logits = self.lm_head(hidden_states)
+        if isinstance(logits, tuple):
+            hidden_states, weight, bias, transpose_y = logits
+            if bias is not None:
+                bias = bias / self.config.logits_scaling
+            logits = (hidden_states / self.config.logits_scaling, weight, bias, transpose_y)
+        else:
+            logits = logits / self.config.logits_scaling
 
         loss = None
         if labels is not None:
