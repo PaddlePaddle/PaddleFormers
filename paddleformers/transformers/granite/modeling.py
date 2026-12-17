@@ -111,7 +111,8 @@ class GraniteRotaryEmbedding(nn.Layer):
         inv_freq = 1.0 / (base ** (paddle.arange(0, dim, 2, dtype=paddle.int64).astype("float32").to(device) / dim))
         return inv_freq, 1.0
 
-    def _forward_impl(self, x: paddle.Tensor, position_ids: paddle.Tensor) -> Tuple[paddle.Tensor, paddle.Tensor]:
+    @dynamic_rope_update
+    def forward(self, x: paddle.Tensor, position_ids: paddle.Tensor) -> Tuple[paddle.Tensor, paddle.Tensor]:
         with paddle.amp.auto_cast(enable=False):
             inv_freq_expanded = self.inv_freq[None, :, None].astype("float32").expand([position_ids.shape[0], -1, 1])
             position_ids_expanded = position_ids[:, None, :].astype("float32")
@@ -120,17 +121,6 @@ class GraniteRotaryEmbedding(nn.Layer):
             cos = emb.cos() * self.attention_scaling
             sin = emb.sin() * self.attention_scaling
         return cos.astype(x.dtype), sin.astype(x.dtype)
-
-    @dynamic_rope_update
-    def _forward_with_dynamic_rope_update(
-        self, x: paddle.Tensor, position_ids: paddle.Tensor
-    ) -> Tuple[paddle.Tensor, paddle.Tensor]:
-        return self._forward_impl(x, position_ids)
-
-    def forward(self, x: paddle.Tensor, position_ids: paddle.Tensor) -> Tuple[paddle.Tensor, paddle.Tensor]:
-        if self.rope_type == "default":
-            return self._forward_impl(x, position_ids)
-        return self._forward_with_dynamic_rope_update(x, position_ids)
 
 
 class GraniteAttention(nn.Layer):
