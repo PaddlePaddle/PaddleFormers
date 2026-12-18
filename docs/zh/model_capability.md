@@ -25,6 +25,7 @@
 |Qwen2|✓|✓|✓|✓|✓|
 |Qwen3|✓|✓|✓|✓|✓|
 |Qwen3-Next|✓|✓|✓|✓|✓|
+|TeleChat|✓|✓|✓|x|x|
 |DeepSeek-OCR-2|x|✓|✓|x|x|
 |FastVLM|x|✓|x|x|x|
 |LFM2-VL|x|✓|✓|x|x|
@@ -68,6 +69,7 @@
 |Qwen2|✓|✓|x|x|✓|✓|
 |Qwen3|✓|✓|✓|✓|✓|✓|
 |Qwen3-Next|✓|✓|✓|x|✓|✓|
+|TeleChat|✓|✓|-|x|x|x|
 |DeepSeek-OCR-2|x|x|-|x|x|x|
 |FastVLM|✓|x|-|x|x|x|
 |LFM2-VL|x|x|-|x|x|x|
