@@ -224,6 +224,14 @@ class Gemma3ModelTest(unittest.TestCase):
 
         set_cublas_switch.assert_called_once_with(False)
 
+    def test_fp32_gpu_skips_missing_tf32_switches(self):
+        fake_tensor = SimpleNamespace(
+            dtype=paddle.float32,
+            place=SimpleNamespace(is_gpu_place=lambda: True),
+        )
+        with mock.patch("paddle.base.core", SimpleNamespace()):
+            _use_high_precision_cublas_for_fp32(fake_tensor)
+
     def test_image_token_mismatch_raises(self):
         config = self.model_tester.get_config()
         model = Gemma3ForConditionalGeneration(config)
