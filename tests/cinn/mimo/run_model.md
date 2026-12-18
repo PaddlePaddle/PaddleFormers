@@ -6,27 +6,17 @@
 ## 权重与环境
 
 在仓库根目录运行，使用支持 CINN 的 Paddle GPU 版本，安装仓库依赖。
-完整官方权重已托管在 [AI Studio 模型库](https://aistudio.baidu.com/modelsdetail/51099)
-（`ModelHunter/MiMo-7B-Base`），包含全部四个 safetensors 分片、索引、配置及分词器。
+完整官方权重包已上传至 [AI Studio 模型库配套资源](https://aistudio.baidu.com/modelsdetail/56663)，
+包含全部四个 safetensors 分片、索引、配置、分词器、来源记录和逐文件 SHA256 清单。
 配套代码、固定测试输入和 GPU 参考结果见 [AI Studio 项目](https://aistudio.baidu.com/projectdetail/10658926)。
 
-使用 AI Studio SDK 下载，不需要下载或运行原模型库中的组网代码：
+从 AI Studio 公开资源地址下载并校验，不需要账号令牌或原模型库的组网代码：
 
 ```bash
-python -m pip install aistudio-sdk
-python - <<'PY'
-from aistudio_sdk.snapshot_download import snapshot_download
-
-snapshot_download(
-    repo_id="ModelHunter/MiMo-7B-Base",
-    revision="master",
-    local_dir="models/MiMo-7B-Base",
-    allow_patterns=[
-        "config.json", "generation_config.json", "model*.safetensors", "model.safetensors.index.json",
-        "merges.txt", "tokenizer.json", "tokenizer_config.json", "vocab.json",
-    ],
-)
-PY
+curl --noproxy '*' -fL -C - -o mimo_official_weights.zip \
+  'https://ai-studio-online.bj.bcebos.com/66b5c5e5b0f44d46aa9e0708ee005d629a8f45aedaa34cecbdb7e2f72be47693'
+echo '39053e63992540cc02ff2b52a0b3232e249717f91bbbbc792aded55509c217bf  mimo_official_weights.zip' | sha256sum -c -
+unzip mimo_official_weights.zip -d models/MiMo-7B-Base
 export MODEL_DIR="$PWD/models/MiMo-7B-Base"
 export WEIGHTS_SHA256="$PWD/tests/cinn/mimo/weights.sha256"
 (cd "$MODEL_DIR" && sha256sum -c "$WEIGHTS_SHA256")
@@ -53,6 +43,9 @@ python tests/cinn/mimo/lora_training.py --source "$MODEL_DIR" --dtype float32 --
 python tests/cinn/mimo/lora_training.py --source "$MODEL_DIR" --dtype float32 --mode cinn --steps 1000 --output "$RESULT_DIR/training"
 python tests/cinn/mimo/compare_lora_results.py "$RESULT_DIR/training" --output "$RESULT_DIR/training/comparison.json"
 ```
+
+共享显卡上可给训练、推理命令增加 `--load-via-cpu`，使用仓库原生接口在主机内存暂存待加载权重，降低加载时的显存峰值。
+加载后所有模型参数、训练和推理均在 GPU 上；动态与 CINN 对照应使用相同的加载选项，加载时间不计入性能测试。
 
 CINN 使用 `backend="CINN", full_graph=True`。推理计时不包含首次编译；
 训练计时不包含前5步预热，两个进程都从相同完整基座、相同随机种子初始化适配器。

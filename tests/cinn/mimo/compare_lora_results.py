@@ -43,6 +43,7 @@ def compare(root):
         "steps",
         "warmup",
         "gpu_load_strategy",
+        "checkpoint_staging",
         "cpu_offload",
         "compiler_environment",
         "seed",

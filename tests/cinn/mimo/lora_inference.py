@@ -24,6 +24,9 @@ parser = argparse.ArgumentParser(__doc__)
 parser.add_argument("--source", type=Path, required=True)
 parser.add_argument("--output", type=Path, required=True)
 parser.add_argument("--dtype", choices=["float32", "bfloat16"], default="bfloat16")
+parser.add_argument(
+    "--load-via-cpu", action="store_true", help="Stage checkpoint loading in host memory; compute stays on GPU"
+)
 args = parser.parse_args()
 if (args.output / "result.json").exists():
     parser.error("Results already exist; choose a new output directory")
@@ -46,15 +49,19 @@ config._attn_implementation = "eager"
 config.fuse_rms_norm = False
 config.use_cache = False
 model_class = AutoModelForCausalLM
-model = model_class.from_pretrained(
-    str(args.source),
-    config=config,
-    dtype=args.dtype,
-    load_via_cpu=False,
-    load_checkpoint_format="flex_checkpoint",
-    convert_from_hf=True,
-)
+with paddle.device_guard("cpu" if args.load_via_cpu else "gpu:0"):
+    model = model_class.from_pretrained(
+        str(args.source),
+        config=config,
+        dtype=args.dtype,
+        load_via_cpu=args.load_via_cpu,
+        load_checkpoint_format="flex_checkpoint",
+        convert_from_hf=True,
+    )
+if args.load_via_cpu:
+    model.to(device="gpu:0")
 model.eval()
+assert all(p.place.is_gpu_place() for p in model.parameters()), "All model parameters must remain on GPU"
 tokenizer = AutoTokenizer.from_pretrained(str(args.source))
 tokens = tokenizer(
     "Weather forecasting uses atmospheric observations and physical models to predict future weather. " * 32
@@ -78,6 +85,7 @@ report = dict(
     source=str(args.source),
     dtype=args.dtype,
     gpu_load_strategy="native",
+    checkpoint_staging="cpu" if args.load_via_cpu else "gpu",
     cpu_offload=False,
     seed=42,
     gpu=paddle.device.cuda.get_device_name(),

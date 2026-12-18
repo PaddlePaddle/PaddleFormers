@@ -29,6 +29,9 @@ parser.add_argument("--mode", choices=["dynamic", "cinn"], required=True)
 parser.add_argument("--steps", type=int, default=500)
 parser.add_argument("--length", type=int, default=64)
 parser.add_argument("--dtype", choices=["float32", "bfloat16"], default="float32")
+parser.add_argument(
+    "--load-via-cpu", action="store_true", help="Stage checkpoint loading in host memory; compute stays on GPU"
+)
 parser.add_argument("--diagnostics", action="store_true", default=True)
 args = parser.parse_args()
 if args.steps < 1 or args.length < 1:
@@ -65,7 +68,11 @@ labels = paddle.to_tensor([tokens[1:]])
 inputs = {"input_ids": ids}
 kwargs = dict(config=config, dtype=args.dtype)
 kwargs.update(load_checkpoint_format="flex_checkpoint", convert_from_hf=True)
-base = model_class.from_pretrained(str(args.source), load_via_cpu=False, **kwargs)
+with paddle.device_guard("cpu" if args.load_via_cpu else "gpu:0"):
+    base = model_class.from_pretrained(str(args.source), load_via_cpu=args.load_via_cpu, **kwargs)
+if args.load_via_cpu:
+    base.to(device="gpu:0")
+assert all(p.place.is_gpu_place() for p in base.parameters()), "All model parameters must remain on GPU"
 if getattr(config, "tie_word_embeddings", False):
     np.testing.assert_array_equal(base.lm_head.weight.numpy(), base.model.embed_tokens.weight.numpy())
 target_module = "model.layers.*.self_attn.qkv_proj"
@@ -88,6 +95,7 @@ metadata = dict(
     source=str(args.source),
     mode=args.mode,
     gpu_load_strategy="native",
+    checkpoint_staging="cpu" if args.load_via_cpu else "gpu",
     cpu_offload=False,
     seed=42,
     learning_rate=1e-05,
