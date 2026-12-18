@@ -6,27 +6,18 @@
 ## 权重与环境
 
 在仓库根目录运行，使用支持 CINN 的 Paddle GPU 版本，安装仓库依赖。
-完整官方权重已托管在 [AI Studio 模型库](https://aistudio.baidu.com/modelsdetail/51004)
-（`ModelHunter/MiniCPM-1B-sft-bf16`），与本测试使用的官方版本一致。
+完整官方权重包已上传至 [AI Studio 模型库配套资源](https://aistudio.baidu.com/modelsdetail/56662)，
+包含权重、配置、分词器、来源记录和逐文件 SHA256 清单。
 配套代码、固定测试输入和 GPU 参考结果见 [AI Studio 项目](https://aistudio.baidu.com/projectdetail/10658927)。
 
-使用 AI Studio SDK 下载权重、配置和分词器；不需要下载或运行原模型库中的组网代码：
+从 AI Studio 公开资源地址下载并校验，不需要账号令牌或原模型库的组网代码：
 
 ```bash
-python -m pip install aistudio-sdk torch
-python - <<'PY'
-from aistudio_sdk.snapshot_download import snapshot_download
-
-snapshot_download(
-    repo_id="ModelHunter/MiniCPM-1B-sft-bf16",
-    revision="master",
-    local_dir="models/MiniCPM-1B",
-    allow_patterns=[
-        "config.json", "generation_config.json", "pytorch_model.bin",
-        "special_tokens_map.json", "tokenizer.json", "tokenizer.model", "tokenizer_config.json",
-    ],
-)
-PY
+python -m pip install torch
+curl --noproxy '*' -fL -C - -o minicpm_official_weights.zip \
+  'https://ai-studio-online.bj.bcebos.com/9e8527a262814236875d01fd38386df7342a82d08d254cdf8e2b630a9feab258'
+echo 'dcca8500c63226057f19b9585089271a8b2748ed52e3a8583a01c69c70697b26  minicpm_official_weights.zip' | sha256sum -c -
+unzip minicpm_official_weights.zip -d models/MiniCPM-1B
 export MODEL_DIR="$PWD/models/MiniCPM-1B"
 export WEIGHTS_SHA256="$PWD/tests/cinn/minicpm/weights.sha256"
 (cd "$MODEL_DIR" && sha256sum -c "$WEIGHTS_SHA256")
@@ -34,6 +25,7 @@ export WEIGHTS_SHA256="$PWD/tests/cinn/minicpm/weights.sha256"
 
 权重保留官方 `pytorch_model.bin` 格式，由仓库原生 `origin` 加载接口读取；
 `torch` 仅供读取该格式，模型训练和推理使用 Paddle GPU。
+模型权重沿用上游 General Model License，详见包内上游 README；PaddleFormers 代码沿用 Apache-2.0。
 原始来源为 [openbmb/MiniCPM-1B-sft-bf16](https://huggingface.co/openbmb/MiniCPM-1B-sft-bf16/tree/85252935bfc9acb3ee93dcea4b793fb87a0b43e8)，
 已有完整权重时可直接将 `MODEL_DIR` 指向该目录，并运行同一份 SHA256 校验。
 AI Studio 下载服务不可用时，也可从该固定原始版本或对应的[魔搭镜像](https://modelscope.cn/models/openbmb/MiniCPM-1B-sft-bf16)获取并校验相同文件。
