@@ -1,0 +1,84 @@
+[
+  {
+    "kind": "weight",
+    "file": "config.json",
+    "bytes": 6326,
+    "sha256": "8a252be385dbef3abf1c58d028ea5116849a33dc7a1601c350c3ee28f202524c",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3-1B/media/config.json?ref=868c003baaa6af6dcd7976e6b9e30a503b4fd7ad"
+  },
+  {
+    "kind": "weight",
+    "file": "model.safetensors",
+    "bytes": 1876463472,
+    "sha256": "a8b67c54568417f3631723e6b3e120720eaa638e03e62dc25666c70e3ae3e484",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3-1B/media/model.safetensors?ref=868c003baaa6af6dcd7976e6b9e30a503b4fd7ad"
+  },
+  {
+    "kind": "weight",
+    "file": "generation_config.json",
+    "bytes": 69,
+    "sha256": "6491445090a6da66e04609497396c9d18942e1f0962664d481e8e03e8ae8479b",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3-1B/media/generation_config.json?ref=868c003baaa6af6dcd7976e6b9e30a503b4fd7ad"
+  },
+  {
+    "kind": "weight",
+    "file": "preprocessor_config.json",
+    "bytes": 287,
+    "sha256": "0658115064c561026539aeeead9ed3b1a8e0cc90967df8c142849199f955d2b4",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3-1B/media/preprocessor_config.json?ref=868c003baaa6af6dcd7976e6b9e30a503b4fd7ad"
+  },
+  {
+    "kind": "weight",
+    "file": "tokenizer.json",
+    "bytes": 7033297,
+    "sha256": "ff61d7c33ad80987e37bcbeeeae7457c8e77d14a43a954fcde7be656fc26d6a9",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3-1B/media/tokenizer.json?ref=868c003baaa6af6dcd7976e6b9e30a503b4fd7ad"
+  },
+  {
+    "kind": "weight",
+    "file": "tokenizer_config.json",
+    "bytes": 7330,
+    "sha256": "705d8fbba57dae6bff1e6a1d695ba116fbf27761a4e8373bb68f5d4f0d88f19d",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3-1B/media/tokenizer_config.json?ref=868c003baaa6af6dcd7976e6b9e30a503b4fd7ad"
+  },
+  {
+    "kind": "weight",
+    "file": "vocab.json",
+    "bytes": 3383407,
+    "sha256": "87a257b04b17642a0688c98cd1df89c398bda4fee532d6f88b38a659ecb4ac8d",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3-1B/media/vocab.json?ref=868c003baaa6af6dcd7976e6b9e30a503b4fd7ad"
+  },
+  {
+    "kind": "weight",
+    "file": "merges.txt",
+    "bytes": 1671853,
+    "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3-1B/media/merges.txt?ref=868c003baaa6af6dcd7976e6b9e30a503b4fd7ad"
+  },
+  {
+    "kind": "weight",
+    "file": "added_tokens.json",
+    "bytes": 790,
+    "sha256": "e66b6bc948dec3421f01a8986f31632cf8d556aaa89f7b39c183b3dd4b5b2c83",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3-1B/media/added_tokens.json?ref=868c003baaa6af6dcd7976e6b9e30a503b4fd7ad"
+  },
+  {
+    "kind": "weight",
+    "file": "special_tokens_map.json",
+    "bytes": 613,
+    "sha256": "76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/Saijiehou/InternVL3-1B/media/special_tokens_map.json?ref=868c003baaa6af6dcd7976e6b9e30a503b4fd7ad"
+  },
+  {
+    "kind": "asset",
+    "file": "data/images24.npz",
+    "bytes": 3613374,
+    "sha256": "37ada9317bb4676633e6e4da9df5cdfd9c66e882fbcb2192cf95c405ffb2e3d5"
+  },
+  {
+    "kind": "asset",
+    "file": "data/images_manifest.json",
+    "bytes": 1655,
+    "sha256": "784f3ae0ed49f00e284557d2a21a6b92829e6963ccc0d32df47cbc2b0a467267"
+  }
+]

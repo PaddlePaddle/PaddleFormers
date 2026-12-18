@@ -77,7 +77,16 @@ def get_lora_target_modules(model):
         ]
     elif model.config.model_type == "bloom":
         target_modules = [".*query_key_value.*", ".*dense.*", ".*dense_h_to_4h.*", ".*dense_4h_to_h.*"]
-    elif model.config.model_type in ["llama", "llama4_text", "llama4", "jamba", "olmo2", "cohere"]:
+    elif model.config.model_type in [
+        "llama",
+        "llama4_text",
+        "llama4",
+        "jamba",
+        "olmo2",
+        "cohere",
+        "internlm",
+        "smollm3",
+    ]:
         target_modules = [
             ".*q_proj.*",
             ".*v_proj.*",
@@ -224,9 +233,33 @@ def get_lora_target_modules(model):
             ".*v_proj.*",
             ".*o_proj.*",
             ".*gate.*",
+            ".*up_proj.*",
+            ".*down_proj.*",
             ".*w1.*",
             ".*w2.*",
             ".*w3.*",
+        ]
+    elif model.config.model_type == "ovis2":
+        target_modules = [
+            # Language model, including fused and unfused Qwen2 projections.
+            "model.language_model.*qkv_proj.*",
+            "model.language_model.*up_gate_proj.*",
+            "model.language_model.*q_proj.*",
+            "model.language_model.*k_proj.*",
+            "model.language_model.*v_proj.*",
+            "model.language_model.*o_proj.*",
+            "model.language_model.*gate_proj.*",
+            "model.language_model.*up_proj.*",
+            "model.language_model.*down_proj.*",
+            # Visual tokenizer; its embedding table is not a linear LoRA target.
+            "model.vision_tower.*attention.q_proj.*",
+            "model.vision_tower.*attention.k_proj.*",
+            "model.vision_tower.*attention.v_proj.*",
+            "model.vision_tower.*attention.out_proj.*",
+            "model.vision_tower.*ffn.gate_proj.*",
+            "model.vision_tower.*ffn.up_proj.*",
+            "model.vision_tower.*ffn.down_proj.*",
+            "model.vision_tower.head_linear",
         ]
     elif model.config.model_type == "qwen2_5_vl":
         target_modules = [
@@ -479,6 +512,22 @@ def get_lora_target_modules(model):
             "model.multi_modal_projector.*linear_1.*",
             "model.multi_modal_projector.*linear_2.*",
         ]
+    elif model.config.model_type == "internvl_chat":
+        target_modules = [
+            # Language Model (Qwen2 / Qwen3 with fused projections)
+            "language_model.*qkv_proj.*",
+            "language_model.*o_proj.*",
+            "language_model.*up_gate_proj.*",
+            "language_model.*down_proj.*",
+            # Vision Encoder (InternViT)
+            "vision_model.*attn.qkv.*",
+            "vision_model.*attn.proj",
+            "vision_model.*fc1.*",
+            "vision_model.*fc2.*",
+            # Projector
+            "mlp1.1",
+            "mlp1.3",
+        ]
     elif model.config.model_type == "paddleocr_vl":
         target_modules = [
             # Language Model
@@ -525,6 +574,15 @@ def get_lora_target_modules(model):
             ".*attn.out_proj.*",
             ".*mlp.fc1.*",
             ".*mlp.fc2.*",
+        ]
+    elif model.config.model_type == "telechat":
+        target_modules = [
+            ".*query.*",
+            ".*key_value.*",
+            ".*dense.*",
+            ".*gate_proj.*",
+            ".*up_proj.*",
+            ".*down_proj.*",
         ]
     elif model.config.model_type == "glm4v_moe":
         target_modules = [
@@ -595,6 +653,16 @@ def get_lora_target_modules(model):
             ".*w1.*",
             ".*w2.*",
             ".*w3.*",
+        ]
+    elif model.config.model_type == "deepseek_ocr2":
+        target_modules = [
+            "model.language_model.*self_attn.(q_proj|k_proj|v_proj|o_proj)",
+            "model.language_model.*mlp.*(gate_proj|up_proj|down_proj)",
+            "model.vision_tower.sam_encoder.*attn.(qkv|proj)",
+            "model.vision_tower.sam_encoder.*mlp.(lin1|lin2)",
+            "model.vision_tower.vision_encoder.*self_attn.(q_proj|k_proj|v_proj|o_proj|qkv_proj)",
+            "model.vision_tower.vision_encoder.*mlp.(gate_proj|up_proj|down_proj|up_gate_proj)",
+            "model.multi_modal_projector",
         ]
     else:
         raise ValueError(f"Unknown base_model_prefix: {model.config.model_type}.")
