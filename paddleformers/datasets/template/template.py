@@ -1523,3 +1523,18 @@ register_template(
     thought_words=("<|channel>thought\n", "\n<channel|>"),
     template_class=Llama2Template,
 )
+
+register_template(
+    name="moondream2",
+    # The released checkpoint was trained with the ``moondream/starmie-v1``
+    # tokenizer, whose prompt layout is
+    # ``<|md_reserved_0|>query<|md_reserved_1|>{question}<|md_reserved_2|>``
+    # (ids ``[1, 15381, 2, ..., 3]``). ``<|md_reserved_0|>`` doubles as the BOS
+    # of every conversation, so plain text samples keep it as well.
+    format_prefix=EmptyFormatter(slots=["<|md_reserved_0|>"]),
+    format_user=StringFormatter(slots=["query<|md_reserved_1|>{{content}}<|md_reserved_2|>"]),
+    format_assistant=StringFormatter(slots=["{{content}}"]),
+    format_system=StringFormatter(slots=["{{content}}"]),
+    format_observation=StringFormatter(slots=["query<|md_reserved_1|>{{content}}<|md_reserved_2|>"]),
+    mm_plugin=get_mm_plugin(name="moondream2", image_token="<image>"),
+)

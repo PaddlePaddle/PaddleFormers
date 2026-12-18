@@ -38,6 +38,7 @@
 |Ovis2|x|✓|✓|x|x|
 |InternVL3|x|✓|✓|x|x|
 |InternVL3.5|x|✓|✓|x|x|
+|Moondream2|x|✓|x|x|x|
 |Qwen2.5-VL|x|✓|✓|x|x|
 |Qwen3-VL|x|✓|✓|x|x|
 
@@ -82,6 +83,7 @@
 |Ovis2|x|x|-|x|x|x|
 |InternVL3|✓|x|-|x|✓|✓|
 |InternVL3.5|✓|x|x|x|✓|✓|
+|Moondream2|x|x|-|x|✓|✓|
 |Qwen2.5-VL|✓|x|-|x|✓|✓|
 |Qwen3-VL|x|x|✓|x|✓|✓|
 
