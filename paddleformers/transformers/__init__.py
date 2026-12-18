@@ -359,6 +359,14 @@ import_structure = {
     ],
     "llama4.multimodal": ["Llama4ForConditionalGeneration", "Llama4VisionEncoderLayer", "Llama4VisionModel"],
     "llama4.processor": ["Llama4Processor", "Llama4ProcessorKwargs"],
+    "mimo.configuration": ["MiMoConfig"],
+    "mimo.modeling": [
+        "MiMoModel",
+        "MiMoPretrainedModel",
+        "MiMoMTPLayer",
+        "MiMoForCausalLM",
+        "MiMoForCausalLMPipe",
+    ],
     "optimization": [
         "LinearDecayWithWarmup",
         "ConstScheduleWithWarmup",
@@ -717,7 +725,6 @@ if TYPE_CHECKING:
     from .auto.tokenizer import *
     from .auto.video_processing import *
     from .deepseek_ocr2 import *
-    from .diff_transformer import *
     from .cohere import *
     from .deepseek_v3 import *
     from .deepseek_v4 import *
@@ -745,6 +752,7 @@ if TYPE_CHECKING:
     from .kimi_k3 import *
     from .kimi_k25 import *
     from .llama import *
+    from .mimo import *
     from .telechat import *
     from .minicpm import *
     from .minicpm3 import *
