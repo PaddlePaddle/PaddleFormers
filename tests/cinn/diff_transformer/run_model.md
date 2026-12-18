@@ -38,6 +38,13 @@ PR #4210 没有可直接复用的官方预训练权重，因此使用 Tiny Shake
 - 配套文件：`checkpoint/config.json`、`checkpoint/manifest.json`、`checkpoint/train_info.json`、
   `tokenizer/tokenizer.json`、`asset_manifest.json`、`scripts/comparison/comparison.json`。
 
+其中 `checkpoint/*` 由 `prepare_assets.py` 从 AIStudio 固定版本下载并逐项校验；
+`tokenizer/tokenizer.json`、`tiny_shakespeare/train_ids.npy`、`val_ids.npy`、
+`inference_ids.npy` 由脚本按固定 seed 从语料确定性重建，`scripts/comparison/comparison.json`
+是正式实验输出而非输入。上述 AIStudio 仓库当前为公开仓库，默认无需访问令牌；
+若后续改为私有或遇到访问限流，可设置环境变量 `AISTUDIO_TOKEN`，脚本仅通过
+`Authorization: Bearer` 在请求中使用，不会把令牌写入仓库或日志。
+
 生成或校验资源（CPU，不占用 GPU）。默认行为是：按 `asset_manifest.json` 校验数据，
 从 AIStudio 固定版本下载 checkpoint，并校验字节数与 SHA256，任何下载失败或不一致
 都会立即报错停止：
@@ -157,6 +164,10 @@ CINN 任务目录还包含 `cinn_jit_kernel_evidence.json`，其计数直接来�
 | 推理 logits 平均绝对误差 | <= 1e-3 |
 | 推理 argmax 一致率 | >= 0.99 |
 
+同一套容限与固定配置已同步到本目录的 `acceptance.json`，与 `compare_results.py`
+中的 `TOLERANCES` 保持一致；修改阈值必须同时更新两处并重新运行
+`test_compare_results.py` 中的一致性测试。
+
 `compare_results.py` 同时检查训练/推理步数、数值有限性、非零梯度与参数更新、
 资源 SHA256、逐步输入哈希一致性、CINN 编译证据与 `cinn_runtime.jit_kernel` 日志证据。
 缺少任何必要结果都会失败。性能统计排除预热步、插桩步和编译冷启动，
@@ -172,6 +183,8 @@ CINN 模式固定设置 `FLAGS_print_ir=true`：编译期打印 IR 以产生真�
 放大敏感（lr=1e-3 时末 100 步 loss 平均差实测 1.135e-2，超出 1e-2 容限；
 两条曲线宏观一致但逐点分离），降低学习率可将放大约束在固定容限内。
 训练步数 1000、预热 50、全部容限与验收逻辑保持不变。
+注意：`asset_manifest.json` 中 `optimizer` 的 `lr=1e-3` 指 300 步验证 checkpoint
+的训练配置，与此处 1000 步正式对比使用的 `1e-4` 用途不同，并非前后矛盾。
 
 ## 已验证结果
 
