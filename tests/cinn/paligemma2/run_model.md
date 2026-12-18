@@ -17,7 +17,7 @@ CINN 补充 PR：https://github.com/PaddlePaddle/PaddleFormers/pull/5064
 | AIStudio 模型介绍 | https://aistudio.baidu.com/modelsdetail/56798/intro |
 | 模型仓库 Repo ID | `PaddleCFD/PaliGemma2-3B-PT-448-CINN` |
 | Git 仓库（LFS） | https://git.aistudio.baidu.com/PaddleCFD/PaliGemma2-3B-PT-448-CINN.git |
-| 权重固定 commit | `200f0e683d584fb87f42e794fe3e7aa678d86db4` |
+| 权重/数据固定 commit | `5962e67ff6f325529920788cde592bcdefbaf8f1` |
 | 模型迁移 PR | https://github.com/PaddlePaddle/PaddleFormers/pull/4770 |
 | CINN 参考 PR | https://github.com/PaddlePaddle/PaddleFormers/pull/4591 |
 | 上游模型卡 | https://ai.google.dev/gemma/docs/paligemma |
@@ -55,7 +55,7 @@ SOT 自动分图不等于所有算子进入一个静态大图：图像特征写�
 ## 环境
 
 单张 RTX 5090（32 GB），Python 3.12.16，Paddle 3.3.0（CUDA 12.9，cuDNN 9.9.0），
-Transformers 5.3.0、NumPy 1.26.4、safetensors 0.7.0、Pillow 12.1.0；`--stage data` 默认示例图及绘图依赖 matplotlib（data 阶段可用 `--image` 指定自有图片替代，绘图缺失时仅告警）。
+Transformers 5.3.0、NumPy 1.26.4、safetensors 0.7.0、Pillow 12.1.0；默认数据与权重均从 AIStudio 仓库下载校验，不依赖 matplotlib，仅 `--stage rebuild-data` 本地重建时需要 matplotlib 示例图（可用 `--image` 指定自有图片）。
 从当前 PaddleFormers checkout 导入模型；实际依赖版本、GPU、代码和资源哈希写入每次运行的 `run.json`。
 
 ## 获取权重（AIStudio 分片）
@@ -75,9 +75,9 @@ export PYTHON_BIN=python
 export CHECKPOINT_DIR=/path/to/paligemma2_reduced
 export DATA_DIR=/path/to/fixed-sample
 
-# 从固定 AIStudio commit 下载并校验；已存在且校验通过的权重会直接复用，不重复下载
+# 从固定 AIStudio commit 下载并校验权重与固定数据；已校验通过的资源会直接复用
 "$PYTHON_BIN" tests/cinn/paligemma2/prepare_assets.py --stage download \
-  --checkpoint-dir "$CHECKPOINT_DIR"
+  --checkpoint-dir "$CHECKPOINT_DIR" --data-dir "$DATA_DIR"
 ```
 
 手动等价流程（需要 `git` 与 `git-lfs`）：
@@ -107,17 +107,37 @@ sha256sum -c model_state.sha256
 
 ## 获取测试数据
 
+固定图文样本已随 AIStudio 仓库发布在 `datasets/paligemma2_fixed_sample/`，默认直接下载并逐文件
+SHA256 校验，不依赖现场重建：
+
+| 文件 | 字节数 | SHA256 |
+|---|---|---|
+| `grace_hopper.jpg` | 61,306 | `a8ca6d734765703b09728ab47fe59f473d93ae3967fc24c7c0288c3c7adb7130` |
+| `paligemma2_grace_hopper.json` | 788 | `e1c1740228c042a0735ad090df0a42bc477bde4ea6b62435daf513e00dd25b09` |
+| `paligemma2_grace_hopper.npz` | 2,443,084 | `06d22e26ee28655f4e6ca691e2916e45b4c8ae38ae516427fef91c972fed6c35` |
+
+脚本入口（推荐，自动下载并校验，已存在且校验通过的数据直接复用，幂等）：
+
 ```bash
+export DATA_COMMIT=5962e67ff6f325529920788cde592bcdefbaf8f1
 "$PYTHON_BIN" tests/cinn/paligemma2/prepare_assets.py --stage data \
-  --checkpoint-dir "$CHECKPOINT_DIR" --data-dir "$DATA_DIR"
+  --checkpoint-dir "$CHECKPOINT_DIR" --data-dir "$DATA_DIR" \
+  --aistudio-commit "$DATA_COMMIT"
 ```
 
+`--stage download` / `--stage all` 会同时下载并校验权重与数据，`--stage data` 只处理数据。
 固定单样本（batch=1）：matplotlib 自带示例图 `grace_hopper.jpg`（美国海军公开领域照片），
 prompt `caption en`，图注 "A portrait of a woman wearing a navy uniform and a headset."。
 经 PaliGemmaProcessor 展开 1024 个图像 token + BOS，监督 14 个图注 token（shifted next-token CE，
-图像与 prompt 位置 label=-100），序列长 1042。生成 `paligemma2_grace_hopper.npz` 与记录
-图像 SHA256、输入数组 SHA256、监督位置的 JSON，每次运行前校验。若不便使用 matplotlib 示例图，
-可用 `--image` 指定自有图片，脚本会重新生成同结构的固定样本。
+图像与 prompt 位置 label=-100），序列长 1042。`paligemma2_grace_hopper.npz` 内含输入数组，
+`paligemma2_grace_hopper.json` 记录图像 SHA256、输入数组 SHA256、监督位置，每次运行前校验。
+
+若不便使用仓库内数据，可选本地重建（需 matplotlib 自带示例图，或用 `--image` 指定自有图片）：
+
+```bash
+"$PYTHON_BIN" tests/cinn/paligemma2/prepare_assets.py --stage rebuild-data \
+  --checkpoint-dir "$CHECKPOINT_DIR" --data-dir "$DATA_DIR"
+```
 
 ## 执行
 
