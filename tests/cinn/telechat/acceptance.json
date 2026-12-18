@@ -1,0 +1,18 @@
+{
+  "scope": "Preregistered local framework-test criteria for the shared TeleChat depth-only checkpoint, not official universal accuracy thresholds",
+  "initial_logits_atol": 0.0001,
+  "first20_loss_atol": 0.0001,
+  "gradient_sample_atol": 0.0001,
+  "convergence": {
+    "minimum_steps": 1000,
+    "tail_mean_max": 0.02,
+    "minimum_loss_reduction": 0.99,
+    "tail_mae_absolute_floor": 0.001,
+    "tail_mae_relative": 0.05
+  },
+  "notes": [
+    "Both modes must load the same initial.pdparams and the same fixed npz inputs.",
+    "Dynamic runs must not print the CINN compilation marker; CINN runs must print it.",
+    "Timing uses the first 100 valid post-warmup steps at the actual warmup value; the first-step gradient diagnostic is excluded."
+  ]
+}
