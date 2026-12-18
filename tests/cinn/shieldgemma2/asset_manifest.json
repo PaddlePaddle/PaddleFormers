@@ -1,0 +1,40 @@
+{
+  "model": "shieldgemma2",
+  "files": [
+    {
+      "root": "checkpoint",
+      "path": "checkpoint_manifest.json",
+      "bytes": 2778,
+      "sha256": "2478f4c532001fb9ff4f733e7b50bcdc103cb80e618457bc0fa9a75e533fb388",
+      "manifest": true
+    },
+    {
+      "root": "resource",
+      "path": "data/docling-structure-20261201-17x14/train-batches/manifest.json",
+      "bytes": 3588,
+      "sha256": "2a82c6db9eee283888cf759dfe72329b64cd54a4176f6f1ad5c3fd9aa24723f0",
+      "manifest": true
+    },
+    {
+      "root": "resource",
+      "path": "data/docling-structure-20261201-17x14/eval-batches/manifest.json",
+      "bytes": 3611,
+      "sha256": "c202410961c2372a3a9833f6e8fd8fc58be4b2c8872126862a8b7e330b3d91d6",
+      "manifest": true
+    }
+  ],
+  "checkpoint": {
+    "repo_id": "sainalu/shieldgemma2_originalwidth_bf16_17text_1",
+    "revision": "master",
+    "storage_dtype": "bf16",
+    "text_layers": 17,
+    "vision_layers": 14,
+    "weight_files": [
+      {
+        "file": "model.safetensors",
+        "bytes": 4994987512,
+        "sha256": "a42097879f26cbe270f3eaccf39bea36ababdf6df69847739d0d930199ecf546"
+      }
+    ]
+  }
+}

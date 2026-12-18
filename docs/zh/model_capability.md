@@ -3,6 +3,7 @@
 |-|-|-|-|-|-|
 |Cohere|✓|✓|✓|✓|✓|
 |StableLM|✓|✓|✓|✓|✓|
+|SmolLM3|x|✓|✓|x|x|
 |DeepSeekv3|✓|✓|✓|✓|✓|
 |🏛️ERNIE-4.5|✓|✓|✓|✓|✓|
 |Gemma3|✓|✓|✓|✓|✓|
@@ -10,8 +11,11 @@
 |GPT-OSS|✓|✓|✓|x|x|
 |Seed-OSS|✓|✓|✓|x|x|
 |Granite|✓|✓|✓|✓|✓|
+|Granite 4|✓|✓|x|x|x|
 |Hunyuan Dense V1|✓|✓|✓|x|x|
+|InternLM|✓|✓|✓|x|x|
 |LLaMA3|✓|✓|✓|✓|✓|
+|Mistral|x|✓|✓|x|x|
 |LLaMA4-Text|✓|✓|✓|x|x|
 |MiniMax-Text-01|✓|✓|✓|x|x|
 |OpenELM|✓|✓|✓|✓|✓|
@@ -29,6 +33,9 @@
 |AyaVision|x|✓|✓|x|x|
 |🏛️PaddleOCR-VL|x|✓|✓|x|x|
 |Molmo|x|✓|✓|x|x|
+|Ovis2|x|✓|✓|x|x|
+|InternVL3|x|✓|✓|x|x|
+|InternVL3.5|x|✓|✓|x|x|
 |Qwen2.5-VL|x|✓|✓|x|x|
 |Qwen3-VL|x|✓|✓|x|x|
 |Mistral-Small-3.1|x|✓|✓|x|x|
@@ -38,6 +45,7 @@
 |-|-|-|-|-|-|-|
 |Cohere|✓|✓|-|x|✓|✓|
 |StableLM|✓|✓|-|x|✓|✓|
+|SmolLM3|✓|✓|-|x|✓|x|
 |DeepSeekv3|✓|✓|✓|x|✓|✓|
 |🏛️ERNIE-4.5|✓|✓|✓|x|✓|✓|
 |Gemma3|x|✓|-|x|✓|✓|
@@ -45,8 +53,11 @@
 |GPT-OSS|✓|✓|x|x|✓|✓|
 |Seed-OSS|✓|✓|-|x|✓|✓|
 |Granite|✓|✓|-|x|✓|✓|
+|Granite 4|✓|✓|-|x|✓|✓|
 |Hunyuan Dense V1|✓|✓|-|x|✓|✓|
+|InternLM|✓|✓|-|x|x|x|
 |LLaMA3|✓|✓|-|x|✓|✓|
+|Mistral|✓|✓|-|x|✓|x|
 |LLaMA4-Text|x|x|x|x|✓|✓|
 |MiniMax-Text-01|x|x|x|x|✓|✓|
 |OpenELM|x|✓|-|x|✓|✓|
@@ -64,6 +75,9 @@
 |AyaVision|x|x|-|x|✓|✓|
 |🏛️PaddleOCR-VL|x|x|-|x|✓|✓|
 |Molmo|x|x|x|x|✓|✓|
+|Ovis2|x|x|-|x|x|x|
+|InternVL3|✓|x|-|x|✓|✓|
+|InternVL3.5|✓|x|x|x|✓|✓|
 |Qwen2.5-VL|✓|x|-|x|✓|✓|
 |Qwen3-VL|x|x|✓|x|✓|✓|
 |Mistral-Small-3.1|✓|x|-|x|✓|x|

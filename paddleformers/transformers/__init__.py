@@ -196,8 +196,29 @@ import_structure = {
     "paddleocr_vl.modeling": ["PaddleOCRVLForConditionalGeneration"],
     "paddleocr_vl.image_processor": ["PaddleOCRVLImageProcessor"],
     "paddleocr_vl.processor": ["PaddleOCRVLProcessor"],
+    "internvl.configuration": ["InternVisionConfig", "InternVLChatConfig"],
+    "internvl.modeling": ["InternVisionModel", "InternVLChatModel", "InternVLChatForConditionalGeneration"],
+    "internvl.image_processor": ["InternVLImageProcessor"],
+    "internvl.processor": ["InternVLProcessor"],
     "gpt_oss.configuration": ["GptOssConfig"],
     "gpt_oss.modeling": ["GptOssModel", "GptOssForCausalLM", "GptOssForCausalLMPipe"],
+    "mistral.configuration": ["MistralConfig"],
+    "mistral.modeling": [
+        "MistralDecoderLayer",
+        "MistralForCausalLM",
+        "MistralForCausalLMPipe",
+        "MistralModel",
+        "MistralPretrainedModel",
+    ],
+    "smollm3.configuration": ["SmolLM3Config"],
+    "smollm3.modeling": [
+        "SmolLM3Attention",
+        "SmolLM3DecoderLayer",
+        "SmolLM3PretrainedModel",
+        "SmolLM3Model",
+        "SmolLM3ForCausalLM",
+        "SmolLM3ForCausalLMPipe",
+    ],
     "minicpm3.configuration": ["MiniCPM3Config"],
     "minicpm3.modeling": [
         "MiniCPMDecoderLayer",
@@ -205,6 +226,14 @@ import_structure = {
         "MiniCPM3ForSequenceClassification",
         "MiniCPM3Model",
         "MiniCPM3PreTrainedModel",
+    ],
+    "granitemoehybrid.configuration": ["GraniteMoeHybridConfig"],
+    "granitemoehybrid.modeling": [
+        "GraniteMoeHybridDecoderLayer",
+        "GraniteMoeHybridModel",
+        "GraniteMoeHybridPretrainedModel",
+        "GraniteMoeHybridForCausalLM",
+        "GraniteMoeHybridForCausalLMPipe",
     ],
     "granite.configuration": ["GraniteConfig"],
     "granite.modeling": [
@@ -252,6 +281,18 @@ import_structure = {
         "Gemma3PreTrainedModel",
         "Gemma3Model",
         "Gemma3ForConditionalGeneration",
+    ],
+    "ovis2.configuration": ["Ovis2Config", "Ovis2VisionConfig"],
+    "ovis2.image_processor": ["Ovis2ImageProcessor"],
+    "ovis2.processor": ["Ovis2Processor", "Ovis2ProcessorKwargs"],
+    "ovis2.modeling": [
+        "BaseModelOutputWithVisualIndicatorFeatures",
+        "Ovis2ModelOutputWithPast",
+        "Ovis2CausalLMOutputWithPast",
+        "Ovis2PreTrainedModel",
+        "Ovis2VisionModel",
+        "Ovis2Model",
+        "Ovis2ForConditionalGeneration",
     ],
     "shieldgemma2.configuration": ["ShieldGemma2Config", "ShieldGemma2VisionConfig"],
     "shieldgemma2.modeling": [
@@ -426,9 +467,11 @@ import_structure = {
     ],
     "molmo.processing": ["MolmoProcessor"],
     "llama": [],
+    "mistral": [],
     "hunyuan": [],
     "llama4": [],
     "qwen2": [],
+    "ovis2": [],
     "glm_ocr": [],
     "qwen3": [],
     "deepseek_v3": [],
@@ -462,12 +505,14 @@ import_structure = {
     "qwen3_next": [],
     "cohere": [],
     "minicpm3": [],
+    "smollm3": [],
     "glm4_moe.configuration": ["Glm4MoeConfig"],
     "whisper.processor": ["WhisperFeatureExtractor"],
     "glm4_moe": ["Glm4MoeForCausalLMPipe", "Glm4MoeModel", "Glm4MoeForCausalLM", "Glm4MoeForCausalLMDeprecated"],
     "glm_moe_dsa.configuration": ["GlmMoeDsaConfig"],
     "glm_moe_dsa": ["GlmMoeDsaForCausalLMPipe", "GlmMoeDsaForCausalLM"],
     "granite": [],
+    "granitemoehybrid": [],
     "minimax_m2.configuration": ["MiniMaxM2Config"],
     "minimax_m2": ["MiniMaxM2ForCausalLMPipe", "MiniMaxM2ForCausalLM"],
     "minicpm.configuration": ["MiniCPMConfig"],
@@ -567,6 +612,13 @@ import_structure = {
         "Olmo3ForCausalLMDeprecated",
         "Olmo3ForCausalLMPipeDeprecated",
     ],
+    "internlm.configuration": ["InternLMConfig"],
+    "internlm.modeling": [
+        "InternLMModel",
+        "InternLMForCausalLM",
+        "InternLMForCausalLMPipe",
+    ],
+    "internlm.tokenizer": ["InternLMTokenizer"],
     "intern_lm3.configuration": ["InternLM3Config"],
     "intern_lm3.modeling": [
         "InternLM3Model",
@@ -673,11 +725,13 @@ if TYPE_CHECKING:
     from .glm_ocr import *
     from .gpt_oss import *
     from .granite import *
+    from .granitemoehybrid import *
     from .hunyuan import *
     from .intern import *
     from .intern_lm2 import InternLM2Tokenizer
     from .intern_lm2_5 import *
     from .intern_lm3 import *
+    from .internlm import *
     from .kimi_k2 import *
     from .kimi_k3 import *
     from .kimi_k25 import *
@@ -687,11 +741,13 @@ if TYPE_CHECKING:
     from .minicpm4_1 import *
     from .minimax import *
     from .minimax_m2 import *
+    from .mistral import *
     from .molmo import *
     from .olmo2 import *
     from .olmo3 import *
     from .openelm import *
     from .optimization import *
+    from .ovis2 import *
     from .paddleocr_vl import *
     from .phi3 import *
     from .phi4 import *
@@ -713,6 +769,7 @@ if TYPE_CHECKING:
     from .pixtral import *
     from .mistral3 import *
     from .openelm import *
+    from .smollm3 import *
     from .stablelm import *
 else:
     sys.modules[__name__] = _LazyModule(

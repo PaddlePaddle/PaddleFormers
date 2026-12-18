@@ -15,8 +15,12 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from pathlib import Path
 
+import ml_dtypes
+import numpy as np
 import paddle
+from safetensors.numpy import save_file
 
 from paddleformers.transformers import (
     AutoModel,
@@ -64,6 +68,90 @@ class ShieldGemma2ModelTester:
         input_ids[:, 1 : 1 + self.mm_tokens_per_image] = self.image_token_index
         pixel_values = paddle.randn([self.batch_size, 3, 16, 16], dtype="float32")
         return config, input_ids, pixel_values
+
+
+class ShieldGemma2HFLoadTest(unittest.TestCase):
+    def write_checkpoint(self, directory, tied, include_lm_head):
+        config = ShieldGemma2ModelTester(self).get_config()
+        config.text_config.tie_word_embeddings = tied
+        config.vision_config.num_hidden_layers = 1
+        config.vision_config.intermediate_size = 64
+        config.vision_config.num_attention_heads = 4
+        model = ShieldGemma2ForImageClassification(config)
+        config.save_pretrained(directory)
+        tensors = {}
+        vision_linear = (
+            "q_proj.weight",
+            "k_proj.weight",
+            "v_proj.weight",
+            "out_proj.weight",
+            "fc1.weight",
+            "fc2.weight",
+        )
+        for name, value in model.state_dict().items():
+            if name.startswith("model.vision_tower."):
+                key = name.replace("model.vision_tower.", "model.vision_tower.vision_model.", 1)
+                array = value.numpy()
+                tensors[key] = array.T.copy() if name.endswith(vision_linear) else array
+            elif name.startswith("model.multi_modal_projector."):
+                tensors[name] = value.numpy()
+        prefix = "model.language_model."
+        text = config.text_config
+        tensors[prefix + "model.embed_tokens.weight"] = model.get_input_embeddings().weight.numpy()
+        tensors[prefix + "model.norm.weight"] = np.zeros([text.hidden_size], dtype="float32")
+        shapes = {
+            "self_attn.q_proj.weight": [text.num_attention_heads * text.head_dim, text.hidden_size],
+            "self_attn.k_proj.weight": [text.num_key_value_heads * text.head_dim, text.hidden_size],
+            "self_attn.v_proj.weight": [text.num_key_value_heads * text.head_dim, text.hidden_size],
+            "self_attn.o_proj.weight": [text.hidden_size, text.num_attention_heads * text.head_dim],
+            "mlp.gate_proj.weight": [text.intermediate_size, text.hidden_size],
+            "mlp.up_proj.weight": [text.intermediate_size, text.hidden_size],
+            "mlp.down_proj.weight": [text.hidden_size, text.intermediate_size],
+            "input_layernorm.weight": [text.hidden_size],
+            "post_attention_layernorm.weight": [text.hidden_size],
+            "pre_feedforward_layernorm.weight": [text.hidden_size],
+            "post_feedforward_layernorm.weight": [text.hidden_size],
+            "self_attn.q_norm.weight": [text.head_dim],
+            "self_attn.k_norm.weight": [text.head_dim],
+        }
+        for layer in range(text.num_hidden_layers):
+            for name, shape in shapes.items():
+                tensors[f"{prefix}model.layers.{layer}.{name}"] = np.full(shape, 0.125, dtype="float32")
+        tensors[prefix + "model.layers.0.input_layernorm.weight"] = np.full(
+            [text.hidden_size], 0.125, dtype=ml_dtypes.bfloat16
+        )
+        if include_lm_head:
+            tensors[prefix + "lm_head.weight"] = (
+                tensors[prefix + "model.embed_tokens.weight"].copy()
+                if tied
+                else np.full([text.vocab_size, text.hidden_size], 0.25, dtype="float32")
+            )
+        save_file(tensors, str(Path(directory) / "model.safetensors"))
+        return tensors
+
+    def test_tied_checkpoint_without_lm_head_loads_bf16(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.write_checkpoint(directory, tied=True, include_lm_head=False)
+            model = ShieldGemma2ForImageClassification.from_pretrained(directory, dtype="float32")
+        self.assertIs(model.lm_head.weight, model.get_input_embeddings().weight)
+        np.testing.assert_array_equal(
+            model.model.language_model.layers[0].input_layernorm.weight.numpy(), np.full([32], 0.125)
+        )
+
+    def test_untied_checkpoint_preserves_explicit_lm_head(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.write_checkpoint(directory, tied=False, include_lm_head=True)
+            model = ShieldGemma2ForImageClassification.from_pretrained(directory, dtype="float32")
+        self.assertIsNot(model.lm_head.weight, model.get_input_embeddings().weight)
+        np.testing.assert_array_equal(model.lm_head.weight.numpy(), np.full([64, 32], 0.25))
+
+    def test_missing_text_weight_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tensors = self.write_checkpoint(directory, tied=True, include_lm_head=True)
+            del tensors["model.language_model.model.norm.weight"]
+            save_file(tensors, str(Path(directory) / "model.safetensors"))
+            with self.assertRaisesRegex(ValueError, "missing keys"):
+                ShieldGemma2ForImageClassification.from_pretrained(directory, dtype="float32")
 
 
 class ShieldGemma2ModelTest(unittest.TestCase):
