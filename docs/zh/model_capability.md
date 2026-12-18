@@ -17,7 +17,7 @@
 |LLaMA3|✓|✓|✓|✓|✓|
 |Mistral|x|✓|✓|x|x|
 |LLaMA4-Text|✓|✓|✓|x|x|
-|MiniCPM|—|✓|—|—|—|
+|MiniCPM|x|✓|✓|x|x|
 |MiniMax-Text-01|✓|✓|✓|x|x|
 |OpenELM|✓|✓|✓|✓|✓|
 |OLMo2|✓|✓|✓|✓|✓|
@@ -42,8 +42,6 @@
 |Qwen2.5-VL|x|✓|✓|x|x|
 |Qwen3-VL|x|✓|✓|x|x|
 
-MiniCPM 的训练验证基于 MiniCPM-1B；`✓` 表示已完成训练验证，`—` 表示尚未验证。MiniCPM4.1-8B 共用 `minicpm` 组网，支持加载官方配置和权重。
-
 # 分布式能力支持
 |模型|TP + SP|PP|EP|CP|DP|FSDP|
 |-|-|-|-|-|-|-|
@@ -63,6 +61,7 @@ MiniCPM 的训练验证基于 MiniCPM-1B；`✓` 表示已完成训练验证，`
 |LLaMA3|✓|✓|-|x|✓|✓|
 |Mistral|✓|✓|-|x|✓|x|
 |LLaMA4-Text|x|x|x|x|✓|✓|
+|MiniCPM|✓|✓|-|x|✓|x|
 |MiniMax-Text-01|x|x|x|x|✓|✓|
 |OpenELM|x|✓|-|x|✓|✓|
 |OLMo2|✓|✓|-|x|✓|✓|

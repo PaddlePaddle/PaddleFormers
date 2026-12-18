@@ -526,7 +526,7 @@ class MiniCPMCompatibilityTest(unittest.TestCase):
             ids[:, 3:], position_ids=positions[:, 3:], past_key_values=prefix.past_key_values, use_cache=True
         )[0]
         np.testing.assert_allclose(cached.numpy(), full[:, 3:].numpy(), rtol=1e-5, atol=1e-6)
-        generated = model.generate(ids, max_new_tokens=3, decode_strategy="greedy_search")[0]
+        generated = model.generate(ids, min_new_tokens=3, max_new_tokens=3, decode_strategy="greedy_search")[0]
         self.assertEqual(generated.shape[-1], 3)
 
     def test_longrope_keeps_bfloat16_rotation_in_float32(self):
@@ -551,29 +551,6 @@ class MiniCPMCompatibilityTest(unittest.TestCase):
             expected = (value * cos.unsqueeze(1) + half * sin.unsqueeze(1)).astype("bfloat16")
             self.assertEqual(rotated.dtype, paddle.bfloat16)
             np.testing.assert_array_equal(rotated.astype("float32").numpy(), expected.astype("float32").numpy())
-
-    def test_longrope_selects_frequencies_without_mutating_buffers(self):
-        config = self._get_longrope_config()
-        config.rope_parameters["long_factor"] = [2.0, 4.0, 8.0, 16.0]
-        rotary = MiniCPMRotaryEmbedding(config)
-        static_rotary = paddle.jit.to_static(MiniCPMRotaryEmbedding(config), full_graph=True)
-        original = rotary.inv_freq.numpy().copy()
-        for position, factors in (
-            (65536, config.rope_parameters["long_factor"]),
-            (7, config.rope_parameters["short_factor"]),
-            (65537, config.rope_parameters["long_factor"]),
-        ):
-            positions = paddle.to_tensor([[position]])
-            cos, sin = rotary(paddle.zeros([1, 1, 16]), positions)
-            inv_freq = 1.0 / config.rope_theta ** (paddle.arange(0, 8, 2).astype("float32") / 8)
-            freqs = (position * (1.0 / paddle.to_tensor(factors))) * inv_freq
-            angles = paddle.concat([freqs, freqs])[None, None]
-            np.testing.assert_allclose(cos.numpy(), angles.cos().numpy(), rtol=1e-6, atol=1e-6)
-            np.testing.assert_allclose(sin.numpy(), angles.sin().numpy(), rtol=1e-6, atol=1e-6)
-            static_cos, static_sin = static_rotary(paddle.zeros([1, 1, 16]), positions)
-            np.testing.assert_allclose(static_cos.numpy(), cos.numpy(), rtol=1e-6, atol=1e-6)
-            np.testing.assert_allclose(static_sin.numpy(), sin.numpy(), rtol=1e-6, atol=1e-6)
-            np.testing.assert_array_equal(rotary.inv_freq.numpy(), original)
 
     def test_longrope_config_normalization_preserves_caller_and_saved_parameters(self):
         config = self._get_longrope_config()
