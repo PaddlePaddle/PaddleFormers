@@ -38,6 +38,7 @@ import_structure = {
         "BasePlugin",
         "FastVlmPlugin",
         "Lfm2VlPlugin",
+        "InternVLPlugin",
         "ErnieVLPlugin",
         "PaddleOCRVLPlugin",
         "Qwen2VLPlugin",

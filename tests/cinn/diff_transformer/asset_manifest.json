@@ -1,0 +1,85 @@
+{
+  "source": {
+    "dataset": "Tiny Shakespeare",
+    "dataset_url": "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt",
+    "dataset_sha256": "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed",
+    "checkpoint": "self-trained tiny checkpoint (Tiny Shakespeare, CPU, seed 42, 300 steps), hosted on AIStudio",
+    "note": "These assets are generated locally and are not official pretrained weights. The verified checkpoint is published at the AIStudio repo below.",
+    "aistudio": {
+      "repo_id": "PaddleCFD/Diff-Transformer-CINN",
+      "git_url": "https://git.aistudio.baidu.com/PaddleCFD/Diff-Transformer-CINN.git",
+      "revision": "af78c4144f1f68c5456b93cdf2ecb89e305b4e48",
+      "checkpoint_path": "checkpoint/model_state.pdparams",
+      "config_path": "checkpoint/config.json",
+      "tokenizer_path": "tokenizer/tokenizer.json",
+      "comparison_path": "scripts/comparison/comparison.json"
+    }
+  },
+  "config": {
+    "vocab_size": 1024,
+    "hidden_size": 256,
+    "num_hidden_layers": 2,
+    "num_attention_heads": 4,
+    "head_dim": 64,
+    "intermediate_size": 1024,
+    "hidden_act": "silu",
+    "max_position_embeddings": 256,
+    "initializer_range": 0.02,
+    "rms_norm_eps": 1e-05,
+    "use_cache": true,
+    "pad_token_id": 0,
+    "bos_token_id": 1,
+    "eos_token_id": 2,
+    "lambda_init": 0.8,
+    "seed": 42,
+    "dtype": "float32",
+    "batch_size": 4,
+    "seq_len": 128,
+    "checkpoint_steps": 300,
+    "optimizer": "AdamW(learning_rate=1e-3, weight_decay=0.01)"
+  },
+  "model": {
+    "config.json": {
+      "bytes": 366,
+      "sha256": "e018061235aac8424db53c67d4410c59420afab92215cbf733832b8a1924d5cb"
+    },
+    "model_state.pdparams": {
+      "bytes": 9449213,
+      "sha256": "a36a5baac239bc785b68b9c9426ef4625e785e2655523cf5ea06fba67b33598c"
+    },
+    "manifest.json": {
+      "bytes": 6058,
+      "sha256": "0626be40dfa48d20c141791daf8d2ddd89a9c450d6627046a749cccc8fd981ce"
+    },
+    "train_info.json": {
+      "bytes": 612,
+      "sha256": "ab443ad0b0eb1193bd77d50073831962b2855e371c4b0c5bad36594b936aca2f"
+    }
+  },
+  "data": {
+    "tiny_shakespeare/input.txt": {
+      "bytes": 1115394,
+      "sha256": "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed"
+    },
+    "tiny_shakespeare/tokenizer.json": {
+      "bytes": 53746,
+      "sha256": "78500f0e9710ef9b1146889dd52f0fef4bbb034f185c01bc99dd43b89a4a67b5"
+    },
+    "tiny_shakespeare/train_ids.npy": {
+      "bytes": 1646504,
+      "sha256": "bbddd6b4405662a7e0a12fad4825917c4945bedc985eb9314d1f24edd035c5d1"
+    },
+    "tiny_shakespeare/val_ids.npy": {
+      "bytes": 197932,
+      "sha256": "64b29ea84950a97c422ce2faa8939e0a0f6849871bd2c7b2546f06e16712e0f0"
+    },
+    "tiny_shakespeare/inference_ids.npy": {
+      "bytes": 2176,
+      "sha256": "8dc601950330bce5d9ba00c86b43599d991a9b28bd254942f865fd454e6fc93b"
+    },
+    "tiny_shakespeare/dataset_info.json": {
+      "bytes": 541,
+      "sha256": "4605e7c5764ebb4e70f7fe2849043393c0740cf7f19022a8e062ab022552caa4"
+    }
+  }
+}

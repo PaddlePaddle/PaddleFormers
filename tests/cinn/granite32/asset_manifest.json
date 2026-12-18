@@ -1,0 +1,40 @@
+{
+  "model": "granite32",
+  "files": [
+    {
+      "root": "checkpoint",
+      "path": "checkpoint_manifest.json",
+      "bytes": 2828,
+      "sha256": "0d196fb878817c6d46eaa713f9072032742427f51452e22e9d002a668f676ccb",
+      "manifest": true
+    },
+    {
+      "root": "resource",
+      "path": "data/causal-128/train/manifest.json",
+      "bytes": 1849,
+      "sha256": "e2c74dc5589feb72a7d526009e4ed225aae70d6c5574118792ddd47ae749b068",
+      "manifest": true
+    },
+    {
+      "root": "resource",
+      "path": "data/causal-128/eval/manifest.json",
+      "bytes": 1847,
+      "sha256": "ea44a8980e8d9b76f9d2f69418a28518bc344af5574c03ac12837da0750d5313",
+      "manifest": true
+    }
+  ],
+  "checkpoint": {
+    "repo_id": "sainalu/granite32_originalwidth_bf16_2text",
+    "revision": "master",
+    "storage_dtype": "bf16",
+    "text_layers": 2,
+    "vision_layers": 0,
+    "weight_files": [
+      {
+        "file": "model.safetensors",
+        "bytes": 444631256,
+        "sha256": "7a32710fc919f80abcbf25eb93c797b8a87292eadfc1787edddfdbc8b3984cc8"
+      }
+    ]
+  }
+}
