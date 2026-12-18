@@ -17,6 +17,7 @@
 |LLaMA3|✓|✓|✓|✓|✓|
 |Mistral|x|✓|✓|x|x|
 |LLaMA4-Text|✓|✓|✓|x|x|
+|MiniCPM|x|✓|✓|x|x|
 |MiniMax-Text-01|✓|✓|✓|x|x|
 |OpenELM|✓|✓|✓|✓|✓|
 |OLMo2|✓|✓|✓|✓|✓|
@@ -41,7 +42,6 @@
 |Qwen2.5-VL|x|✓|✓|x|x|
 |Qwen3-VL|x|✓|✓|x|x|
 
-
 # 分布式能力支持
 |模型|TP + SP|PP|EP|CP|DP|FSDP|
 |-|-|-|-|-|-|-|
@@ -61,6 +61,7 @@
 |LLaMA3|✓|✓|-|x|✓|✓|
 |Mistral|✓|✓|-|x|✓|x|
 |LLaMA4-Text|x|x|x|x|✓|✓|
+|MiniCPM|✓|✓|-|x|✓|x|
 |MiniMax-Text-01|x|x|x|x|✓|✓|
 |OpenELM|x|✓|-|x|✓|✓|
 |OLMo2|✓|✓|-|x|✓|✓|
