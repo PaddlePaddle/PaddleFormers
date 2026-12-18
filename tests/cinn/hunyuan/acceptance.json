@@ -1,0 +1,9 @@
+{
+  "first20_rel_atol": 0.03,
+  "first20_abs_floor": 0.05,
+  "tail_ratio": 0.1,
+  "tail_relative": 0.05,
+  "tail_mae_absolute_floor": 1e-3,
+  "min_speedup": 1.1,
+  "target_speedup": 1.2
+}

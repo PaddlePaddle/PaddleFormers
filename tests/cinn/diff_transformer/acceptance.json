@@ -1,0 +1,44 @@
+{
+  "scope": "Preregistered local framework-test criteria for the Diff-Transformer dynamic/CINN comparison, not official universal accuracy thresholds",
+  "reference": "PaddleFormers CINN delivery practice (#4591, #4768, #4766)",
+  "fixed_configuration": {
+    "training_steps": 1000,
+    "training_warmup": 50,
+    "inference_iterations": 150,
+    "inference_warmup": 50,
+    "dtype": "float32",
+    "seed": 42,
+    "batch_size": 4,
+    "seq_len": 128,
+    "formal_learning_rate": 1e-4,
+    "checkpoint_steps": 300,
+    "checkpoint_learning_rate": 1e-3
+  },
+  "tolerances": {
+    "loss_early_steps": 20,
+    "loss_early_max_abs": 0.01,
+    "loss_tail_steps": 100,
+    "loss_tail_mean_abs": 0.01,
+    "loss_overall_mean_abs": 0.01,
+    "logits_max_abs": 0.01,
+    "logits_mean_abs": 0.001,
+    "argmax_agreement_min": 0.99
+  },
+  "checks": {
+    "matched_steps_and_order": true,
+    "finite_losses_and_logits": true,
+    "identical_step_inputs": true,
+    "identical_inference_inputs": true,
+    "nonzero_gradients_and_parameter_updates": true,
+    "resource_sha256": true,
+    "cinn_compile_evidence": true,
+    "cinn_jit_kernel_evidence": true,
+    "tf32_disabled": true
+  },
+  "notes": [
+    "Both modes must load the same fixed checkpoint and the same fixed input data; inference must not reuse training outputs.",
+    "Dynamic logs must not contain CINN compile markers; CINN logs must contain cinn_runtime.jit_kernel and per-block program_cache evidence.",
+    "Timing excludes warmup, instrumented steps and first-compile cold start; cold start is recorded separately.",
+    "These thresholds cover only short-range numerical regression on a small self-trained checkpoint, not long-run convergence or model quality."
+  ]
+}

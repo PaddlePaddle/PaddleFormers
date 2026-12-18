@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import os
 import shutil
 import tempfile
@@ -20,13 +21,14 @@ from typing import Dict, Optional
 
 from paddleformers.transformers import Qwen3Config
 from paddleformers.transformers.configuration_utils import (
+    LlmMetaConfig,
     PretrainedConfig,
     attribute_map,
 )
 from paddleformers.transformers.model_utils import PretrainedModel
 from paddleformers.utils import CONFIG_NAME
 from paddleformers.utils.env import LEGACY_CONFIG_NAME
-from tests.testing_utils import slow
+from tests.testing_utils import require_package, slow
 
 
 class FakeSimplePretrainedModelConfig(PretrainedConfig):
@@ -213,3 +215,110 @@ class TestTensorParallelConveter(unittest.TestCase):
         # print("mp_qkv_splited", mp_qkv_splited[0])
         np.testing.assert_equal(new_tensor_parallel_qkv, tensor_parallel_qkv)
         np.testing.assert_equal(mp_qkv_splited[0][0], [0, 1, 8, 9, 16, 17])
+
+
+class PositionEmbeddingTypeMetaTest(unittest.TestCase):
+    """The shared meta default must stay "rope"; only the CLI default is a sentinel."""
+
+    def test_shared_default_is_rope(self):
+        self.assertEqual(LlmMetaConfig._get_init()["position_embedding_type"], "rope")
+        self.assertEqual(LlmMetaConfig._get_defaults()["position_embedding_type"], "rope")
+
+    def test_cli_default_is_sentinel(self):
+        self.assertIsNone(LlmMetaConfig.argument_defaults["position_embedding_type"])
+
+    def test_pretrained_config_default(self):
+        self.assertEqual(PretrainedConfig().position_embedding_type, "rope")
+        self.assertEqual(FakeSimplePretrainedModelConfig().position_embedding_type, "rope")
+
+    def test_merged_model_default(self):
+        """A representative merged model must keep the upstream RoPE default."""
+        self.assertEqual(Qwen3Config().position_embedding_type, "rope")
+
+    def test_gemma4_moe_config_default(self):
+        from paddleformers.transformers.gemma4_moe.configuration import Gemma4MoeConfig
+
+        self.assertEqual(Gemma4MoeConfig().position_embedding_type, "rope")
+
+    def test_gemma4_moe_config_explicit_values(self):
+        from paddleformers.transformers.gemma4_moe.configuration import Gemma4MoeConfig
+
+        self.assertEqual(Gemma4MoeConfig(position_embedding_type="rope").position_embedding_type, "rope")
+        self.assertIsNone(Gemma4MoeConfig(position_embedding_type=None).position_embedding_type)
+
+    @require_package("paddlefleet")
+    def test_gemma4_moe_provider_from_config(self):
+        from paddleformers.transformers.gemma4_moe.configuration import Gemma4MoeConfig
+
+        try:
+            from paddleformers.transformers.gemma4_moe.modeling import (
+                Gemma4MoeModelProvider,
+            )
+        except Exception as error:  # pragma: no cover - depends on the local CUDA runtime
+            self.skipTest(f"Gemma4 MoE provider import failed: {error}")
+
+        config = Gemma4MoeConfig()
+        self.assertEqual(Gemma4MoeModelProvider.from_config(config).position_embedding_type, "rope")
+
+        no_pe_config = Gemma4MoeConfig(position_embedding_type=None)
+        self.assertIsNone(Gemma4MoeModelProvider.from_config(no_pe_config).position_embedding_type)
+
+    def test_set_llm_config_position_embedding_type_matrix(self):
+        class _ArgsWithoutField:
+            pass
+
+        class _ArgsUnspecified:
+            position_embedding_type = None
+
+        for config_value in ("rope", None):
+            for args in (_ArgsWithoutField(), _ArgsUnspecified()):
+                with self.subTest(config_value=config_value, args=type(args).__name__):
+                    config = FakeSimplePretrainedModelConfig()
+                    config.position_embedding_type = config_value
+                    LlmMetaConfig.set_llm_config(config, args)
+                    self.assertEqual(config.position_embedding_type, config_value)
+
+        for explicit in ("rope", "none", "null"):
+            with self.subTest(explicit=explicit):
+                config = FakeSimplePretrainedModelConfig()
+                args = _ArgsUnspecified()
+                args.position_embedding_type = explicit
+                LlmMetaConfig.set_llm_config(config, args)
+                expected = "rope" if explicit == "rope" else None
+                self.assertEqual(config.position_embedding_type, expected)
+
+        # A YAML/JSON null reaches ``args`` as the string "None" and stays "not specified".
+        for config_value in ("rope", None):
+            with self.subTest(config_value=config_value, args="null-string"):
+                config = FakeSimplePretrainedModelConfig()
+                config.position_embedding_type = config_value
+                args = _ArgsUnspecified()
+                args.position_embedding_type = "None"
+                LlmMetaConfig.set_llm_config(config, args)
+                self.assertEqual(config.position_embedding_type, config_value)
+
+    def test_set_llm_config_keeps_other_fields_behavior(self):
+        class _Args:
+            pass
+
+        config = FakeSimplePretrainedModelConfig()
+        config.tensor_model_parallel_size = 2
+        LlmMetaConfig.set_llm_config(config, _Args())
+        # Fields absent from args still fall back to the meta default, as before.
+        self.assertEqual(config.tensor_model_parallel_size, 1)
+
+        args = _Args()
+        args.tensor_model_parallel_size = 4
+        LlmMetaConfig.set_llm_config(config, args)
+        self.assertEqual(config.tensor_model_parallel_size, 4)
+
+    def test_set_llm_config_does_not_leak_sentinel(self):
+        config = FakeSimplePretrainedModelConfig()
+        LlmMetaConfig.set_llm_config(config, type("_Args", (), {"position_embedding_type": None})())
+        self.assertEqual(config.position_embedding_type, "rope")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config.save_pretrained(tmpdir)
+            with open(os.path.join(tmpdir, CONFIG_NAME)) as handle:
+                saved = json.load(handle)
+        # position_embedding_type stays an unsavable key for generic configs.
+        self.assertNotIn("position_embedding_type", saved)

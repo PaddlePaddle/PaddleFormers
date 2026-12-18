@@ -1,0 +1,81 @@
+{
+  "model": {
+    "repo": "ibm-granite/granite-4.0-350m-base",
+    "repo_url": "https://www.modelscope.cn/models/ibm-granite/granite-4.0-350m-base",
+    "checkpoint_dir": "assets/weights/initial",
+    "files": {
+      "config.json": {
+        "bytes": 1764,
+        "sha256": "089690e22b9eafadcdd385afa5b6f3ea2446674ff5398c71df23be059d7c795d"
+      },
+      "flex-ckpt.auto_generated.metadata": {
+        "bytes": 144,
+        "sha256": "1a7ea81938d39eecfaf2fcb504419d14c093593c78c01ba61295396fba0b4a10"
+      },
+      "generation_config.json": {
+        "bytes": 147,
+        "sha256": "7c04cb9d2ba771f7528fba5a7104999cdaf7566d02b5fbd58472829f62716177"
+      },
+      "manifest.json": {
+        "bytes": 56255,
+        "sha256": "6edac216699ce835abcdff3413b66f5b4a40a0f0ce33d0cc95ce1ca0e318393d"
+      },
+      "merges.txt": {
+        "bytes": 916646,
+        "sha256": "b6fe424e334903f7fb84d3a106d9730455f4744b9fe3c21ee136d97a00e72502"
+      },
+      "model_state.pdparams": {
+        "bytes": 1820586544,
+        "sha256": "60ebf69bc20ba22328cc44efafe308d4b9a12e788433fc858c01a9167978b269"
+      },
+      "special_tokens_map.json": {
+        "bytes": 579,
+        "sha256": "c08676c49fd7969a3130f72be6d4bf34da66aa484a6e21dffe359893a1bd5f2e"
+      },
+      "tokenizer.json": {
+        "bytes": 7153421,
+        "sha256": "e2bad66439538cb4d5a7580680932432ed9ece9d3b8577e675512bdf11599253"
+      },
+      "tokenizer_config.json": {
+        "bytes": 17659,
+        "sha256": "a5ec5daab12ba090a90f3dd169c8f9c275557013a87b9c1258dc7cb497a35c86"
+      },
+      "vocab.json": {
+        "bytes": 1612704,
+        "sha256": "8af71076de8b0b626eed0f4c984faf0a7c062479164b2a31308a948524d4f69c"
+      }
+    }
+  },
+  "data": {
+    "dataset": "GSM8K main train/test, pinned commit",
+    "commit": "3101c7d5072418e28b9008a6636bde82a006892c",
+    "data_dir": "assets/datasets/gsm8k",
+    "files": {
+      "dataset_info.json": {
+        "bytes": 1754,
+        "sha256": "5b026ae838f236670402b683611f6286eb24d5032a8fe2f91e644175116b0631"
+      },
+      "infer_ids.npy": {
+        "bytes": 2176,
+        "sha256": "6aea1d0570effbcb0a5a64a1284bbdc108d8b0308bafd65cd2377eafdfa3870f"
+      },
+      "infer_labels.npy": {
+        "bytes": 2176,
+        "sha256": "2977e374a5ed370d93e327f2e6a8c46a055b495a661f1bc0141b4acae0c90af1"
+      },
+      "train_ids.npy": {
+        "bytes": 9762552,
+        "sha256": "64f4be968a2be85b50cd13a571ecfe5b4dfee47fc22345fcc1f8c39b862d0f6f"
+      }
+    }
+  },
+  "aistudio": {
+    "repo_id": "PaddleCFD/Granite-4.0-350M-Base-CINN",
+    "space_url": "https://aistudio.baidu.com/modelsdetail/56808/space",
+    "git_url": "https://git.aistudio.baidu.com/PaddleCFD/Granite-4.0-350M-Base-CINN.git",
+    "revision": "53cb82d909e8b73e7d2bdee2455222f013df3b8f",
+    "checkpoint_path": "checkpoint/model_state.pdparams",
+    "size_bytes": 1820586544,
+    "sha256": "60ebf69bc20ba22328cc44efafe308d4b9a12e788433fc858c01a9167978b269"
+  }
+}
