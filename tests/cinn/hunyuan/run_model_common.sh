@@ -45,7 +45,10 @@ run_task() {
         --iterations "${ITERATIONS:-30}" --device "${DEVICE:-gpu:0}" \
         "${extra[@]}" 2>&1 | tee "$log"
     if [[ $MODE == cinn ]]; then
-        grep -q CINN_COMPILE_EVIDENCE "$log" || { echo "Missing compiled-block evidence" >&2; exit 1; }
+        grep -q "Compiling subgraph with CINN backend" "$log" || {
+            echo "No CINN subgraph was compiled; check backend fallback in $log" >&2
+            exit 1
+        }
     fi
 }
 if [[ $TASK == all || $TASK == train ]]; then run_task train; fi

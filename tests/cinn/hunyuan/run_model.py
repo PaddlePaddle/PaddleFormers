@@ -178,9 +178,6 @@ def compile_decoder_layers(model, mode: str) -> int:
     if mode == "cinn":
         for layer in layers:
             layer.forward = paddle.jit.to_static(layer.forward, full_graph=True, backend="CINN")
-        print(f"CINN_COMPILE_EVIDENCE {json.dumps({'layers': len(layers), 'backend': 'CINN'})}", flush=True)
-    else:
-        print(f"DYNAMIC_EVIDENCE {json.dumps({'layers': len(layers)})}", flush=True)
     return len(layers)
 
 

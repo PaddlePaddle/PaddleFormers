@@ -113,8 +113,9 @@ results/gsm8k-300/
 └── loss_compare.png                # --plot 时生成
 ```
 
-CINN 模式会在日志里输出 `CINN_COMPILE_EVIDENCE {"layers": 24, "backend": "CINN"}`；
-`run_model_common.sh` 会校验该标记，缺失则直接失败，避免"以为开了 CINN 实际没编译"。
+CINN 模式在真正编译子图时，编译器会打印 `Compiling subgraph with CINN backend ...`；
+`run_model_common.sh` 以这条编译器日志为判据，缺失则直接失败，避免"以为开了 CINN
+实际回退到动态图"。
 
 ## A40 实测结果（bf16 权重 + GSM8K，300 步）
 
@@ -140,21 +141,6 @@ CINN 模式会在日志里输出 `CINN_COMPILE_EVIDENCE {"layers": 24, "backend"
 | 训练 + 推理平均提升 | 中期 ≥ 10%，结项 ≥ 20% |
 
 `compare_results.py` 的退出码：0 表示全部通过，1 表示有项不达标。
-
-## 上传到 AI Studio
-
-训练/推理跑完后，把以下内容提交到模型仓库 `KissrainKlein/Hunyuan-Dense-V1-0.5B-Instruct`：
-
-```
-scripts/
-├── readme.md                  # 环境、权重版本、两条命令、指标结论
-├── train_log/dy.log
-├── train_log/cinn.log
-└── infer_log/dy.log
-    infer_log/cinn.log
-```
-
-另外把缩层 checkpoint（如 4 层、几十 MB）传到模型空间，供国产芯片快速打通。
 
 ## 注意事项
 
