@@ -33,6 +33,7 @@ __all__ = [
 
 CONFIG_MAPPING_NAMES = OrderedDict(
     [
+        ("deepseek_ocr2", "DeepseekOcr2Config"),
         ("aya_vision", "AyaVisionConfig"),
         ("cohere2", "Cohere2Config"),
         ("deepseek_v3", "DeepseekV3Config"),
@@ -84,6 +85,7 @@ CONFIG_MAPPING_NAMES = OrderedDict(
         ("phi4_multimodal_audio", "Phi4MultimodalAudioConfig"),
         ("phi4_multimodal_vision", "Phi4MultimodalVisionConfig"),
         ("granite", "GraniteConfig"),
+        ("granitemoehybrid", "GraniteMoeHybridConfig"),
         ("gemma3", "Gemma3Config"),
         ("gemma3_text", "Gemma3TextConfig"),
         ("shieldgemma2", "ShieldGemma2Config"),
@@ -120,6 +122,7 @@ MODEL_NAMES_MAPPING = OrderedDict(
         ("cohere2", "Cohere2"),
         ("deepseek_v2", "DeepseekV2"),
         ("deepseek_v3", "DeepseekV3"),
+        ("deepseek_ocr2", "DeepseekOcr2Model"),
         ("paligemma", "PaliGemma2"),
         ("paligemma2", "PaliGemma2"),
         ("fast_vlm", "FastVlmModel"),
@@ -158,6 +161,7 @@ MODEL_NAMES_MAPPING = OrderedDict(
         ("minicpm4_1", "MiniCPM4_1"),
         ("cohere", "Cohere"),
         ("granite", "Granite"),
+        ("granitemoehybrid", "GraniteMoeHybrid"),
         ("gemma3", "Gemma3ForConditionalGeneration"),
         ("gemma3_text", "Gemma3TextModel"),
         ("shieldgemma2", "ShieldGemma2ForImageClassification"),

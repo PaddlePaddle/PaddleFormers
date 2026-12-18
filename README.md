@@ -116,6 +116,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>granite</td>
     </tr>
     <tr>
+      <td>Granite 4</td>
+      <td>ibm-granite/granite-4.0-350m-base（granitemoehybrid，attention-only 代码适配）</td>
+      <td>granite</td>
+    </tr>
+    <tr>
       <td>Hunyuan Dense V1</td>
       <td>tencent/Hunyuan-0.5B-Pretrain、tencent/Hunyuan-0.5B-Instruct</td>
       <td>hunyuan</td>
@@ -192,6 +197,10 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     </tr>
     <!-- VLM 分类 - 跨行合并开始 -->
     <tr>
+      <td rowspan="9" style="vertical-align: top;">VLM</td>
+      <td>DeepSeek-OCR-2</td>
+      <td>deepseek-community/DeepSeek-OCR-2</td>
+      <td>deepseek_ocr2_native</td>
       <td rowspan="13" style="vertical-align: top;">VLM</td>
       <td>FastVLM</td>
       <td>KamilaMila/FastVLM-0.5B（Transformers 原生格式）</td>
