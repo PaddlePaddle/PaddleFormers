@@ -93,6 +93,16 @@ class MiniCPM3ModelingTest(unittest.TestCase):
 
         self.assertEqual(list(outputs.last_hidden_state.shape), [2, 8, config.hidden_size])
 
+    def test_sdpa_value_width_differs_from_hidden_size(self):
+        config = tiny_minicpm3_config(v_head_dim=4, use_cache=False)
+        config._attn_implementation = "sdpa"
+        model = MiniCPM3Model(config)
+        input_ids = paddle.randint(low=3, high=config.vocab_size - 1, shape=[2, 8], dtype="int64")
+
+        outputs = model(input_ids=input_ids, return_dict=True)
+
+        self.assertEqual(list(outputs.last_hidden_state.shape), [2, 8, config.hidden_size])
+
     def test_tied_lm_head_aoa_config(self):
         config = tiny_minicpm3_config(tie_word_embeddings=True)
 
@@ -113,6 +123,22 @@ class MiniCPM3ModelingTest(unittest.TestCase):
 
         self.assertEqual(list(outputs.logits.shape), [2, 8, config.vocab_size])
         self.assertIsNotNone(outputs.loss)
+
+    def test_causal_lm_all_ignored_labels(self):
+        config = tiny_minicpm3_config(use_cache=False)
+        model = MiniCPM3ForCausalLM(config)
+        input_ids = paddle.randint(low=3, high=config.vocab_size - 1, shape=[2, 8], dtype="int64")
+        labels = paddle.full_like(input_ids, -100)
+
+        loss = model(input_ids=input_ids, labels=labels, return_dict=True).loss
+
+        self.assertEqual(float(loss), 0.0)
+        loss.backward()
+        gradients = [parameter.grad for parameter in model.parameters() if parameter.grad is not None]
+        self.assertTrue(gradients)
+        for gradient in gradients:
+            self.assertTrue(bool(paddle.isfinite(gradient).all()))
+            self.assertEqual(float(paddle.max(paddle.abs(gradient))), 0.0)
 
     def test_from_pretrained_and_auto_model(self):
         config = tiny_minicpm3_config()
