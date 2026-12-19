@@ -41,7 +41,7 @@ class CompareResultsTest(unittest.TestCase):
                 np.save(folder / "initial_logits.npy", np.array([1.0], dtype="float32"))
                 np.savez(folder / "gradient_samples.npz", weight=np.array([1.0], dtype="float32"))
 
-    def test_short_and_convergence_gates(self):
+    def test_long_run_rejects_tail_mismatch(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.fixture(root, 1000)
@@ -49,7 +49,34 @@ class CompareResultsTest(unittest.TestCase):
             path = root / "cinn-train/steps.jsonl"
             original = path.read_text()
             path.write_text(original.replace('"loss": 0.001', '"loss": 1.0'))
-            with self.assertRaisesRegex(ValueError, "converged"):
+            with self.assertRaisesRegex(ValueError, "Tail loss curves differ"):
+                compare(root, True)
+
+    def test_long_run_has_no_absolute_loss_or_reduction_gate(self):
+        # Identical curves need not approach zero or decrease to pass alignment.
+        for tail_loss in (0.1540912, 1.0, 10.0):
+            with self.subTest(tail_loss=tail_loss), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.fixture(root, 1000)
+                for mode in ("dynamic", "cinn"):
+                    path = root / f"{mode}-train/steps.jsonl"
+                    rows = [json.loads(line) for line in path.read_text().splitlines()]
+                    for row in rows[100:]:
+                        row["loss"] = tail_loss
+                    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+                report, _ = compare(root, True)
+                self.assertEqual(report["status"], "passed")
+                self.assertEqual(report["scope"], "long_run_alignment")
+                self.assertAlmostEqual(report["convergence"]["last100_mean"][0], tail_loss)
+                self.assertIn("NOT a convergence verdict", report["convergence"]["scope"])
+                self.assertNotIn("tail_mean_max", report["criteria"]["convergence"])
+                self.assertNotIn("minimum_loss_reduction", report["criteria"]["convergence"])
+
+    def test_long_run_rejects_short_logs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.fixture(root)
+            with self.assertRaisesRegex(ValueError, "Too few steps"):
                 compare(root, True)
 
     def test_reject_loss_gradients_identity_and_missing_backend(self):
