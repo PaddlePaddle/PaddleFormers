@@ -753,6 +753,15 @@ register_template(
 )
 
 register_template(
+    name="deepseek_ocr2_native",
+    format_user=StringFormatter(slots=["{{content}}"]),
+    format_assistant=StringFormatter(slots=["{{content}}"]),
+    format_system=StringFormatter(slots=["{{content}}\n"]),
+    format_prefix=EmptyFormatter(slots=["<｜begin▁of▁sentence｜>"]),
+    mm_plugin=get_mm_plugin(name="deepseek_ocr2_native", image_token="<image>"),
+)
+
+register_template(
     name="molmo",
     format_user=StringFormatter(slots=["{{content}} Assistant:"]),
     format_assistant=StringFormatter(slots=["{{content}}"]),
@@ -945,6 +954,16 @@ register_template(
     chat_sep="<|im_end|>\n",
     suffix=["<|im_end|>\n"],
     mm_plugin=get_mm_plugin(name="lfm2_vl", image_token="<image>"),
+)
+
+
+register_template(
+    name="telechat",
+    format_user=StringFormatter(slots=["<_user>{{content}}<_bot>"]),
+    format_assistant=StringFormatter(slots=["{{content}}"]),
+    format_system=StringFormatter(slots=["<_system>{{content}}"]),
+    suffix=["<_end>"],
+    chat_sep="<_end>",
 )
 
 

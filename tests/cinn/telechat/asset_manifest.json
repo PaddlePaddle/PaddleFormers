@@ -1,0 +1,62 @@
+[
+  {
+    "kind": "checkpoint",
+    "file": "initial.pdparams",
+    "bytes": 2167416236,
+    "sha256": "11cf8c474a87bc54e1e69b1456b44b564621301b095952e5893aa4fb51ed330b",
+    "repo_id": "PaddleCFD/TeleChat-1B-CINN",
+    "repo": "https://git.aistudio.baidu.com/PaddleCFD/TeleChat-1B-CINN.git",
+    "model_page": "https://aistudio.baidu.com/modelsdetail/56812/intro",
+    "path": "cinn/telechat/depth_only_fp32/initial.pdparams"
+  },
+  {
+    "kind": "checkpoint",
+    "file": "config.json",
+    "bytes": 1067,
+    "sha256": "4517dfb50220696a0b1bb6709592a8f0d876eb7b8314c257c21d21f7dd26df6c",
+    "repo_id": "PaddleCFD/TeleChat-1B-CINN",
+    "repo": "https://git.aistudio.baidu.com/PaddleCFD/TeleChat-1B-CINN.git",
+    "model_page": "https://aistudio.baidu.com/modelsdetail/56812/intro",
+    "path": "cinn/telechat/depth_only_fp32/config.json"
+  },
+  {
+    "kind": "checkpoint",
+    "file": "README.md",
+    "bytes": 766,
+    "sha256": "4bdfad3362f18ace5f96c7b40c2b2922f0496898867da1bbca575e971c4d1b0a",
+    "repo_id": "PaddleCFD/TeleChat-1B-CINN",
+    "repo": "https://git.aistudio.baidu.com/PaddleCFD/TeleChat-1B-CINN.git",
+    "model_page": "https://aistudio.baidu.com/modelsdetail/56812/intro",
+    "path": "cinn/telechat/depth_only_fp32/README.md"
+  },
+  {
+    "kind": "data",
+    "file": "train_inputs.npz",
+    "bytes": 31496,
+    "sha256": "4ee7e7c654d285bf872e867b467df9108461eb6ae08074ef0814c4127ff98299",
+    "repo_id": "PaddleCFD/TeleChat-1B-CINN",
+    "repo": "https://git.aistudio.baidu.com/PaddleCFD/TeleChat-1B-CINN.git",
+    "model_page": "https://aistudio.baidu.com/modelsdetail/56812/intro",
+    "path": "scripts/data/train_inputs.npz"
+  },
+  {
+    "kind": "data",
+    "file": "infer_inputs.npz",
+    "bytes": 1556,
+    "sha256": "cbea6af8c258b6e308e338b0a8df7edb4ef72b5b8bea84b630f1cce49035a651",
+    "repo_id": "PaddleCFD/TeleChat-1B-CINN",
+    "repo": "https://git.aistudio.baidu.com/PaddleCFD/TeleChat-1B-CINN.git",
+    "model_page": "https://aistudio.baidu.com/modelsdetail/56812/intro",
+    "path": "scripts/data/infer_inputs.npz"
+  },
+  {
+    "kind": "data",
+    "file": "data_meta.json",
+    "bytes": 1623,
+    "sha256": "2439736e271c8400f3772f45dcaf8d47dd9c628142041f3b52105bb9364a8bef",
+    "repo_id": "PaddleCFD/TeleChat-1B-CINN",
+    "repo": "https://git.aistudio.baidu.com/PaddleCFD/TeleChat-1B-CINN.git",
+    "model_page": "https://aistudio.baidu.com/modelsdetail/56812/intro",
+    "path": "scripts/data/data_meta.json"
+  }
+]

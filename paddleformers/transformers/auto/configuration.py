@@ -33,6 +33,7 @@ __all__ = [
 
 CONFIG_MAPPING_NAMES = OrderedDict(
     [
+        ("deepseek_ocr2", "DeepseekOcr2Config"),
         ("aya_vision", "AyaVisionConfig"),
         ("cohere2", "Cohere2Config"),
         ("deepseek_v3", "DeepseekV3Config"),
@@ -50,6 +51,7 @@ CONFIG_MAPPING_NAMES = OrderedDict(
         ("lfm2_vl", "Lfm2VlConfig"),
         ("hunyuan_v1_dense", "HunYuanDenseV1Config"),
         ("llama", "LlamaConfig"),
+        ("telechat", "TelechatConfig"),
         ("llama4", "Llama4Config"),
         ("llama4_text", "Llama4TextConfig"),
         ("kimi_k2", "KimiK2Config"),
@@ -122,6 +124,7 @@ MODEL_NAMES_MAPPING = OrderedDict(
         ("cohere2", "Cohere2"),
         ("deepseek_v2", "DeepseekV2"),
         ("deepseek_v3", "DeepseekV3"),
+        ("deepseek_ocr2", "DeepseekOcr2Model"),
         ("paligemma", "PaliGemma2"),
         ("paligemma2", "PaliGemma2"),
         ("fast_vlm", "FastVlmModel"),
@@ -135,6 +138,7 @@ MODEL_NAMES_MAPPING = OrderedDict(
         ("lfm2_vl", "Lfm2VlForConditionalGeneration"),
         ("hunyuan_v1_dense", "HunYuanDenseV1"),
         ("llama", "Llama"),
+        ("telechat", "TelechatModel"),
         ("llama4", "Llama4ForConditionalGeneration"),
         ("llama4_text", "Llama4TextModel"),
         ("kimi_k3", "KimiK3"),

@@ -1,0 +1,4 @@
+### model
+fine_tuning: LoRA
+model_name_or_path: deepseek-community/DeepSeek-OCR-2
+output_dir: ./Deepseek-OCR2-SFT-Bengali-lora

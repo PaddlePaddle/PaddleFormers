@@ -812,6 +812,8 @@ def mm_collate_fn(
         input_keys.append("grid_thw")
     else:
         input_keys.append("pixel_values")
+        input_keys.append("pixel_values_local")
+        input_keys.append("num_local_patches")
         input_keys.append("image_grid_thw")
         input_keys.append("pixel_values_videos")
         input_keys.append("video_grid_thw")
@@ -872,6 +874,8 @@ def mm_collate_fn(
         original_token_ids = []
         original_position_ids = []
         pixel_values = []
+        pixel_values_local = []
+        num_local_patches = []
         image_grid_thw = []
         pixel_values_videos = []
         video_grid_thw = []
@@ -895,6 +899,10 @@ def mm_collate_fn(
             mm_inputs = seq.mm_inputs
             if "pixel_values" in mm_inputs:
                 pixel_values.append(mm_inputs["pixel_values"])
+            if "pixel_values_local" in mm_inputs:
+                pixel_values_local.append(mm_inputs["pixel_values_local"])
+            if "num_local_patches" in mm_inputs:
+                num_local_patches.append(mm_inputs["num_local_patches"])
             if "image_grid_thw" in mm_inputs:
                 image_grid_thw.extend(mm_inputs["image_grid_thw"])
             if "pixel_values_videos" in mm_inputs:
@@ -970,6 +978,11 @@ def mm_collate_fn(
                 pixel_values = _pad_and_concat_multimodal_tensors(pixel_values)
             else:
                 pixel_values = paddle.concat(pixel_values, axis=0)
+            pixel_values = paddle.concat(pixel_values, axis=0)
+        if len(pixel_values_local) > 0:
+            pixel_values_local = paddle.concat(pixel_values_local, axis=0)
+        if len(num_local_patches) > 0:
+            num_local_patches = paddle.concat(num_local_patches, axis=0)
         if len(pixel_values_videos) > 0:
             pixel_values_videos = paddle.concat(pixel_values_videos, axis=0)
         if len(input_features) > 0:
@@ -1013,6 +1026,8 @@ def mm_collate_fn(
                 [
                     padded_position_ids,
                     pixel_values,
+                    pixel_values_local,
+                    num_local_patches,
                     image_grid_thw,
                     pixel_values_videos,
                     video_grid_thw,

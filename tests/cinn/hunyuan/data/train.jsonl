@@ -1,0 +1,10 @@
+{"text": "请用一句话解释什么是大语言模型。"}
+{"text": "The capital of France is Paris, and the river that runs through it is the Seine."}
+{"text": "用三句话说明梯度累积的作用。"}
+{"text": "A grouped query attention layer shares key and value heads across query heads."}
+{"text": "混合推理允许模型在快思考和慢思考之间切换。"}
+{"text": "写一个 Python 函数，判断一个整数是否为质数。"}
+{"text": "Rotary position embedding encodes position information by rotating query and key vectors."}
+{"text": "请把下面这句话翻译成英文：今天的天气很好。"}
+{"text": "The model uses RMSNorm with an epsilon of 1e-5."}
+{"text": "解释一下 LoRA 为什么能减少训练显存。"}

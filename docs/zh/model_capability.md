@@ -25,6 +25,8 @@
 |Qwen2|✓|✓|✓|✓|✓|
 |Qwen3|✓|✓|✓|✓|✓|
 |Qwen3-Next|✓|✓|✓|✓|✓|
+|TeleChat|✓|✓|✓|x|x|
+|DeepSeek-OCR-2|x|✓|✓|x|x|
 |FastVLM|x|✓|x|x|x|
 |LFM2-VL|x|✓|✓|x|x|
 |Llama Guard 4|x|✓|✓|x|x|
@@ -39,6 +41,7 @@
 |Qwen2.5-VL|x|✓|✓|x|x|
 |Qwen3-VL|x|✓|✓|x|x|
 |Mistral-Small-3.1|x|✓|✓|x|x|
+
 
 # 分布式能力支持
 |模型|TP + SP|PP|EP|CP|DP|FSDP|
@@ -67,6 +70,8 @@
 |Qwen2|✓|✓|x|x|✓|✓|
 |Qwen3|✓|✓|✓|✓|✓|✓|
 |Qwen3-Next|✓|✓|✓|x|✓|✓|
+|TeleChat|✓|✓|-|x|x|x|
+|DeepSeek-OCR-2|x|x|-|x|x|x|
 |FastVLM|✓|x|-|x|x|x|
 |LFM2-VL|x|x|-|x|x|x|
 |Llama Guard 4|x|x|-|x|x|x|
