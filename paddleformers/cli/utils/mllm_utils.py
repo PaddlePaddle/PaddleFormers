@@ -36,6 +36,7 @@ class MLLMModelMapping:
     paddleocr_vl = "paddleocr_vl"
     ernie4_5_moe_vl = "ernie4_5_moe_vl"
     glm4v_moe = "glm4v_moe"
+    mistral3 = "mistral3"
     deepseek_ocr2 = "deepseek_ocr2"
     molmo = "molmo"
     ovis2 = "ovis2"
@@ -326,6 +327,8 @@ register_multimodel_keys(
 
 register_multimodel_keys(
     MultiModelKeys(
+        model_dtype=MLLMModelMapping.mistral3,
+        aligner="model.multi_modal_projector",
         model_dtype=MLLMModelMapping.deepseek_ocr2,
         aligner=["model.multi_modal_projector", "model.view_separator"],
         llm=["model.language_model", "lm_head"],
