@@ -319,6 +319,13 @@ register_multimodel_keys(
     MultiModelKeys(
         model_dtype=MLLMModelMapping.mistral3,
         aligner="model.multi_modal_projector",
+        llm=["model.language_model", "lm_head"],
+        vision="model.vision_tower",
+    )
+)
+
+register_multimodel_keys(
+    MultiModelKeys(
         model_dtype=MLLMModelMapping.deepseek_ocr2,
         aligner=["model.multi_modal_projector", "model.view_separator"],
         llm=["model.language_model", "lm_head"],

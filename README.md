@@ -146,6 +146,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>llama4</td>
     </tr>
     <tr>
+      <td>MiniCPM</td>
+      <td>openbmb/MiniCPM-1B-sft-bf16、openbmb/MiniCPM4.1-8B</td>
+      <td>jinja</td>
+    </tr>
+    <tr>
       <td>MiMo</td>
       <td>XiaomiMiMo/MiMo-7B-Base</td>
       <td>-（基础模型）</td>

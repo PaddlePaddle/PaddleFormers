@@ -402,6 +402,8 @@ class DeepseekOcr2NativePlugin(BasePlugin):
         # Keep original resolution so the processor, not the generic 768px cap, decides tiling.
         images = [image if isinstance(image, Image.Image) else self._img_download(image) for image in images]
         return processor.image_processor(images, return_tensors="pd")
+
+
 class FastVlmPlugin(BasePlugin):
     """Native FastVLM image tokens are expanded before collation."""
 
@@ -436,18 +438,6 @@ class FastVlmPlugin(BasePlugin):
         for message in messages:
             parts = message["content"].split(IMAGE_PLACEHOLDER)
             message["content"] = parts[0] + "".join(self.image_token * next(counts) + part for part in parts[1:])
-        return messages
-
-    def process_tokens(self, tokens, processor, labels=None):
-        labels = deepcopy(tokens) if labels is None else deepcopy(labels)
-        return [-100 if token == processor.image_token_id else label for token, label in zip(tokens, labels)]
-
-        if images:
-            if self.image_token != processor.image_token:
-                raise ValueError("FastVLM template and processor image tokens must match")
-            expanded, _ = processor.expand_image_placeholders([message["content"] for message in messages], mm_inputs)
-            for message, content in zip(messages, expanded):
-                message["content"] = content
         return messages
 
 
@@ -1966,12 +1956,6 @@ class PixtralPlugin(BasePlugin):
     image_end_token: str = "[IMG_END]"
 
     def _get_mm_inputs(
-class InternVLPlugin(BasePlugin):
-    r"""InternVL3 / InternVL3.5: each image is split into 448x448 tiles and every tile becomes `image_seq_length`
-    `<IMG_CONTEXT>` tokens, wrapped in `<img>` ... `</img>` as `InternVLProcessor` does."""
-
-    @override
-    def get_mm_inputs(
         self,
         images,
         videos,
@@ -1997,17 +1981,6 @@ class InternVLPlugin(BasePlugin):
             patch_size = getattr(processor, "patch_size", 14) * getattr(processor, "spatial_merge_size", 2)
             mm_inputs.update(image_processor(images, patch_size=patch_size, return_tensors="pd"))
 
-        self._validate_input(processor, images, videos, audios)
-        if len(images) == 0:
-            return {}
-        # The image processor tiles the original image; resize only when max/min pixels are set explicitly.
-        images = self._regularize_images(
-            images,
-            image_max_pixels=getattr(processor, "image_max_pixels", None) or float("inf"),
-            image_min_pixels=getattr(processor, "image_min_pixels", None) or 0,
-        )["images"]
-        mm_inputs = dict(processor.image_processor(images, return_tensors="pd"))
-        mm_inputs.pop("image_flags", None)
         return mm_inputs
 
     @override
@@ -2050,6 +2023,33 @@ class InternVLPlugin(BasePlugin):
             message["content"] = content
 
         self.masked_tokens = [self.image_token, self.image_break_token, self.image_end_token]
+        return messages
+
+
+@dataclass
+class InternVLPlugin(BasePlugin):
+    r"""InternVL3 / InternVL3.5: each image is split into 448x448 tiles and every tile becomes `image_seq_length`
+    `<IMG_CONTEXT>` tokens, wrapped in `<img>` ... `</img>` as `InternVLProcessor` does."""
+
+    @override
+    def get_mm_inputs(self, images, videos, audios, processor, **kwargs):
+        self._validate_input(processor, images, videos, audios)
+        if len(images) == 0:
+            return {}
+        # The image processor tiles the original image; resize only when max/min pixels are set explicitly.
+        images = self._regularize_images(
+            images,
+            image_max_pixels=getattr(processor, "image_max_pixels", None) or float("inf"),
+            image_min_pixels=getattr(processor, "image_min_pixels", None) or 0,
+        )["images"]
+        mm_inputs = dict(processor.image_processor(images, return_tensors="pd"))
+        mm_inputs.pop("image_flags", None)
+        return mm_inputs
+
+    @override
+    def process_messages(self, messages, images, videos, audios, mm_inputs, processor):
+        self._validate_input(processor, images, videos, audios)
+        self._validate_messages(messages, images, videos, audios)
         if len(images) == 0:
             return messages
 
