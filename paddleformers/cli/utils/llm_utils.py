@@ -137,6 +137,14 @@ def get_lora_target_modules(model):
             ".*mlp.w2.*",
             ".*mlp.c_proj.*",
         ]
+    elif model.config.model_type == "mimo":
+        # MTP is checkpoint-only; do not add trainable adapters to its layers.
+        target_modules = [
+            "(?!.*mtp_layers).*qkv_proj.*",
+            "(?!.*mtp_layers).*up_gate_proj.*",
+            "(?!.*mtp_layers).*down_proj.*",
+            "(?!.*mtp_layers).*o_proj.*",
+        ]
     elif model.config.model_type == "fast_vlm":
         target_modules = [
             "model.language_model.*self_attn.(q_proj|k_proj|v_proj|o_proj|qkv_proj)",
@@ -546,6 +554,28 @@ def get_lora_target_modules(model):
             # Projector
             ".*mlp_AR.*linear_1.*",
             ".*mlp_AR.*linear_2.*",
+        ]
+    elif model.config.model_type == "mistral3":
+        target_modules = [
+            # Language model
+            "model.language_model.*q_proj.*",
+            "model.language_model.*k_proj.*",
+            "model.language_model.*v_proj.*",
+            "model.language_model.*o_proj.*",
+            "model.language_model.*gate_proj.*",
+            "model.language_model.*up_proj.*",
+            "model.language_model.*down_proj.*",
+            # Vision encoder
+            "model.vision_tower.*q_proj.*",
+            "model.vision_tower.*k_proj.*",
+            "model.vision_tower.*v_proj.*",
+            "model.vision_tower.*o_proj.*",
+            "model.vision_tower.*gate_proj.*",
+            "model.vision_tower.*up_proj.*",
+            "model.vision_tower.*down_proj.*",
+            # Multimodal projector
+            "model.multi_modal_projector.*linear_1.*",
+            "model.multi_modal_projector.*linear_2.*",
         ]
     elif model.config.model_type == "phi3":
         target_modules = [

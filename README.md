@@ -55,7 +55,7 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
   <tbody>
     <!-- LLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="27" style="vertical-align: top;">LLM</td>
+      <td rowspan="29" style="vertical-align: top;">LLM</td>
       <td>DeepSeekv3</td>
       <td>deepseek-ai/DeepSeek-V3-Base、deepseek-ai/DeepSeek-V3、deepseek-ai/DeepSeek-V3-0324</td>
       <td>deepseek3</td>
@@ -151,6 +151,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>jinja</td>
     </tr>
     <tr>
+      <td>MiMo</td>
+      <td>XiaomiMiMo/MiMo-7B-Base</td>
+      <td>-（基础模型）</td>
+    </tr>
+    <tr>
       <td>MiniMax-Text-01</td>
       <td>MiniMaxAI/MiniMax-Text-01</td>
       <td>minimax</td>
@@ -203,6 +208,9 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
     <!-- VLM 分类 - 跨行合并开始 -->
     <tr>
       <td rowspan="9" style="vertical-align: top;">VLM</td>
+      <td>Mistral-Small-3.1</td>
+      <td>mistralai/Mistral-Small-3.1-24B-Instruct-2503</td>
+      <td>mistral3</td>
       <td>DeepSeek-OCR-2</td>
       <td>deepseek-community/DeepSeek-OCR-2</td>
       <td>deepseek_ocr2_native</td>

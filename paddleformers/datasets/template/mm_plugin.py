@@ -402,6 +402,8 @@ class DeepseekOcr2NativePlugin(BasePlugin):
         # Keep original resolution so the processor, not the generic 768px cap, decides tiling.
         images = [image if isinstance(image, Image.Image) else self._img_download(image) for image in images]
         return processor.image_processor(images, return_tensors="pd")
+
+
 class FastVlmPlugin(BasePlugin):
     """Native FastVLM image tokens are expanded before collation."""
 
@@ -436,18 +438,6 @@ class FastVlmPlugin(BasePlugin):
         for message in messages:
             parts = message["content"].split(IMAGE_PLACEHOLDER)
             message["content"] = parts[0] + "".join(self.image_token * next(counts) + part for part in parts[1:])
-        return messages
-
-    def process_tokens(self, tokens, processor, labels=None):
-        labels = deepcopy(tokens) if labels is None else deepcopy(labels)
-        return [-100 if token == processor.image_token_id else label for token, label in zip(tokens, labels)]
-
-        if images:
-            if self.image_token != processor.image_token:
-                raise ValueError("FastVLM template and processor image tokens must match")
-            expanded, _ = processor.expand_image_placeholders([message["content"] for message in messages], mm_inputs)
-            for message, content in zip(messages, expanded):
-                message["content"] = content
         return messages
 
 
@@ -1961,12 +1951,11 @@ class GlmOcrPlugin(BasePlugin):
 
 
 @dataclass
-class InternVLPlugin(BasePlugin):
-    r"""InternVL3 / InternVL3.5: each image is split into 448x448 tiles and every tile becomes `image_seq_length`
-    `<IMG_CONTEXT>` tokens, wrapped in `<img>` ... `</img>` as `InternVLProcessor` does."""
+class PixtralPlugin(BasePlugin):
+    image_break_token: str = "[IMG_BREAK]"
+    image_end_token: str = "[IMG_END]"
 
-    @override
-    def get_mm_inputs(
+    def _get_mm_inputs(
         self,
         images,
         videos,
@@ -1974,6 +1963,76 @@ class InternVLPlugin(BasePlugin):
         processor,
         **kwargs,
     ):
+        mm_inputs = {}
+        if len(images) != 0:
+            image_processor = getattr(processor, "image_processor", None)
+            images = [
+                self._preprocess_image(
+                    self._img_download(image) if isinstance(image, str) else image,
+                    image_max_pixels=getattr(processor, "image_max_pixels", 768 * 768),
+                    image_min_pixels=getattr(processor, "image_min_pixels", 32 * 32),
+                )
+                for image in images
+            ]
+            imglens = kwargs.get("imglens", None)
+            if imglens is not None:
+                images = _make_batched_images(images, imglens)
+
+            patch_size = getattr(processor, "patch_size", 14) * getattr(processor, "spatial_merge_size", 2)
+            mm_inputs.update(image_processor(images, patch_size=patch_size, return_tensors="pd"))
+
+        return mm_inputs
+
+    @override
+    def process_messages(
+        self,
+        messages,
+        images,
+        videos,
+        audios,
+        mm_inputs,
+        processor,
+    ):
+        self._validate_input(processor, images, videos, audios)
+        self._validate_messages(messages, images, videos, audios)
+
+        patch_size = getattr(processor, "patch_size", 14) * getattr(processor, "spatial_merge_size", 2)
+        image_sizes = mm_inputs.get("image_sizes", [])
+        if len(image_sizes) != len(images):
+            raise ValueError("image_sizes must contain exactly one size for each provided image")
+        messages = deepcopy(messages)
+        num_image_tokens = 0
+
+        from ...transformers.pixtral.processor import expand_image_tokens
+
+        for message in messages:
+            parts = message["content"].split(IMAGE_PLACEHOLDER)
+            content = parts[0]
+            for suffix in parts[1:]:
+                content += (
+                    expand_image_tokens(
+                        image_sizes[num_image_tokens],
+                        patch_size,
+                        self.image_token,
+                        self.image_break_token,
+                        self.image_end_token,
+                    )
+                    + suffix
+                )
+                num_image_tokens += 1
+            message["content"] = content
+
+        self.masked_tokens = [self.image_token, self.image_break_token, self.image_end_token]
+        return messages
+
+
+@dataclass
+class InternVLPlugin(BasePlugin):
+    r"""InternVL3 / InternVL3.5: each image is split into 448x448 tiles and every tile becomes `image_seq_length`
+    `<IMG_CONTEXT>` tokens, wrapped in `<img>` ... `</img>` as `InternVLProcessor` does."""
+
+    @override
+    def get_mm_inputs(self, images, videos, audios, processor, **kwargs):
         self._validate_input(processor, images, videos, audios)
         if len(images) == 0:
             return {}
@@ -1988,15 +2047,7 @@ class InternVLPlugin(BasePlugin):
         return mm_inputs
 
     @override
-    def process_messages(
-        self,
-        messages,
-        images,
-        videos,
-        audios,
-        mm_inputs,
-        processor,
-    ):
+    def process_messages(self, messages, images, videos, audios, mm_inputs, processor):
         self._validate_input(processor, images, videos, audios)
         self._validate_messages(messages, images, videos, audios)
         if len(images) == 0:
@@ -2142,6 +2193,7 @@ PLUGINS = {
     "llama4": Llama4Plugin,
     "qwen2_omni": Qwen2OmniPlugin,
     "glm_ocr": GlmOcrPlugin,
+    "pixtral": PixtralPlugin,
     "molmo": MolmoPlugin,
     "kimi_k3": KimiK3Plugin,
     "internvl": InternVLPlugin,
