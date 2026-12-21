@@ -442,7 +442,8 @@ class FalconH1Model(FalconH1PretrainedModel):
             raise ValueError("Specify exactly one of input_ids or inputs_embeds")
         if attn_mask_startend_row_indices is not None:
             raise NotImplementedError(
-                "Packed attention indices do not reset Falcon-H1 recurrent states; use an unpacked batch"
+                "Packed attention indices do not reset Falcon-H1 recurrent states; "
+                "set use_attn_mask_startend_row_indices: false and packing: false"
             )
         if attention_mask is not None and attention_mask.ndim == 4:
             # The standard training collator supplies a binary causal mask.

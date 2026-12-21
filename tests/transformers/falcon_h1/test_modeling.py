@@ -153,6 +153,10 @@ class FalconH1Test(unittest.TestCase):
         packed = gen_self_attn_mask([list(range(4)), list(range(5))], 9, False)
         with self.assertRaisesRegex(ValueError, "packed masks"):
             model(self.ids[:1], attention_mask=paddle.to_tensor(packed), use_cache=False)
+        with self.assertRaisesRegex(
+            NotImplementedError, "use_attn_mask_startend_row_indices: false and packing: false"
+        ):
+            model(self.ids, attn_mask_startend_row_indices=paddle.zeros([2, 1, 9, 1], dtype="int32"))
 
     def test_standard_lora_targets_cover_both_branches(self):
         from paddleformers.cli.utils.llm_utils import get_lora_target_modules

@@ -1,0 +1,9 @@
+{
+  "seq_length": 128,
+  "prompts": [
+    "你好，请用一句话介绍你自己。",
+    "Write a short summary of the benefits of regular exercise.",
+    "为什么海水是咸的？",
+    "Explain grouped query attention in one sentence."
+  ]
+}

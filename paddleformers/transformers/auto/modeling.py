@@ -29,7 +29,6 @@ from .configuration import (
     MODEL_NAMES_MAPPING,
     AutoConfig,
     PretrainedConfig,
-    resolve_minicpm4_1_model_type,
 )
 from .factory import _LazyAutoMapping
 
@@ -54,21 +53,26 @@ __all__ = [
 
 MAPPING_NAMES = OrderedDict(
     [
+        ("DeepseekOcr2", "deepseek_ocr2"),
         ("AyaVision", "aya_vision"),
         ("Cohere2", "cohere2"),
         ("DeepseekV3", "deepseek_v3"),
         ("DeepseekV32", "deepseek_v32"),
         ("PaliGemma2", "paligemma2"),
+        ("FastVlm", "fast_vlm"),
         ("DiffTransformer", "diff_transformer"),
         ("Ernie4_5", "ernie4_5"),
         ("Ernie4_5_Moe", "ernie4_5_moe"),
         ("Ernie4_5_VLMoe", "ernie4_5_moe_vl"),
         ("PaddleOCRVL", "paddleocr_vl"),
+        ("Mistral", "mistral"),
         ("Lfm2Vl", "lfm2_vl"),
         ("Lfm2", "lfm2"),
         ("HunYuanDenseV1", "hunyuan"),
         ("Llama", "llama"),
+        ("Telechat", "telechat"),
         ("Llama4", "llama4"),
+        ("MiMo", "mimo"),
         ("KimiK2", "kimi_k2"),
         ("KimiK3", "kimi_k3"),
         ("Qwen2", "qwen2"),
@@ -82,18 +86,21 @@ MAPPING_NAMES = OrderedDict(
         ("Qwen3VLMoe", "qwen3_vl_moe"),
         ("Qwen3_5Moe", "qwen3_5"),
         ("Qwen3_5", "qwen3_5"),
+        ("Mistral3", "mistral3"),
+        ("Pixtral", "pixtral"),
         ("Glm4Moe", "glm4_moe"),
         ("GlmMoeDsa", "glm_moe_dsa"),
         ("MiniMax", "minimax"),
         ("MiniMaxM2", "minimax_m2"),
         ("MiniCPM", "minicpm"),
-        ("MiniCPM4_1", "minicpm4_1"),
         ("DeepseekV4", "deepseek_v4"),
         ("GptOss", "gpt_oss"),
         ("MiniCPM3", "minicpm3"),
+        ("SmolLM3", "smollm3"),
         ("SeedOss", "seed_oss"),
         ("Cohere", "cohere"),
         ("Granite", "granite"),
+        ("GraniteMoeHybrid", "granitemoehybrid"),
         ("Phi3", "phi3"),
         ("Phi4MM", "phi4_multimodal"),
         ("Phi4Multimodal", "phi4_multimodal"),
@@ -110,9 +117,12 @@ MAPPING_NAMES = OrderedDict(
         ("StableLm", "stablelm"),
         ("Molmo", "molmo"),
         ("Olmo2", "olmo2"),
+        ("Ovis2", "ovis2"),
         ("Olmo3", "olmo3"),
+        ("InternLM", "internlm"),
         ("InternLM3", "intern_lm3"),
         ("InternLM2", "intern"),
+        ("InternVLChat", "internvl"),
     ]
 )
 
@@ -203,13 +213,10 @@ class _BaseAutoModelClass:
         config_file_path,
         config=None,
         is_lora=False,
-        model_type_override=None,
     ):
         if config is None:
             with io.open(config_file_path, encoding="utf-8") as f:
                 config = json.load(f)
-
-        resolved_model_type = resolve_minicpm4_1_model_type(config, model_type_override)
 
         # Get class name corresponds to this configuration
         if is_standard_config(config):
@@ -222,7 +229,7 @@ class _BaseAutoModelClass:
         # Sort the MAPPING_NAMES to reorder the model class names with longest-first rule
         # thus the names with same prefix can be correctly inferred
         # such as QWen and QWen2MOE, QWen2MOE is the longest prefix of QWen2MOEModel
-        model_name = "MiniCPM4_1Model" if resolved_model_type == "minicpm4_1" else None
+        model_name = None
         SORTED_MAPPING_NAMES = dict(sorted(MAPPING_NAMES.items(), key=lambda x: len(x[0]), reverse=True))
         if model_name is None and init_class:
             for model_flag, name in SORTED_MAPPING_NAMES.items():
@@ -260,10 +267,10 @@ class _BaseAutoModelClass:
         try:
             model_class = getattr(import_class, init_class)
             return model_class
-        except AttributeError:
-            model_class = getattr(import_class, init_class + "Deprecated")
-            return model_class
         except AttributeError as err:
+            deprecated = getattr(import_class, init_class + "Deprecated", None)
+            if deprecated is not None:
+                return deprecated
             try:
                 new_import_class = importlib.import_module(f"paddleformers.transformers.{class_name}")
                 model_class = getattr(new_import_class, init_class)
@@ -288,7 +295,6 @@ class _BaseAutoModelClass:
 
     @classmethod
     def _from_pretrained(cls, pretrained_model_name_or_path, task=None, *model_args, **kwargs):
-        model_type_override = kwargs.pop("model_type_override", None)
         if task:
             if cls._task_choice:
                 cls._name_mapping = get_name_mapping(task)
@@ -355,7 +361,6 @@ class _BaseAutoModelClass:
                 pretrained_model_name_or_path,
                 config_file,
                 is_lora=is_lora,
-                model_type_override=model_type_override,
             )
             logger.info(f"We are using {model_class} to load '{pretrained_model_name_or_path}'.")
             return model_class.from_pretrained(pretrained_model_name_or_path, *model_args, **kwargs)

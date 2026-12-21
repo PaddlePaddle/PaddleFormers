@@ -1,0 +1,42 @@
+{
+  "model": {
+    "config.json": {
+      "bytes": 1369,
+      "sha256": "b68c730d4ec7a7ba4592d85a635432f0a29f9bb510f5e5d0003936e0e16b5b3b"
+    },
+    "generation_config.json": {
+      "bytes": 221,
+      "sha256": "18412541e00d1012d8d3878d2787e49a5d6e5b0997cb49c3d6111ce75b2d8f08"
+    },
+    "model.safetensors": {
+      "bytes": 1078050648,
+      "sha256": "a754f42f019f47a8da96c34552b56b5482c1a6a2c29efcdaf9fecdcaeb2401d2"
+    },
+    "special_tokens_map.json": {
+      "bytes": 146,
+      "sha256": "eb0954f10121cee77ba00c41d4b2715880c81a3356c98bb513045dc9fb556c22"
+    },
+    "tokenizer.json": {
+      "bytes": 6054305,
+      "sha256": "74186d78208d63b25f33f91b9daac2900f29ae678a198b131c889e87710870e4"
+    },
+    "tokenizer_config.json": {
+      "bytes": 170766,
+      "sha256": "76b090953b653848a05902c7b536e9b0fb477884cdaeb90625d5bff91d5f510f"
+    }
+  },
+  "data": {
+    "data/train.jsonl": {
+      "bytes": 753,
+      "sha256": "5ca2401540ebd4407e0b37a5066ce320520998d78fd0ce46f74b94458ad23646"
+    },
+    "data/inference.json": {
+      "bytes": 250,
+      "sha256": "c3587684508b4783217b2fa9b1450d18494fe7cd2bab345b276a516ae41ecd85"
+    },
+    "data/gsm8k_train.jsonl": {
+      "bytes": 4166206,
+      "sha256": "17f347dc51477c50d4efb83959dbb7c56297aba886e5544ee2aaed3024813465"
+    }
+  }
+}

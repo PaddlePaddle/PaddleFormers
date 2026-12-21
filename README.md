@@ -55,7 +55,7 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
   <tbody>
     <!-- LLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="22" style="vertical-align: top;">LLM</td>
+      <td rowspan="29" style="vertical-align: top;">LLM</td>
       <td>DeepSeekv3</td>
       <td>deepseek-ai/DeepSeek-V3-Base、deepseek-ai/DeepSeek-V3、deepseek-ai/DeepSeek-V3-0324</td>
       <td>deepseek3</td>
@@ -64,6 +64,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>Cohere</td>
       <td>CohereForAI/aya-expanse-8b、CohereForAI/aya-expanse-32b</td>
       <td>aya</td>
+    </tr>
+    <tr>
+      <td>SmolLM3</td>
+      <td>HuggingFaceTB/SmolLM3-3B</td>
+      <td>smollm3</td>
     </tr>
     <tr>
       <td>StableLM</td>
@@ -111,9 +116,19 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>granite</td>
     </tr>
     <tr>
+      <td>Granite 4</td>
+      <td>ibm-granite/granite-4.0-350m-base（granitemoehybrid，attention-only 代码适配）</td>
+      <td>granite</td>
+    </tr>
+    <tr>
       <td>Hunyuan Dense V1</td>
       <td>tencent/Hunyuan-0.5B-Pretrain、tencent/Hunyuan-0.5B-Instruct</td>
       <td>hunyuan</td>
+    </tr>
+    <tr>
+      <td>InternLM</td>
+      <td>internlm/internlm-7b</td>
+      <td>-（基础模型）</td>
     </tr>
     <tr>
       <td>Llama-3</td>
@@ -121,9 +136,24 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>llama3</td>
     </tr>
     <tr>
+      <td>Mistral</td>
+      <td>mistralai/Mistral-7B-Instruct-v0.3</td>
+      <td>-</td>
+    </tr>
+    <tr>
       <td>Llama-4-Text</td>
       <td>meta-llama/Llama-4-Scout-17B-16E、meta-llama/Llama-4-Maverick-17B-128E</td>
       <td>llama4</td>
+    </tr>
+    <tr>
+      <td>MiniCPM</td>
+      <td>openbmb/MiniCPM-1B-sft-bf16、openbmb/MiniCPM4.1-8B</td>
+      <td>jinja</td>
+    </tr>
+    <tr>
+      <td>MiMo</td>
+      <td>XiaomiMiMo/MiMo-7B-Base</td>
+      <td>-（基础模型）</td>
     </tr>
     <tr>
       <td>MiniMax-Text-01</td>
@@ -170,9 +200,26 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>Qwen/Qwen3.5-MoE</td>
       <td>qwen3_5、qwen3_5_nothink</td>
     </tr>
+    <tr>
+      <td>TeleChat</td>
+      <td>Tele-AI/TeleChat-1B</td>
+      <td>telechat</td>
+    </tr>
     <!-- VLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="8" style="vertical-align: top;">VLM</td>
+      <td rowspan="9" style="vertical-align: top;">VLM</td>
+      <td>Mistral-Small-3.1</td>
+      <td>mistralai/Mistral-Small-3.1-24B-Instruct-2503</td>
+      <td>mistral3</td>
+      <td>DeepSeek-OCR-2</td>
+      <td>deepseek-community/DeepSeek-OCR-2</td>
+      <td>deepseek_ocr2_native</td>
+      <td rowspan="13" style="vertical-align: top;">VLM</td>
+      <td>FastVLM</td>
+      <td>KamilaMila/FastVLM-0.5B（Transformers 原生格式）</td>
+      <td>fast_vlm</td>
+    </tr>
+    <tr>
       <td>LFM2-VL</td>
       <td>LiquidAI/LFM2.5-VL-450M</td>
       <td>lfm2_vl</td>
@@ -206,6 +253,21 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>Molmo</td>
       <td>allenai/Molmo-7B-D-0924、allenai/Molmo-7B-O-0924、allenai/Molmo-72B-0924</td>
       <td>molmo</td>
+    </tr>
+    <tr>
+      <td>Ovis2</td>
+      <td>AIDC-AI/Ovis2-1B（Qwen2 文本骨干）</td>
+      <td>ovis2</td>
+    </tr>
+    <tr>
+      <td>InternVL3</td>
+      <td>OpenGVLab/InternVL3-1B</td>
+      <td>internvl3</td>
+    </tr>
+    <tr>
+      <td>InternVL3.5</td>
+      <td>OpenGVLab/InternVL3_5-1B</td>
+      <td>internvl3_5</td>
     </tr>
     <tr>
       <td>Qwen2.5-VL</td>
