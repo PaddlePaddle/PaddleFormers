@@ -55,7 +55,7 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
   <tbody>
     <!-- LLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="27" style="vertical-align: top;">LLM</td>
+      <td rowspan="29" style="vertical-align: top;">LLM</td>
       <td>DeepSeekv3</td>
       <td>deepseek-ai/DeepSeek-V3-Base、deepseek-ai/DeepSeek-V3、deepseek-ai/DeepSeek-V3-0324</td>
       <td>deepseek3</td>
@@ -144,6 +144,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>Llama-4-Text</td>
       <td>meta-llama/Llama-4-Scout-17B-16E、meta-llama/Llama-4-Maverick-17B-128E</td>
       <td>llama4</td>
+    </tr>
+    <tr>
+      <td>MiMo</td>
+      <td>XiaomiMiMo/MiMo-7B-Base</td>
+      <td>-（基础模型）</td>
     </tr>
     <tr>
       <td>MiniMax-Text-01</td>
