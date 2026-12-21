@@ -2185,6 +2185,7 @@ PLUGINS = {
     "ernie_vl": ErnieVLPlugin,
     "ovis2": Ovis2Plugin,
     "qwen2_vl": Qwen2VLPlugin,
+    "llavaonevision1_5": Qwen2VLPlugin,
     "aya_vision": AyaVisionPlugin,
     "paddleocr_vl": PaddleOCRVLPlugin,
     "qwen3_vl": Qwen3VLPlugin,

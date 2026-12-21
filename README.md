@@ -220,6 +220,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>fast_vlm</td>
     </tr>
     <tr>
+      <td>LLaVA-OneVision-1.5</td>
+      <td>lmms-lab/LLaVA-OneVision-1.5-4B-Instruct</td>
+      <td>llavaonevision1_5</td>
+    </tr>
+    <tr>
       <td>LFM2-VL</td>
       <td>LiquidAI/LFM2.5-VL-450M</td>
       <td>lfm2_vl</td>
