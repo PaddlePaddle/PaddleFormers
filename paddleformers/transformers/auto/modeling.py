@@ -70,6 +70,7 @@ MAPPING_NAMES = OrderedDict(
         ("Lfm2Vl", "lfm2_vl"),
         ("Lfm2", "lfm2"),
         ("HunYuanDenseV1", "hunyuan"),
+        ("Index", "index"),
         ("Llama", "llama"),
         ("Telechat", "telechat"),
         ("Llama4", "llama4"),
