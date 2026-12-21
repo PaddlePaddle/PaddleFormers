@@ -17,6 +17,8 @@
 |LLaMA3|✓|✓|✓|✓|✓|
 |Mistral|x|✓|✓|x|x|
 |LLaMA4-Text|✓|✓|✓|x|x|
+|MiniCPM|x|✓|✓|x|x|
+|MiMo|✓|✓|✓|✓|x|
 |MiniMax-Text-01|✓|✓|✓|x|x|
 |OpenELM|✓|✓|✓|✓|✓|
 |OLMo2|✓|✓|✓|✓|✓|
@@ -29,6 +31,7 @@
 |DeepSeek-OCR-2|x|✓|✓|x|x|
 |FastVLM|x|✓|x|x|x|
 |LFM2-VL|x|✓|✓|x|x|
+|LLaVA-OneVision-1.5|x|✓|✓|x|x|
 |Llama Guard 4|x|✓|✓|x|x|
 |🏛️ERNIE-4.5-VL|x|✓|✓|x|x|
 |Phi-4-multimodal|x|✓|✓|x|x|
@@ -41,7 +44,6 @@
 |Qwen2.5-VL|x|✓|✓|x|x|
 |Qwen3-VL|x|✓|✓|x|x|
 |Mistral-Small-3.1|x|✓|✓|x|x|
-
 
 # 分布式能力支持
 |模型|TP + SP|PP|EP|CP|DP|FSDP|
@@ -62,6 +64,8 @@
 |LLaMA3|✓|✓|-|x|✓|✓|
 |Mistral|✓|✓|-|x|✓|x|
 |LLaMA4-Text|x|x|x|x|✓|✓|
+|MiniCPM|✓|✓|-|x|✓|x|
+|MiMo|✓|✓|-|x|✓|✓|
 |MiniMax-Text-01|x|x|x|x|✓|✓|
 |OpenELM|x|✓|-|x|✓|✓|
 |OLMo2|✓|✓|-|x|✓|✓|
@@ -74,6 +78,7 @@
 |DeepSeek-OCR-2|x|x|-|x|x|x|
 |FastVLM|✓|x|-|x|x|x|
 |LFM2-VL|x|x|-|x|x|x|
+|LLaVA-OneVision-1.5|x|x|-|x|x|x|
 |Llama Guard 4|x|x|-|x|x|x|
 |🏛️ERNIE-4.5-VL|✓|✓|✓|x|✓|✓|
 |Phi-4-multimodal|x|x|-|x|✓|✓|

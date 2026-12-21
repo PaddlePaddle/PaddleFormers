@@ -1185,7 +1185,7 @@ class LLaVAOneVision1_5ForConditionalGeneration(LLaVAOneVision1_5PretrainedModel
         inputs_embeds=None,
         cache_position=None,
         position_ids=None,
-        use_cache=False,
+        use_cache=True,
         pixel_values=None,
         pixel_values_videos=None,
         image_grid_thw=None,

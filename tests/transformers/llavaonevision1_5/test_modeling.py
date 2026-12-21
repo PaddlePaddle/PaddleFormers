@@ -175,6 +175,24 @@ class LLaVAOneVision1_5TextModelTest(unittest.TestCase):
             ).logits.numpy()
         np.testing.assert_array_equal(expected, actual)
 
+    def test_generation_enables_cache_without_changing_forward_default(self):
+        self.assertTrue(self.config.text_config.use_cache)
+        model = LLaVAOneVision1_5ForConditionalGeneration(self.config).eval()
+        input_ids = paddle.to_tensor([[1, 2, 3]], dtype="int64")
+        with paddle.no_grad():
+            self.assertIsNone(model(input_ids=input_ids).past_key_values)
+            prepared = model.prepare_inputs_for_generation(input_ids)
+            self.assertTrue(prepared["use_cache"])
+            prefill = model(**prepared)
+            self.assertEqual(prefill.past_key_values.get_seq_length(), 3)
+            continued_ids = paddle.concat([input_ids, paddle.to_tensor([[4]], dtype="int64")], axis=-1)
+            prepared = model.prepare_inputs_for_generation(continued_ids, past_key_values=prefill.past_key_values)
+            self.assertEqual(list(prepared["input_ids"].shape), [1, 1])
+            cached = model(**prepared)
+            expected = model(input_ids=continued_ids).logits[:, -1:]
+        self.assertEqual(cached.past_key_values.get_seq_length(), 4)
+        np.testing.assert_allclose(cached.logits.numpy(), expected.numpy(), atol=1e-6, rtol=1e-5)
+
     def test_recompute_backward_disables_cache(self):
         # The official text config enables caching. Training with recompute must
         # still reproduce the uncached gradients, including an explicit cache request.

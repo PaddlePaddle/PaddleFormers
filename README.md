@@ -55,7 +55,7 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
   <tbody>
     <!-- LLM 分类 - 跨行合并开始 -->
     <tr>
-      <td rowspan="27" style="vertical-align: top;">LLM</td>
+      <td rowspan="29" style="vertical-align: top;">LLM</td>
       <td>DeepSeekv3</td>
       <td>deepseek-ai/DeepSeek-V3-Base、deepseek-ai/DeepSeek-V3、deepseek-ai/DeepSeek-V3-0324</td>
       <td>deepseek3</td>
@@ -146,6 +146,16 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>llama4</td>
     </tr>
     <tr>
+      <td>MiniCPM</td>
+      <td>openbmb/MiniCPM-1B-sft-bf16、openbmb/MiniCPM4.1-8B</td>
+      <td>jinja</td>
+    </tr>
+    <tr>
+      <td>MiMo</td>
+      <td>XiaomiMiMo/MiMo-7B-Base</td>
+      <td>-（基础模型）</td>
+    </tr>
+    <tr>
       <td>MiniMax-Text-01</td>
       <td>MiniMaxAI/MiniMax-Text-01</td>
       <td>minimax</td>
@@ -208,6 +218,11 @@ PaddleFormers 是基于百度深度学习框架 PaddlePaddle 搭建的 Transform
       <td>FastVLM</td>
       <td>KamilaMila/FastVLM-0.5B（Transformers 原生格式）</td>
       <td>fast_vlm</td>
+    </tr>
+    <tr>
+      <td>LLaVA-OneVision-1.5</td>
+      <td>lmms-lab/LLaVA-OneVision-1.5-4B-Instruct</td>
+      <td>llavaonevision1_5</td>
     </tr>
     <tr>
       <td>LFM2-VL</td>

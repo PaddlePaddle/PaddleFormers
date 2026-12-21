@@ -368,6 +368,14 @@ import_structure = {
     ],
     "llama4.multimodal": ["Llama4ForConditionalGeneration", "Llama4VisionEncoderLayer", "Llama4VisionModel"],
     "llama4.processor": ["Llama4Processor", "Llama4ProcessorKwargs"],
+    "mimo.configuration": ["MiMoConfig"],
+    "mimo.modeling": [
+        "MiMoModel",
+        "MiMoPretrainedModel",
+        "MiMoMTPLayer",
+        "MiMoForCausalLM",
+        "MiMoForCausalLMPipe",
+    ],
     "optimization": [
         "LinearDecayWithWarmup",
         "ConstScheduleWithWarmup",
@@ -550,19 +558,12 @@ import_structure = {
     "minicpm.configuration": ["MiniCPMConfig"],
     "minicpm.modeling": [
         "MiniCPMModel",
+        "MiniCPMPretrainedModel",
         "MiniCPMForCausalLM",
         "MiniCPMForCausalLMPipe",
         "MiniCPMForSequenceClassification",
     ],
     "minicpm": [],
-    "minicpm4_1.configuration": ["MiniCPM4_1Config"],
-    "minicpm4_1.modeling": [
-        "MiniCPM4_1Model",
-        "MiniCPM4_1ForCausalLM",
-        "MiniCPM4_1ForCausalLMPipe",
-        "MiniCPM4_1ForSequenceClassification",
-    ],
-    "minicpm4_1": [],
     "deepseek_v4.configuration": ["DeepseekV4Config"],
     "deepseek_v4": ["DeepseekV4ForCausalLMPipe", "DeepseekV4ForCausalLM"],
     "minimax.configuration": ["MiniMaxConfig"],
@@ -770,10 +771,10 @@ if TYPE_CHECKING:
     from .kimi_k25 import *
     from .llama import *
     from .llavaonevision1_5 import *
+    from .mimo import *
     from .telechat import *
     from .minicpm import *
     from .minicpm3 import *
-    from .minicpm4_1 import *
     from .minimax import *
     from .minimax_m2 import *
     from .mistral import *
