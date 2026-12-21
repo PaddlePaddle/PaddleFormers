@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+results/
+experiments/
+*.log
+*.npy
+*.pdparams
+cinn_jit_kernel_evidence.json

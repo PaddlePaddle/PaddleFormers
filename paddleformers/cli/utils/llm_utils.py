@@ -77,7 +77,16 @@ def get_lora_target_modules(model):
         ]
     elif model.config.model_type == "bloom":
         target_modules = [".*query_key_value.*", ".*dense.*", ".*dense_h_to_4h.*", ".*dense_4h_to_h.*"]
-    elif model.config.model_type in ["llama", "llama4_text", "llama4", "jamba", "olmo2", "cohere", "internlm"]:
+    elif model.config.model_type in [
+        "llama",
+        "llama4_text",
+        "llama4",
+        "jamba",
+        "olmo2",
+        "cohere",
+        "internlm",
+        "smollm3",
+    ]:
         target_modules = [
             ".*q_proj.*",
             ".*v_proj.*",
@@ -224,6 +233,8 @@ def get_lora_target_modules(model):
             ".*v_proj.*",
             ".*o_proj.*",
             ".*gate.*",
+            ".*up_proj.*",
+            ".*down_proj.*",
             ".*w1.*",
             ".*w2.*",
             ".*w3.*",
@@ -576,6 +587,15 @@ def get_lora_target_modules(model):
             ".*mlp.fc1.*",
             ".*mlp.fc2.*",
         ]
+    elif model.config.model_type == "telechat":
+        target_modules = [
+            ".*query.*",
+            ".*key_value.*",
+            ".*dense.*",
+            ".*gate_proj.*",
+            ".*up_proj.*",
+            ".*down_proj.*",
+        ]
     elif model.config.model_type == "glm4v_moe":
         target_modules = [
             # language_model
@@ -645,6 +665,16 @@ def get_lora_target_modules(model):
             ".*w1.*",
             ".*w2.*",
             ".*w3.*",
+        ]
+    elif model.config.model_type == "deepseek_ocr2":
+        target_modules = [
+            "model.language_model.*self_attn.(q_proj|k_proj|v_proj|o_proj)",
+            "model.language_model.*mlp.*(gate_proj|up_proj|down_proj)",
+            "model.vision_tower.sam_encoder.*attn.(qkv|proj)",
+            "model.vision_tower.sam_encoder.*mlp.(lin1|lin2)",
+            "model.vision_tower.vision_encoder.*self_attn.(q_proj|k_proj|v_proj|o_proj|qkv_proj)",
+            "model.vision_tower.vision_encoder.*mlp.(gate_proj|up_proj|down_proj|up_gate_proj)",
+            "model.multi_modal_projector",
         ]
     else:
         raise ValueError(f"Unknown base_model_prefix: {model.config.model_type}.")

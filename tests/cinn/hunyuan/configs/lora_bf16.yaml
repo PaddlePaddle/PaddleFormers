@@ -1,0 +1,34 @@
+# Hunyuan Dense V1 0.5B · bf16 LoRA 固定配置
+# 动态图与 CINN 两侧使用完全相同的配置，任何一项改动都会让对比失效。
+
+seed: 23
+# 权重精度：直接使用模型仓库里的 bf16 权重，不做 FP32 转换
+dtype: bfloat16
+
+# 数据：全量对比用 GSM8K；MICRO=1 时切到 10~20 step 的极小测试集
+train_data: data/gsm8k_train.jsonl
+micro_data: data/train.jsonl
+
+# LoRA
+rank: 8
+alpha: 16
+# 仅用于记录：本脚本训练时不做 dropout（保证可复现）
+dropout: 0.0
+# Hunyuan 的线性层在 eager 实现里是融合的：qkv_proj / up_gate_proj
+targets:
+  - qkv_proj
+  - o_proj
+  - up_gate_proj
+  - down_proj
+
+# 优化器：AdamW，固定学习率，无权重衰减、无梯度裁剪
+learning_rate: 0.0001
+weight_decay: 0.0
+beta1: 0.9
+beta2: 0.999
+epsilon: 1.0e-08
+
+# 数据与形状
+seq_length: 128
+infer_seq_length: 128
+batch_size: 1

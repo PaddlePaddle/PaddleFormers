@@ -1,0 +1,26 @@
+{
+  "scope": "FP32 alignment between Paddle dynamic and SOT+CINN on the same official Granite 4.0-350M-base checkpoint and fixed GSM8K batches; descriptive performance, not a convergence claim",
+  "fixed_before_experiment": true,
+  "initial_logits_atol": 0.001,
+  "first_step_loss_atol": 0.001,
+  "first20_loss_atol": 0.005,
+  "gradient_sample_atol": 0.001,
+  "gradient_sample_rtol": 0.01,
+  "argmax_agreement_min": 0.999,
+  "require_finite": true,
+  "convergence": {
+    "minimum_steps": 1000,
+    "tail_mae_absolute_floor": 0.01,
+    "tail_mae_relative": 0.05,
+    "tail_window": 100
+  },
+  "timing": {
+    "warmup_steps_formal": 50,
+    "inference_warmup_formal": 50,
+    "measured_training_steps_cap": 100,
+    "inference_iterations_formal": 150,
+    "exclude": "first step (CINN compilation), warmup steps and the gradient-diagnostic step from all timing statistics"
+  },
+  "compile_evidence_required": "Compiling subgraph with CINN backend",
+  "performance_gain_required": false
+}

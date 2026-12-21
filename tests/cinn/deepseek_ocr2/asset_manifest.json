@@ -1,0 +1,63 @@
+[
+  {
+    "kind": "weight",
+    "file": "config.json",
+    "bytes": 1560,
+    "sha256": "e0fa30689e89c01e5dc6d1fea15271281aeb120781716776a534b0e9c139dc49",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/PaddleClas/deepseek-ocr-2/media/cinn%2Fdeepseek_ocr2%2Fnative_depth_fp32_20261202%2Fconfig.json?ref=8edf3727b91c0ba4aee8171b49346966ebf19898"
+  },
+  {
+    "kind": "weight",
+    "file": "initial.pdparams",
+    "bytes": 2523509595,
+    "sha256": "84ccfa91de53fa56000fe2c52dc0dedcacb5be1d1e52229ebb18e9e66ab0b382",
+    "url": "https://git.aistudio.baidu.com/api/v1/repos/PaddleClas/deepseek-ocr-2/media/cinn%2Fdeepseek_ocr2%2Fnative_depth_fp32_20261202%2Finitial.pdparams?ref=2915261843c908f4386b4c819079d0af96dc8aaa"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/config.json",
+    "bytes": 2588,
+    "sha256": "e2bb23b49b445f0bfd6eeb978bac9f19a2df82cb38472754e4ae83662d18f845",
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-OCR-2/resolve/aaa02f3811945a91062062994c5c4a3f4c0af2b0/config.json"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/processor_config.json",
+    "bytes": 460,
+    "sha256": "0fe7ba9aa6b967a90e4af40d43c8030cbdd3dbcfbb387b8907625d5e54f0dbbe",
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-OCR-2/resolve/aaa02f3811945a91062062994c5c4a3f4c0af2b0/processor_config.json"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/special_tokens_map.json",
+    "bytes": 801,
+    "sha256": "ab4bd57ce17d62e39e0a39e739de1e407484f090f0b2c7e391312bca7a5b061a",
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-OCR-2/resolve/aaa02f3811945a91062062994c5c4a3f4c0af2b0/special_tokens_map.json"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/tokenizer.json",
+    "bytes": 9979544,
+    "sha256": "a02f8fd5228c90256bb4f6554c34a579d48f909e5beb232dc4afad870b55a8b4",
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-OCR-2/resolve/aaa02f3811945a91062062994c5c4a3f4c0af2b0/tokenizer.json"
+  },
+  {
+    "kind": "asset",
+    "file": "assets/tokenizer_config.json",
+    "bytes": 165938,
+    "sha256": "a0cbe8464049da1f891b7a12676de06af4cb54c130995d42f71adc1c30c6e9f3",
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-OCR-2/resolve/aaa02f3811945a91062062994c5c4a3f4c0af2b0/tokenizer_config.json"
+  },
+  {
+    "kind": "asset",
+    "file": "data/images24.npz",
+    "bytes": 3613374,
+    "sha256": "37ada9317bb4676633e6e4da9df5cdfd9c66e882fbcb2192cf95c405ffb2e3d5"
+  },
+  {
+    "kind": "asset",
+    "file": "data/images_manifest.json",
+    "bytes": 1655,
+    "sha256": "784f3ae0ed49f00e284557d2a21a6b92829e6963ccc0d32df47cbc2b0a467267"
+  }
+]
