@@ -546,11 +546,9 @@ class LLaVAOneVision1_5PretrainedModel(PretrainedModel):
 
     @classmethod
     def _gen_aoa_config(cls, config: Llavaonevision1_5Config):
-        mapping = getattr(cls, "_checkpoint_conversion_mapping", {})
-        llm_target = next((v for v in mapping.values() if "language_model" in v), "language_model")
-        visual_target = next((v for v in mapping.values() if "visual" in v), "visual")
-        llm_prefix = f"{llm_target}." if not llm_target.endswith(".") else llm_target
-        visual_prefix = f"{visual_target}." if not visual_target.endswith(".") else visual_target
+        prefix = f"{cls.base_model_prefix}." if cls.base_model_prefix else ""
+        llm_prefix = f"{prefix}language_model."
+        visual_prefix = f"{prefix}visual."
 
         aoa_statements = [
             f"model.embed_tokens.weight -> {llm_prefix}embed_tokens.weight",
@@ -598,11 +596,9 @@ class LLaVAOneVision1_5PretrainedModel(PretrainedModel):
 
     @classmethod
     def _gen_inv_aoa_config(cls, config: Llavaonevision1_5Config):
-        mapping = getattr(cls, "_checkpoint_conversion_mapping", {})
-        llm_target = next((v for v in mapping.values() if "language_model" in v), "language_model")
-        visual_target = next((v for v in mapping.values() if "visual" in v), "visual")
-        llm_prefix = f"{llm_target}." if not llm_target.endswith(".") else llm_target
-        visual_prefix = f"{visual_target}." if not visual_target.endswith(".") else visual_target
+        prefix = f"{cls.base_model_prefix}." if cls.base_model_prefix else ""
+        llm_prefix = f"{prefix}language_model."
+        visual_prefix = f"{prefix}visual."
 
         aoa_statements = [
             f"{llm_prefix}embed_tokens.weight -> model.embed_tokens.weight",
@@ -725,7 +721,7 @@ class LLaVAOneVision1_5TextModel(LLaVAOneVision1_5PretrainedModel):
         position_ids: Optional[paddle.Tensor] = None,
         past_key_values: Optional[Cache] = None,
         inputs_embeds: Optional[paddle.Tensor] = None,
-        use_cache: Optional[bool] = None,
+        use_cache: Optional[bool] = False,
         output_attentions: Optional[bool] = None,
         output_hidden_states: Optional[bool] = None,
         return_dict: Optional[bool] = None,
@@ -737,6 +733,8 @@ class LLaVAOneVision1_5TextModel(LLaVAOneVision1_5PretrainedModel):
             output_hidden_states if output_hidden_states is not None else self.config.output_hidden_states
         )
         use_cache = use_cache if use_cache is not None else self.config.use_cache
+        if self.training and self.config.recompute_granularity == "full":
+            use_cache = False
         return_dict = return_dict if return_dict is not None else self.config.use_return_dict
 
         if input_ids is not None and inputs_embeds is not None:
@@ -869,7 +867,6 @@ class LLaVAOneVision1_5CausalLMOutputWithPast(ModelOutput):
 @register_base_model
 class LLaVAOneVision1_5Model(LLaVAOneVision1_5PretrainedModel):
     base_model_prefix = ""
-    _checkpoint_conversion_mapping = {"^model": "language_model"}
     config: Llavaonevision1_5Config
     _no_split_modules = ["LLaVAOneVision1_5DecoderLayer", "RiceBlock"]
 
@@ -1033,7 +1030,7 @@ class LLaVAOneVision1_5Model(LLaVAOneVision1_5PretrainedModel):
         position_ids: Optional[paddle.Tensor] = None,
         past_key_values: Optional[Cache] = None,
         inputs_embeds: Optional[paddle.Tensor] = None,
-        use_cache: Optional[bool] = None,
+        use_cache: Optional[bool] = False,
         output_attentions: Optional[bool] = None,
         output_hidden_states: Optional[bool] = None,
         return_dict: Optional[bool] = None,
@@ -1103,10 +1100,6 @@ class LLaVAOneVision1_5Model(LLaVAOneVision1_5PretrainedModel):
 
 
 class LLaVAOneVision1_5ForConditionalGeneration(LLaVAOneVision1_5PretrainedModel):
-    _checkpoint_conversion_mapping = {
-        "^visual": "model.visual",
-        r"^model(?!\.(language_model|visual))": "model.language_model",
-    }
     _tied_weights_keys = {"lm_head.weight": "model.language_model.embed_tokens.weight"}
     config_class = Llavaonevision1_5Config
 
@@ -1139,7 +1132,7 @@ class LLaVAOneVision1_5ForConditionalGeneration(LLaVAOneVision1_5PretrainedModel
         past_key_values: Optional[Cache] = None,
         inputs_embeds: Optional[paddle.Tensor] = None,
         labels: Optional[paddle.Tensor] = None,
-        use_cache: Optional[bool] = None,
+        use_cache: Optional[bool] = False,
         output_attentions: Optional[bool] = None,
         output_hidden_states: Optional[bool] = None,
         pixel_values: Optional[paddle.Tensor] = None,
@@ -1192,7 +1185,7 @@ class LLaVAOneVision1_5ForConditionalGeneration(LLaVAOneVision1_5PretrainedModel
         inputs_embeds=None,
         cache_position=None,
         position_ids=None,
-        use_cache=True,
+        use_cache=False,
         pixel_values=None,
         pixel_values_videos=None,
         image_grid_thw=None,
@@ -1317,9 +1310,7 @@ class RiceTransformerPretrainedModel(LLaVAOneVision1_5PretrainedModel):
 
         return recompute(create_custom_forward(layer_module), hidden_states, cu_seqlens, position_embeddings)
 
-    def forward(
-        self, hidden_states: paddle.Tensor, grid_thw: paddle.Tensor, is_verifying: bool = False
-    ) -> paddle.Tensor:
+    def forward(self, hidden_states: paddle.Tensor, grid_thw: paddle.Tensor) -> paddle.Tensor:
         hidden_states = self.patch_embed(hidden_states)
         rotary_pos_emb = self.rot_pos_emb(grid_thw)
         img_feats = hidden_states.shape[0]
@@ -1375,12 +1366,6 @@ class RiceTransformerPretrainedModel(LLaVAOneVision1_5PretrainedModel):
                     position_embeddings=position_embeddings,
                 )
 
-        if is_verifying:
-            segments = []
-            for i in range(1, len(new_cu)):
-                segments.append(hidden_states[new_cu[i - 1] + 1 : new_cu[i]])
-            return paddle.cat(segments, axis=0)
-
         output_segments = []
         for i in range(1, len(new_cu)):
             output_segments.append(hidden_states[new_cu[i - 1] + 1 : new_cu[i]])
@@ -1391,12 +1376,14 @@ class RiceTransformerPretrainedModel(LLaVAOneVision1_5PretrainedModel):
 
 
 LLaVAOneVision1_5ForCausalLM = LLaVAOneVision1_5ForConditionalGeneration
+LLaVAOneVision1_5_ForConditionalGeneration = LLaVAOneVision1_5ForConditionalGeneration
 
 
 __all__ = [
     "LLaVAOneVision1_5",
     "LLaVAOneVision1_5ForCausalLM",
     "LLaVAOneVision1_5ForConditionalGeneration",
+    "LLaVAOneVision1_5_ForConditionalGeneration",
     "LLaVAOneVision1_5Model",
     "LLaVAOneVision1_5PretrainedModel",
     "LLaVAOneVision1_5TextModel",

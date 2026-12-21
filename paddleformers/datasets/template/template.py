@@ -1153,7 +1153,7 @@ register_template(
     format_tools=ToolFormatter(tool_format="qwen"),
     chat_sep="<|im_end|>\n",
     suffix=["<|im_end|>\n"],
-    mm_plugin=get_mm_plugin(name="llavaonevision1_5", image_token="<image>", video_token="<video>"),
+    mm_plugin=get_mm_plugin(name="llavaonevision1_5", image_token="<|image_pad|>", video_token="<|video_pad|>"),
 )
 
 register_template(

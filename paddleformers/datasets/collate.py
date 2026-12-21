@@ -978,7 +978,6 @@ def mm_collate_fn(
                 pixel_values = _pad_and_concat_multimodal_tensors(pixel_values)
             else:
                 pixel_values = paddle.concat(pixel_values, axis=0)
-            pixel_values = paddle.concat(pixel_values, axis=0)
         if len(pixel_values_local) > 0:
             pixel_values_local = paddle.concat(pixel_values_local, axis=0)
         if len(num_local_patches) > 0:

@@ -23,6 +23,7 @@ import_structure = {
         "LLaVAOneVision1_5",
         "LLaVAOneVision1_5ForCausalLM",
         "LLaVAOneVision1_5ForConditionalGeneration",
+        "LLaVAOneVision1_5_ForConditionalGeneration",
         "LLaVAOneVision1_5Model",
         "LLaVAOneVision1_5PretrainedModel",
         "LLaVAOneVision1_5TextModel",

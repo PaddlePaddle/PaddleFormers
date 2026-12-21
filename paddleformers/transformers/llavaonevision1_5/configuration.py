@@ -93,7 +93,7 @@ class LLaVAOneVision1_5TextConfig(PretrainedConfig):
         max_position_embeddings=262144,
         initializer_range=0.02,
         rms_norm_eps=1e-06,
-        use_cache=True,
+        use_cache=False,
         tie_word_embeddings=False,
         rope_theta=1000000.0,
         attention_bias=False,

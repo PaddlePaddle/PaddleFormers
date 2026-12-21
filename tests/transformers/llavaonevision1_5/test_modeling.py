@@ -12,13 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
+import os
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 import paddle
 
 from paddleformers.transformers import (
+    AutoConfig,
     AutoModelForConditionalGeneration,
     Llavaonevision1_5Config,
     LLaVAOneVision1_5ForConditionalGeneration,
@@ -58,17 +62,6 @@ class RiceTransformerModelTest(unittest.TestCase):
             output = model(pixel_values, grid_thw)
 
         self.assertEqual(output.shape, [1, 48])
-
-    def test_verify_forward_shape_before_merger(self):
-        model = RiceTransformerPretrainedModel(self.config)
-        model.eval()
-        pixel_values = paddle.randn([4, 3 * 14 * 14], dtype="float32")
-        grid_thw = paddle.to_tensor([[1, 2, 2]], dtype="int64")
-
-        with paddle.no_grad():
-            output = model(pixel_values, grid_thw, is_verifying=True)
-
-        self.assertEqual(output.shape, [4, 32])
 
 
 class LLaVAOneVision1_5TextModelTest(unittest.TestCase):
@@ -158,6 +151,15 @@ class LLaVAOneVision1_5TextModelTest(unittest.TestCase):
             ).logits.numpy()
         with tempfile.TemporaryDirectory() as tmp_dir:
             model.save_pretrained(tmp_dir, safe_serialization=True)
+            # Official checkpoints omit model_type and use the underscored architecture.
+            config_path = os.path.join(tmp_dir, "config.json")
+            with open(config_path, encoding="utf-8") as stream:
+                config_dict = json.load(stream)
+            config_dict.pop("model_type", None)
+            config_dict["architectures"] = ["LLaVAOneVision1_5_ForConditionalGeneration"]
+            with open(config_path, "w", encoding="utf-8") as stream:
+                json.dump(config_dict, stream)
+            self.assertIsInstance(AutoConfig.from_pretrained(tmp_dir), Llavaonevision1_5Config)
             reloaded = AutoModelForConditionalGeneration.from_pretrained(
                 tmp_dir,
                 load_checkpoint_format="flex_checkpoint",
@@ -172,6 +174,117 @@ class LLaVAOneVision1_5TextModelTest(unittest.TestCase):
                 input_ids=input_ids, pixel_values=pixel_values, image_grid_thw=image_grid_thw
             ).logits.numpy()
         np.testing.assert_array_equal(expected, actual)
+
+    def test_recompute_backward_disables_cache(self):
+        # The official text config enables caching. Training with recompute must
+        # still reproduce the uncached gradients, including an explicit cache request.
+        self.config.text_config.use_cache = True
+        model = LLaVAOneVision1_5TextModel(self.config.text_config)
+        model.train()
+        input_ids = paddle.to_tensor([[1, 2, 3, 4, 5]], dtype="int64")
+        reference = model(input_ids=input_ids, return_dict=True)
+        self.assertIsNone(reference.past_key_values)
+        reference.last_hidden_state.square().mean().backward()
+        expected = {name: param.grad.numpy().copy() for name, param in model.named_parameters()}
+        model.clear_gradients()
+        self.config.text_config.recompute_granularity = "full"
+        self.config.text_config.recompute_method = "uniform"
+        self.config.text_config.recompute_num_layers = 1
+        actual = model(input_ids=input_ids, use_cache=True, return_dict=True)
+        self.assertIsNone(actual.past_key_values)
+        actual.last_hidden_state.square().mean().backward()
+        np.testing.assert_allclose(reference.last_hidden_state.numpy(), actual.last_hidden_state.numpy(), atol=1e-6)
+        for name, param in model.named_parameters():
+            self.assertTrue(bool(paddle.isfinite(param.grad).all()))
+            np.testing.assert_allclose(expected[name], param.grad.numpy(), rtol=1e-5, atol=1e-6, err_msg=name)
+
+    def test_projector_freezing_and_lora_targets(self):
+        from paddleformers.cli.utils.mllm_utils import (
+            freeze_model_parameters,
+            get_multimodel_lora_target_modules,
+        )
+
+        model = LLaVAOneVision1_5ForConditionalGeneration(self.config)
+        targets = ["model.visual.merger.mlp.0", "model.visual.blocks.0.attn.qkv"]
+        self.assertEqual(get_multimodel_lora_target_modules(model, targets, "freeze_aligner"), targets[1:])
+        self.assertEqual(get_multimodel_lora_target_modules(model, targets, "freeze_vision"), targets[:1])
+        for frozen in ("aligner", "vision"):
+            freeze_model_parameters(model, f"freeze_{frozen}")
+            merger_count = 0
+            tower_count = 0
+            for name, parameter in model.named_parameters():
+                if name.startswith("model.visual.merger."):
+                    merger_count += 1
+                    self.assertEqual(parameter.stop_gradient, frozen == "aligner", name)
+                elif name.startswith("model.visual."):
+                    tower_count += 1
+                    self.assertEqual(parameter.stop_gradient, frozen == "vision", name)
+            self.assertGreater(merger_count, 0)
+            self.assertGreater(tower_count, 0)
+
+    def test_multimodal_template_expands_and_wraps_placeholders(self):
+        from paddleformers.datasets.template.mm_plugin import get_mm_plugin
+
+        plugin = get_mm_plugin("llavaonevision1_5", image_token="<|image_pad|>", video_token="<|video_pad|>")
+        processor = SimpleNamespace(image_processor=SimpleNamespace(merge_size=2))
+        messages = [{"role": "user", "content": "First <image>, second <image>, video <video>."}]
+        mm_inputs = {
+            "image_grid_thw": paddle.to_tensor([[1, 2, 2], [1, 4, 2]]),
+            "video_grid_thw": paddle.to_tensor([[2, 2, 2]]),
+        }
+        for expand, counts in ((True, (3, 2)), (False, (2, 1))):
+            plugin.expand_mm_tokens = expand
+            result = plugin.process_messages(messages, [None, None], [None], [], mm_inputs, processor)
+            content = result[0]["content"]
+            self.assertNotIn("<image>", content)
+            self.assertNotIn("<video>", content)
+            self.assertEqual(content.count("<|image_pad|>"), counts[0])
+            self.assertEqual(content.count("<|video_pad|>"), counts[1])
+            self.assertEqual(content.count("<|vision_start|>"), 3)
+            self.assertEqual(content.count("<|vision_end|>"), 3)
+        self.assertIn("<image>", messages[0]["content"])
+
+    def test_collate_flattened_image_patches(self):
+        from paddleformers.datasets.collate import mm_collate_fn
+        from paddleformers.datasets.SFTDataset import Sequence as SFTSequence
+
+        model = LLaVAOneVision1_5ForConditionalGeneration(self.config).eval()
+        ids = [1, self.config.vision_start_token_id, self.config.image_token_id, 2, 3]
+        sequences = [
+            SFTSequence(
+                token_ids=ids,
+                position_ids=list(range(len(ids))),
+                labels=[-100, -100, -100, 2, 3],
+                num_examples=1,
+                mm_inputs={
+                    "pixel_values": paddle.ones([4, 3 * 14 * 14]),
+                    "image_grid_thw": paddle.to_tensor([[1, 2, 2]], dtype="int64"),
+                },
+            )
+            for _ in range(2)
+        ]
+        batch = mm_collate_fn(
+            [sequences],
+            template=None,
+            processor=None,
+            tokenizer=SimpleNamespace(pad_token_id=0),
+            training_args=SimpleNamespace(
+                num_nextn_predict_layers=0,
+                context_parallel_size=1,
+                tensor_model_parallel_size=1,
+                sequence_parallel=False,
+                fp8=False,
+            ),
+            model_args=SimpleNamespace(use_attn_mask_startend_row_indices=True, use_global_causal_attn=False),
+            max_seq_len=10,
+            padding_free=False,
+            model=model,
+        )
+        self.assertEqual(batch["pixel_values"].shape, [8, 3 * 14 * 14])
+        self.assertEqual(batch["image_grid_thw"].shape, [2, 3])
+        with paddle.no_grad():
+            output = model(**batch)
+        self.assertTrue(bool(paddle.isfinite(output.loss)))
 
 
 if __name__ == "__main__":

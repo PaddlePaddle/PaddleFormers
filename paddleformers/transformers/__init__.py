@@ -351,6 +351,7 @@ import_structure = {
     "llavaonevision1_5.configuration": ["Llavaonevision1_5Config", "LLaVAOneVision1_5TextConfig", "RiceConfig"],
     "llavaonevision1_5.modeling": [
         "LLaVAOneVision1_5ForConditionalGeneration",
+        "LLaVAOneVision1_5_ForConditionalGeneration",
         "LLaVAOneVision1_5Model",
         "LLaVAOneVision1_5PretrainedModel",
         "LLaVAOneVision1_5TextModel",
@@ -799,10 +800,8 @@ if TYPE_CHECKING:
     from .qwen3_vl_moe import *
     from .seed_oss import *
     from .shieldgemma2 import *
-    from .glm_ocr import *
     from .pixtral import *
     from .mistral3 import *
-    from .openelm import *
     from .smollm3 import *
     from .stablelm import *
 else:

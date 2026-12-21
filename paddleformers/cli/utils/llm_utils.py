@@ -343,7 +343,7 @@ def get_lora_target_modules(model):
             "model.visual.*mlp.fc1.*",
             "model.visual.*mlp.fc2.*",
             # Multimodal Projector
-            "model.multi_modal_projector.*",
+            "model.visual.merger.*",
         ]
     elif model.config.model_type == "qwen2_moe":
         target_modules = [
