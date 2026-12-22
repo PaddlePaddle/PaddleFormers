@@ -48,6 +48,12 @@ def parallel_matmul(
     Returns:
         rst for matmul
     """
+    if tensor_model_parallel_size <= 1 and not logit_weights.is_distributed:
+        logits = paddle.matmul(lm_output, logit_weights, transpose_y=transpose_y)
+        if bias is not None:
+            logits += bias
+        return logits
+
     if get_env_device() == "xpu":
         try:
             from paddle_xpu.layers.nn import parallel_matmul as xpu_parallel_matmul
