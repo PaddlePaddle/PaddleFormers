@@ -433,7 +433,15 @@ def run_sft(
     runtime_timer = RuntimeTimer("Creating SFT MapDataset")
 
     # Load tokenizer & processor & dataset
-    tokenizer = AutoTokenizer.from_pretrained(model_args.model_name_or_path)
+    # Some checkpoints ship tokenizer files that disagree with the reference
+    # tokenizer (Moondream2 pairs with ``moondream/starmie-v1``), so the model
+    # config may declare the authoritative tokenizer source.
+    resolved_tokenizer_name_or_path = (
+        getattr(model_args, "tokenizer_name_or_path", None)
+        or getattr(model_config, "tokenizer_name_or_path", None)
+        or model_args.model_name_or_path
+    )
+    tokenizer = AutoTokenizer.from_pretrained(resolved_tokenizer_name_or_path)
     add_new_special_tokens(tokenizer, data_args.new_special_tokens_path)
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token_id = tokenizer.eos_token_id

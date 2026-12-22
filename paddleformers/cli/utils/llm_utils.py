@@ -1085,6 +1085,22 @@ def get_model_max_position_embeddings(config: PretrainedConfig) -> Optional[int]
     return None
 
 
+def get_tokenizer_name_or_path(model_name_or_path: str, tokenizer_name_or_path: Optional[str] = None) -> str:
+    """Resolve the tokenizer source, honouring the one declared by the model config.
+
+    Some checkpoints ship tokenizer files that disagree with the tokenizer their
+    weights were trained with (Moondream2 pairs with ``moondream/starmie-v1``), so
+    the config may declare the authoritative source.
+    """
+    if tokenizer_name_or_path is not None:
+        return tokenizer_name_or_path
+    try:
+        config = PretrainedConfig.from_pretrained(model_name_or_path)
+    except OSError:
+        return model_name_or_path
+    return getattr(config, "tokenizer_name_or_path", None) or model_name_or_path
+
+
 def read_res(
     model_name_or_path: str,
     tensor_queue: mp.Queue,
@@ -1093,7 +1109,9 @@ def read_res(
 ):
     from ..utils.env import USE_FAST_TOKENIZER
 
-    tokenizer = AutoTokenizer.from_pretrained(model_name_or_path, padding_side="left", use_fast=USE_FAST_TOKENIZER)
+    tokenizer = AutoTokenizer.from_pretrained(
+        get_tokenizer_name_or_path(model_name_or_path), padding_side="left", use_fast=USE_FAST_TOKENIZER
+    )
 
     paddle.device.set_device("cpu")
     paddle.disable_static()
@@ -1133,7 +1151,9 @@ def read_res_dynamic_insert(
 ):
     from ..utils.env import USE_FAST_TOKENIZER
 
-    tokenizer = AutoTokenizer.from_pretrained(model_name_or_path, padding_side="left", use_fast=USE_FAST_TOKENIZER)
+    tokenizer = AutoTokenizer.from_pretrained(
+        get_tokenizer_name_or_path(model_name_or_path), padding_side="left", use_fast=USE_FAST_TOKENIZER
+    )
 
     paddle.device.set_device("cpu")
     paddle.disable_static()
@@ -1180,7 +1200,9 @@ def speculate_read_res(
 ):
     from ..utils.env import USE_FAST_TOKENIZER
 
-    tokenizer = AutoTokenizer.from_pretrained(model_name_or_path, padding_side="left", use_fast=USE_FAST_TOKENIZER)
+    tokenizer = AutoTokenizer.from_pretrained(
+        get_tokenizer_name_or_path(model_name_or_path), padding_side="left", use_fast=USE_FAST_TOKENIZER
+    )
     paddle.device.set_device("cpu")
     paddle.disable_static()
     outputs = []
