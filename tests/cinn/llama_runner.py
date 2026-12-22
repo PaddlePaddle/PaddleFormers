@@ -14,7 +14,6 @@
 
 """Shared Llama4/Guard4 CINN runner; import does not start a GPU run."""
 
-import argparse
 import hashlib
 import json
 import os
@@ -28,33 +27,7 @@ import numpy as np
 import paddle
 
 from tests.cinn.checkpoint_utils import strict_set_state_dict
-
-
-def parse_args(kind, argv=None):
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--kind", choices=[kind], default=kind)
-    parser.add_argument("--mode", choices=["dynamic", "cinn"], required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--adapt", action="store_true")
-    parser.add_argument("--compile-vision", action="store_true")
-    parser.add_argument("--real", action="store_true")
-    parser.add_argument("--steps", type=int, default=20)
-    parser.add_argument("--checkpoint", type=Path)
-    parser.add_argument("--config", type=Path)
-    parser.add_argument("--freeze-large-embeddings", action="store_true")
-    parser.add_argument("--freeze-moe", action="store_true")
-    parser.add_argument("--infer", action="store_true")
-    parser.add_argument("--warmup", type=int, default=50 if kind == "text" else 10)
-    parser.add_argument("--iterations", type=int, default=200 if kind == "text" else 30)
-    parser.add_argument("--resume", type=Path)
-    options = parser.parse_args(argv)
-    if options.kind == "text" and options.compile_vision:
-        parser.error("--compile-vision only applies to Llama Guard4")
-    if options.steps < 1 or options.warmup < 0 or options.iterations < 1:
-        parser.error("steps/iterations must be positive and warmup must be nonnegative")
-    if options.infer and (options.checkpoint is None or not options.checkpoint.is_file()):
-        raise ValueError("Independent inference requires an existing checkpoint")
-    return options
+from tests.cinn.llama_cli import parse_args
 
 
 def run_inference(options, net, args):
@@ -198,6 +171,150 @@ def run_training(options, model, net, args, samples, source_commit, initial_hash
     print("FINISHED", flush=True)
 
 
+def build_samples(options, c):
+    if options.kind == "guard":
+        image_token_count = int(
+            (c.vision_config.image_size // c.vision_config.patch_size * c.vision_config.pixel_shuffle_ratio) ** 2
+        )
+        ids = paddle.to_tensor([[1] + [c.image_token_index] * image_token_count + [2, 3, 4, 5, 6, 7]], dtype="int64")
+        pixels = paddle.randn([1, 3, c.vision_config.image_size, c.vision_config.image_size])
+    else:
+        image_token_count = 0
+        ids = paddle.to_tensor([[1, 100, 2, 3, 4, 5, 6, 7]], dtype="int64")
+        pixels = paddle.randn([1, 3, 28, 28])
+    samples = []
+    if options.real:
+        from PIL import Image
+        from transformers import AutoTokenizer
+
+        token_path = str(options.resource_dir / "assets")
+        tok = AutoTokenizer.from_pretrained(token_path, local_files_only=True)
+        if options.kind == "text":
+            data = [json.loads(s) for s in (options.resource_dir / "data/gsm8k_24.jsonl").read_text().splitlines()][
+                :24
+            ]
+            texts = [v["question"] + "\n" + v["answer"] for v in data]
+        else:
+            data = np.load(str(options.resource_dir / "data/images24.npz"))
+            texts = ["Image class ID: " + str(int(v)) + "." for v in data["labels"]]
+        if len(texts) < 24:
+            raise ValueError("Real-data runs require 20 training and 4 held-out samples")
+        texts = texts[:24]
+        sequence_length = image_token_count + 64 if options.kind == "guard" else 65
+        for i, text in enumerate(texts):
+            values = tok.encode(text, add_special_tokens=False)
+            if options.kind == "guard":
+                values = [c.image_token_index] * image_token_count + values
+            values = values[:sequence_length]
+            n = len(values)
+            padded = values + [0] * (sequence_length - n)
+            x = paddle.to_tensor([padded[:-1]], dtype="int64")
+            y = paddle.to_tensor([padded[1:n] + [-100] * (sequence_length - n)], dtype="int64")
+            if options.kind == "guard":
+                im = (
+                    np.asarray(
+                        Image.fromarray(data["images"][i]).resize(
+                            (c.vision_config.image_size, c.vision_config.image_size)
+                        ),
+                        dtype="float32",
+                    )
+                    / 127.5
+                    - 1
+                )
+                sample = [x, paddle.to_tensor(im.transpose(2, 0, 1)[None])]
+            else:
+                sample = [x]
+            samples.append((sample, y))
+        ids = samples[0][0][0]
+        if options.kind == "guard":
+            pixels = samples[0][0][1]
+        (options.output / "experiment.json").write_text(
+            json.dumps(
+                {
+                    "steps": options.steps,
+                    "train_samples": 20,
+                    "heldout_samples": 4,
+                    "sequence_length": int(samples[0][0][0].shape[-1]),
+                    "tokenizer": token_path,
+                    "data": "GSM8K first24" if options.kind == "text" else "ImageNet20train4val with class-ID text",
+                    "image_preprocessing": "RGB resize to model image_size with PIL default, /127.5-1; fixed test protocol"
+                    if options.kind == "guard"
+                    else None,
+                    "precision": "FP32 TF32 off",
+                    "checkpoint": str(options.checkpoint),
+                    "adapt": options.adapt,
+                    "compile_vision": options.compile_vision,
+                },
+                indent=2,
+            )
+        )
+    args = [ids] if options.kind == "text" else [ids, pixels]
+    return args, samples
+
+
+def build_forward(model, kind):
+    class TextNet(paddle.nn.Layer):
+        def __init__(self):
+            super().__init__()
+            self.model = model
+
+        def forward(self, ids):
+            return self.model(input_ids=ids, use_cache=False, return_dict=False)[0]
+
+    class GuardNet(paddle.nn.Layer):
+        def __init__(self):
+            super().__init__()
+            self.model = model
+
+        def forward(self, ids, pixels):
+            return self.model(input_ids=ids, pixel_values=pixels, use_cache=False, return_dict=False)[0]
+
+    return TextNet() if kind == "text" else GuardNet()
+
+
+def apply_cinn_backend(options, model, net, args):
+    if options.mode == "cinn":
+        if options.adapt and options.kind == "guard":
+            if options.compile_vision:
+                pixels = args[1]
+                from paddleformers.transformers.model_outputs import (
+                    BaseModelOutputWithPooling,
+                )
+
+                class VisionTensor(paddle.nn.Layer):
+                    def __init__(self, vision):
+                        super().__init__()
+                        self.vision = vision
+
+                    def forward(self, pixels):
+                        return self.vision(pixels, return_dict=False)[0]
+
+                class VisionBoundary(paddle.nn.Layer):
+                    def __init__(self, vision):
+                        super().__init__()
+                        self.compiled = paddle.jit.to_static(
+                            VisionTensor(vision),
+                            full_graph=True,
+                            backend="CINN",
+                            input_spec=[paddle.static.InputSpec(pixels.shape, pixels.dtype)],
+                        )
+
+                    def forward(self, pixel_values, **kwargs):
+                        return BaseModelOutputWithPooling(last_hidden_state=self.compiled(pixel_values))
+
+                model.vision_model = VisionBoundary(model.vision_model)
+            for layer in model.language_model.model.layers:
+                layer.forward = paddle.jit.to_static(layer.forward, full_graph=True, backend="CINN")
+        else:
+            net = paddle.jit.to_static(
+                net,
+                full_graph=True,
+                backend="CINN",
+                input_spec=[paddle.static.InputSpec(v.shape, v.dtype) for v in args],
+            )
+    return net
+
+
 def main(kind, argv=None):
     options = parse_args(kind, argv)
     # Loading model classes imports Fleet GPU operators. Keep CLI inspection
@@ -213,14 +330,16 @@ def main(kind, argv=None):
     paddle.set_device("gpu:0")
     paddle.seed(20260922)
     if options.kind == "text":
-        config_path = options.config or Path(os.environ["CINN_RESOURCE_DIR"]) / "assets"
+        if options.config is None and options.resource_dir is None:
+            raise ValueError("Text smoke runs require --config or --resource-dir")
+        config_path = options.config or options.resource_dir / "assets"
         c = Llama4TextConfig.from_pretrained(str(config_path))
         c._attn_implementation = "eager"
         c.use_cache = False
         model = Llama4ForCausalLM(c)
     else:
         config_path = options.config or (
-            Path(os.environ["CINN_RESOURCE_DIR"]) / "assets"
+            options.resource_dir / "assets"
             if options.real
             else Path(__file__).parent / "llama_guard4" / "tiny_config.json"
         )
@@ -278,141 +397,10 @@ def main(kind, argv=None):
             indent=2,
         )
     )
-    if options.kind == "guard":
-        image_token_count = int(
-            (c.vision_config.image_size // c.vision_config.patch_size * c.vision_config.pixel_shuffle_ratio) ** 2
-        )
-        ids = paddle.to_tensor([[1] + [c.image_token_index] * image_token_count + [2, 3, 4, 5, 6, 7]], dtype="int64")
-        pixels = paddle.randn([1, 3, c.vision_config.image_size, c.vision_config.image_size])
-    else:
-        image_token_count = 0
-        ids = paddle.to_tensor([[1, 100, 2, 3, 4, 5, 6, 7]], dtype="int64")
-        pixels = paddle.randn([1, 3, 28, 28])
-    samples = []
-    if options.real:
-        from PIL import Image
-        from transformers import AutoTokenizer
-
-        token_path = str(Path(os.environ["CINN_RESOURCE_DIR"]) / "assets")
-        tok = AutoTokenizer.from_pretrained(token_path, local_files_only=True)
-        if options.kind == "text":
-            data = [
-                json.loads(s)
-                for s in (Path(os.environ["CINN_RESOURCE_DIR"]) / "data/gsm8k_24.jsonl").read_text().splitlines()
-            ][:24]
-            texts = [v["question"] + "\n" + v["answer"] for v in data]
-        else:
-            data = np.load(str(Path(os.environ["CINN_RESOURCE_DIR"]) / "data/images24.npz"))
-            texts = ["Image class ID: " + str(int(v)) + "." for v in data["labels"]]
-        if len(texts) < 24:
-            raise ValueError("Real-data runs require 20 training and 4 held-out samples")
-        texts = texts[:24]
-        sequence_length = image_token_count + 64 if options.kind == "guard" else 65
-        for i, text in enumerate(texts):
-            values = tok.encode(text, add_special_tokens=False)
-            if options.kind == "guard":
-                values = [c.image_token_index] * image_token_count + values
-            values = values[:sequence_length]
-            n = len(values)
-            padded = values + [0] * (sequence_length - n)
-            x = paddle.to_tensor([padded[:-1]], dtype="int64")
-            y = paddle.to_tensor([padded[1:n] + [-100] * (sequence_length - n)], dtype="int64")
-            if options.kind == "guard":
-                im = (
-                    np.asarray(
-                        Image.fromarray(data["images"][i]).resize(
-                            (c.vision_config.image_size, c.vision_config.image_size)
-                        ),
-                        dtype="float32",
-                    )
-                    / 127.5
-                    - 1
-                )
-                sample = [x, paddle.to_tensor(im.transpose(2, 0, 1)[None])]
-            else:
-                sample = [x]
-            samples.append((sample, y))
-        ids = samples[0][0][0]
-        if options.kind == "guard":
-            pixels = samples[0][0][1]
-        (options.output / "experiment.json").write_text(
-            json.dumps(
-                {
-                    "steps": options.steps,
-                    "train_samples": 20,
-                    "heldout_samples": 4,
-                    "sequence_length": int(samples[0][0][0].shape[-1]),
-                    "tokenizer": token_path,
-                    "data": "GSM8K first24" if options.kind == "text" else "ImageNet20train4val with class-ID text",
-                    "image_preprocessing": "RGB resize to model image_size with PIL default, /127.5-1; fixed test protocol"
-                    if options.kind == "guard"
-                    else None,
-                    "precision": "FP32 TF32 off",
-                    "checkpoint": str(options.checkpoint),
-                    "adapt": options.adapt,
-                    "compile_vision": options.compile_vision,
-                },
-                indent=2,
-            )
-        )
-
-    class TextNet(paddle.nn.Layer):
-        def __init__(self):
-            super().__init__()
-            self.model = model
-
-        def forward(self, ids):
-            return self.model(input_ids=ids, use_cache=False, return_dict=False)[0]
-
-    class GuardNet(paddle.nn.Layer):
-        def __init__(self):
-            super().__init__()
-            self.model = model
-
-        def forward(self, ids, pixels):
-            return self.model(input_ids=ids, pixel_values=pixels, use_cache=False, return_dict=False)[0]
-
-    net = TextNet() if options.kind == "text" else GuardNet()
-    args = [ids] if options.kind == "text" else [ids, pixels]
+    args, samples = build_samples(options, c)
+    net = build_forward(model, options.kind)
     np.savez(options.output / "inputs.npz", **{str(i): v.numpy() for i, v in enumerate(args)})
-    if options.mode == "cinn":
-        if options.adapt and options.kind == "guard":
-            if options.compile_vision:
-                from paddleformers.transformers.model_outputs import (
-                    BaseModelOutputWithPooling,
-                )
-
-                class VisionTensor(paddle.nn.Layer):
-                    def __init__(self, vision):
-                        super().__init__()
-                        self.vision = vision
-
-                    def forward(self, pixels):
-                        return self.vision(pixels, return_dict=False)[0]
-
-                class VisionBoundary(paddle.nn.Layer):
-                    def __init__(self, vision):
-                        super().__init__()
-                        self.compiled = paddle.jit.to_static(
-                            VisionTensor(vision),
-                            full_graph=True,
-                            backend="CINN",
-                            input_spec=[paddle.static.InputSpec(pixels.shape, pixels.dtype)],
-                        )
-
-                    def forward(self, pixel_values, **kwargs):
-                        return BaseModelOutputWithPooling(last_hidden_state=self.compiled(pixel_values))
-
-                model.vision_model = VisionBoundary(model.vision_model)
-            for layer in model.language_model.model.layers:
-                layer.forward = paddle.jit.to_static(layer.forward, full_graph=True, backend="CINN")
-        else:
-            net = paddle.jit.to_static(
-                net,
-                full_graph=True,
-                backend="CINN",
-                input_spec=[paddle.static.InputSpec(v.shape, v.dtype) for v in args],
-            )
+    net = apply_cinn_backend(options, model, net, args)
     if options.infer:
         run_inference(options, net, args)
     else:

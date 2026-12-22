@@ -15,6 +15,7 @@
 """CPU-only launcher/checksum contracts; these do not execute model kernels."""
 
 import hashlib
+import io
 import json
 import os
 import runpy
@@ -24,6 +25,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+from tests.cinn.llama_assets import HASH_CHUNK_BYTES
+from tests.cinn.llama_assets import main as verify_assets
+from tests.cinn.llama_cli import parse_args
 
 ROOT = Path(__file__).parent.resolve()
 MODELS = ("llama4", "llama_guard4")
@@ -41,6 +46,7 @@ class LlamaEntrypointTest(unittest.TestCase):
             RESULTS_DIR=str(self.root / "results"),
             CALL_LOG=str(self.root / "calls.jsonl"),
         )
+        Path(self.env["CINN_RESOURCE_DIR"]).mkdir()
         # Stub only the Python subprocess, leaving the real shell entrypoints
         # intact. This checks argv/environment routing, not GPU execution.
         python = self.root / "capture-python"
@@ -80,6 +86,8 @@ class LlamaEntrypointTest(unittest.TestCase):
                     self.assertTrue(calls[0]["args"][0].endswith("verify_assets.py"))
                     for call in calls:
                         self.assertEqual(call["manifest"], str(ROOT / model / "asset_manifest_original_width.json"))
+                        args = call["args"]
+                        self.assertEqual(args[args.index("--resource-dir") + 1], self.env["CINN_RESOURCE_DIR"])
                     for call, task in zip(calls[1:], ("train", "infer")):
                         args = call["args"]
                         self.assertEqual(args[args.index("--mode") + 1], mode)
@@ -133,6 +141,59 @@ class LlamaEntrypointTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 9)
                 self.assertEqual(len(calls), 1)
 
+    def test_verifier_import_and_missing_arguments(self):
+        for model in MODELS:
+            with self.subTest(model=model):
+                with mock.patch.object(Path, "read_text", side_effect=AssertionError("Import must not read files")):
+                    entry = runpy.run_path(str(ROOT / model / "verify_assets.py"))
+                with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit):
+                    entry["main"]([])
+                with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(SystemExit):
+                    entry["main"]([str(self.root)])
+
+    def test_explicit_resource_and_config_validation(self):
+        for kind in ("text", "guard"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "assets").mkdir()
+                (root / "data").mkdir()
+                config = root / "assets/config.json"
+                config.write_text('{"hidden_size": 5120}')
+                data = root / ("data/gsm8k_24.jsonl" if kind == "text" else "data/images24.npz")
+                data.touch()
+                argv = ["--mode", "dynamic", "--output", "unused", "--real"]
+                with self.assertRaises(SystemExit):
+                    parse_args(kind, argv)
+                argv += ["--resource-dir", str(root)]
+                options = parse_args(kind, argv)
+                self.assertEqual(options.kind, kind)
+                self.assertEqual(options.config, config.parent)
+                override = root / "override.json"
+                override.write_text(config.read_text())
+                self.assertEqual(parse_args(kind, argv + ["--config", str(override)]).config, override)
+                override.write_text('{"hidden_size": 64}')
+                with self.assertRaises(SystemExit):
+                    parse_args(kind, argv + ["--config", str(override)])
+                with self.assertRaises(SystemExit):
+                    parse_args(kind, argv + ["--kind", kind])
+
+    def test_config_override_is_verified_against_manifest(self):
+        config = self.root / "assets/config.json"
+        config.parent.mkdir()
+        config.write_bytes(b'{"hidden_size":5120}')
+        data = config.read_bytes()
+        entry = dict(kind="asset", file="assets/config.json", bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        manifest = self.root / "manifest.json"
+        manifest.write_text(json.dumps([entry]))
+        override = self.root / "override.json"
+        override.write_bytes(data)
+        argv = [str(self.root), "--resource-dir", str(self.root), "--config", str(override)]
+        with mock.patch.dict(os.environ, {}, clear=True):
+            verify_assets(manifest, argv)
+            override.write_bytes(b'{"hidden_size":1024}')
+            with self.assertRaisesRegex(ValueError, "Asset mismatch"):
+                verify_assets(manifest, argv)
+
     def test_default_manifest_and_streamed_checksum(self):
         data = b"checkpoint" * 200000  # Cross the 1 MiB hash chunk boundary.
         weight = self.root / "initial.pdparams"
@@ -142,15 +203,30 @@ class LlamaEntrypointTest(unittest.TestCase):
             for valid in (True, False):
                 with self.subTest(model=model, valid=valid):
                     manifest = {"files": [{**entry, "sha256": entry["sha256"] if valid else "0" * 64}]}
+                    reads, sizes = [], []
+
+                    class BoundedStream(io.BytesIO):
+                        def read(self, size=-1):
+                            if not 0 < size <= HASH_CHUNK_BYTES:
+                                raise AssertionError("Use bounded reads of at most 1 MiB")
+                            chunk = super().read(size)
+                            reads.append(size)
+                            sizes.append(len(chunk))
+                            return chunk
+
+                    verifier = runpy.run_path(str(ROOT / model / "verify_assets.py"))["main"]
                     with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(
-                        sys, "argv", ["verify_assets.py", str(self.root)]
-                    ), mock.patch.object(Path, "read_text", autospec=True, return_value=json.dumps(manifest)) as read:
-                        with mock.patch.object(Path, "read_bytes", side_effect=AssertionError("Use bounded reads")):
+                        Path, "read_text", autospec=True, return_value=json.dumps(manifest)
+                    ) as read:
+                        with mock.patch.object(Path, "open", return_value=BoundedStream(data)) as opened:
                             if valid:
-                                runpy.run_path(str(ROOT / model / "verify_assets.py"))
+                                verifier([str(self.root), "--resource-dir", self.env["CINN_RESOURCE_DIR"]])
                             else:
                                 with self.assertRaisesRegex(ValueError, "Asset mismatch"):
-                                    runpy.run_path(str(ROOT / model / "verify_assets.py"))
+                                    verifier([str(self.root), "--resource-dir", self.env["CINN_RESOURCE_DIR"]])
+                        opened.assert_called_once_with("rb")
+                        self.assertGreater(len(reads), 1)
+                        self.assertEqual(sum(sizes), len(data))
                         read.assert_called_once_with(ROOT / model / "asset_manifest_original_width.json")
 
 

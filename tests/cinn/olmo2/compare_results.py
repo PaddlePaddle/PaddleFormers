@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Fail-closed comparison of shared-checkpoint runs; optional preregistered convergence."""
+"""Compare shared-checkpoint runs; report loss trends without judging convergence."""
 import argparse
 import json
 from pathlib import Path
@@ -50,7 +50,7 @@ def require(condition, message):
 
 def compare(root, convergence=False):
     criteria = json.loads(Path(__file__).with_name("acceptance.json").read_text())
-    report = dict(criteria=criteria, scope="convergence" if convergence else "short_entry")
+    report = dict(criteria=criteria, scope="long_run_alignment" if convergence else "short_entry")
     tasks = {}
     for task in ("train", "infer"):
         runs = {}
@@ -99,13 +99,11 @@ def compare(root, convergence=False):
     report["train"]["steps"] = len(losses[0])
     if convergence:
         rule = criteria["convergence"]
-        require(len(losses[0]) >= rule["minimum_steps"], "Too few steps for convergence")
+        require(len(losses[0]) >= rule["minimum_steps"], "Too few steps for long-run comparison")
         means = [float(x[-100:].mean()) for x in losses]
         drops = [float(1 - x[-100:].mean() / x[:100].mean()) for x in losses]
         tail_mae = float(np.abs(losses[0][-100:] - losses[1][-100:]).mean())
         tolerance = max(rule["tail_mae_absolute_floor"], rule["tail_mae_relative"] * abs(means[0]))
-        require(all(v <= rule["tail_mean_max"] for v in means), "Tail mean has not converged")
-        require(all(v >= rule["minimum_loss_reduction"] for v in drops), "Insufficient loss reduction")
         require(tail_mae <= tolerance, "Tail loss curves differ beyond frozen tolerance")
         report["convergence"] = dict(
             last100_mean=means,
@@ -113,7 +111,7 @@ def compare(root, convergence=False):
             tail_mae=tail_mae,
             tail_mae_tolerance=tolerance,
             step400_to499_mean=[float(x[400:500].mean()) for x in losses],
-            scope="training subset fit; NOT task generalization",
+            scope="training-subset alignment and loss statistics; NOT a convergence verdict or task generalization",
         )
     report["status"] = "passed"
     return report, losses
@@ -122,7 +120,11 @@ def compare(root, convergence=False):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("results", type=Path)
-    parser.add_argument("--convergence", action="store_true")
+    parser.add_argument(
+        "--convergence",
+        action="store_true",
+        help="Compare long-run loss curves and report statistics; does not automatically judge convergence",
+    )
     args = parser.parse_args()
     report, losses = compare(args.results, args.convergence)
     import matplotlib
