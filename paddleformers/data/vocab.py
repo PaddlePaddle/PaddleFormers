@@ -562,7 +562,7 @@ class Vocab(object):
         Args:
             filepath (str): the path of file to save vocabulary.
         """
-        with open(filepath, "w") as f:
+        with open(filepath, "w", encoding="utf-8") as f:
             for idx in range(len(self._idx_to_token)):
                 f.write(self._idx_to_token[idx] + "\n")
 
