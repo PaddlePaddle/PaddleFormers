@@ -1759,8 +1759,7 @@ class GenerationMixin(object):
             logits = self.adjust_logits_during_generation(logits)
             # beam search
             # [batch_size * num_beams, vocab_size]
-            next_scores = F.softmax(logits)
-            next_scores = paddle.log(next_scores)
+            next_scores = F.log_softmax(logits)
             next_scores = logits_processors(input_ids, next_scores)
             next_scores = next_scores + beam_scores.unsqueeze(-1)
 
@@ -1942,8 +1941,7 @@ class GenerationMixin(object):
                 logits = paddle.index_select(logits, paddle.to_tensor(batch_group_indices))
                 logits = self.adjust_logits_during_generation(logits)
 
-                next_scores = F.softmax(logits)
-                next_scores = paddle.log(next_scores)
+                next_scores = F.log_softmax(logits)
                 vocab_size = next_scores.shape[-1]
 
                 next_scores = logits_processors(
