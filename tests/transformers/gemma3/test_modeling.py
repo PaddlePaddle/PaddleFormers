@@ -250,8 +250,8 @@ class Gemma3ModelTest(unittest.TestCase):
             place=SimpleNamespace(is_gpu_place=lambda: True),
         )
         with (
-            mock.patch("paddle.base.core.get_cublas_switch", return_value=True),
-            mock.patch("paddle.base.core.set_cublas_switch") as set_cublas_switch,
+            mock.patch("paddle.base.core.get_cublas_switch", return_value=True, create=True),
+            mock.patch("paddle.base.core.set_cublas_switch", create=True) as set_cublas_switch,
         ):
             _use_high_precision_cublas_for_fp32(fake_tensor)
 
