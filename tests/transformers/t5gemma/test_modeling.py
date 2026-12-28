@@ -23,6 +23,7 @@ import paddle
 from paddleformers.transformers import (
     T5GemmaConfig,
     T5GemmaEncoderModel,
+    T5GemmaForCausalLM,
     T5GemmaForConditionalGeneration,
     T5GemmaForSequenceClassification,
     T5GemmaForTokenClassification,
@@ -33,7 +34,6 @@ from tests.testing_utils import gpu_device_initializer, require_package
 from tests.transformers.test_configuration_common import ConfigTester
 from tests.transformers.test_generation_utils import GenerationTesterMixin
 from tests.transformers.test_modeling_common import (
-    GenerationD2STestMixin,
     ModelTesterMixin,
     ids_tensor,
     random_attention_mask,
@@ -413,20 +413,77 @@ class T5GemmaModelTest(ModelTesterMixin, GenerationTesterMixin, unittest.TestCas
             [self.model_tester.batch_size, self.model_tester.decoder_seq_length, self.model_tester.num_labels],
         )
 
-    def test_greedy_generate(self):
-        pass
+    def test_eval_cache_and_no_cache_match_with_decoder_padding(self):
+        config = self.model_tester.get_config()
+        model = T5GemmaForConditionalGeneration(config).eval()
+        input_ids = paddle.to_tensor([[2, 3, 4, 1]], dtype="int64")
+        decoder_input_ids = paddle.to_tensor([[2, 3, 0, 0]], dtype="int64")
+        with paddle.no_grad():
+            with_cache = model(
+                input_ids=input_ids,
+                decoder_input_ids=decoder_input_ids,
+                use_cache=True,
+                return_dict=True,
+            ).logits
+            without_cache = model(
+                input_ids=input_ids,
+                decoder_input_ids=decoder_input_ids,
+                use_cache=False,
+                return_dict=True,
+            ).logits
+        self.assertTrue(paddle.allclose(with_cache, without_cache, atol=1e-5))
 
-    def test_sample_generate(self):
-        pass
+    def test_for_causal_lm_alias(self):
+        config = self.model_tester.get_config()
+        model = T5GemmaForCausalLM(config)
+        self.assertIsInstance(model, T5GemmaForConditionalGeneration)
 
-    def test_beam_search_generate(self):
-        pass
+    def test_flashmask_falls_back_to_eager(self):
+        module_config = self.model_tester.get_module_config()
+        module_config._attn_implementation = "flashmask"
+        config = T5GemmaConfig(
+            encoder=module_config,
+            decoder=module_config,
+            is_encoder_decoder=True,
+            vocab_size=self.model_tester.vocab_size,
+            _attn_implementation="flashmask",
+        )
+        model = T5GemmaForConditionalGeneration(config).eval()
+        self.assertEqual(config.encoder._attn_implementation, "eager")
+        self.assertEqual(config.decoder._attn_implementation, "eager")
+        input_ids = paddle.to_tensor([[2, 3, 4]], dtype="int64")
+        decoder_input_ids = paddle.to_tensor([[2, 3]], dtype="int64")
+        with paddle.no_grad():
+            outputs = model(input_ids=input_ids, decoder_input_ids=decoder_input_ids, return_dict=True)
+        self.assertEqual(outputs.logits.shape, [1, 2, self.model_tester.vocab_size])
 
-    def test_group_beam_search_generate(self):
-        pass
+    def test_labels_mask_response_tokens_in_encoder(self):
+        config = self.model_tester.get_config()
+        model = T5GemmaForConditionalGeneration(config).eval()
+        labels = paddle.to_tensor([[-100, -100, 3, 1]], dtype="int64")
+        input_ids_a = paddle.to_tensor([[2, 3, 4, 5]], dtype="int64")
+        input_ids_b = paddle.to_tensor([[2, 3, 6, 7]], dtype="int64")
+        with paddle.no_grad():
+            loss_a = model(input_ids=input_ids_a, labels=labels, return_dict=True).loss
+            loss_b = model(input_ids=input_ids_b, labels=labels, return_dict=True).loss
+        self.assertTrue(paddle.allclose(loss_a, loss_b))
 
-    def test_generate_without_input_ids(self):
-        pass
+    def test_aoa_and_tensor_parallel_mappings(self):
+        config = self.model_tester.get_config()
+        config.tie_word_embeddings = False
+        model = T5GemmaForConditionalGeneration(config)
+        aoa_statements = model._gen_aoa_config(config)["aoa_statements"]
+        self.assertTrue(any("-> model.encoder.embed_tokens.weight" in s for s in aoa_statements))
+        self.assertTrue(any("lm_head.out_proj.weight -> lm_head.weight" in s for s in aoa_statements))
+        inverse_statements = model._gen_inv_aoa_config(config)["aoa_statements"]
+        self.assertTrue(any("lm_head.weight -> lm_head.out_proj.weight" in s for s in inverse_statements))
+        config.tie_word_embeddings = True
+        tied_statements = model._gen_aoa_config(config)["aoa_statements"]
+        self.assertTrue(any("model.decoder.embed_tokens.weight -> lm_head.weight" in s for s in tied_statements))
+        tp_mappings = model._get_tensor_parallel_mappings(config)
+        self.assertIn("encoder.layers.0.self_attn.q_proj.weight", tp_mappings)
+        self.assertIn("decoder.layers.0.cross_attn.k_proj.weight", tp_mappings)
+        self.assertIn("lm_head.weight", tp_mappings)
 
     def test_resize_tokens_embeddings(self):
         pass
@@ -453,11 +510,6 @@ class T5GemmaIntegrationTest(unittest.TestCase):
         with paddle.no_grad():
             logits = model(input_ids=input_ids, decoder_input_ids=decoder_input_ids, return_dict=True).logits
         self.assertEqual(logits.shape, [1, 4, model.config.vocab_size])
-
-
-@unittest.skip("No published internal micro-random T5Gemma checkpoint is available yet.")
-class T5GemmaGenerationD2STest(GenerationD2STestMixin, unittest.TestCase):
-    internal_testing_model = "PaddleFormers/tiny-random-t5gemma"
 
 
 class T5GemmaCompatibilityTest(unittest.TestCase):

@@ -166,6 +166,19 @@ class T5GemmaConfig(PretrainedConfig):
             "dropout_rate",
             "attention_dropout",
             "vocab_size",
+            "tie_word_embeddings",
+            "tensor_model_parallel_size",
+            "tensor_parallel_rank",
+            "tensor_parallel_output",
+            "pipeline_model_parallel_size",
+            "virtual_pipeline_model_parallel_size",
+            "sequence_parallel",
+            "fuse_sequence_parallel_allreduce",
+            "max_sequence_length",
+            "recompute_granularity",
+            "recompute_method",
+            "recompute_num_layers",
+            "recompute_modules",
         ]
         if key in shared_attr_with_submodules:
             if hasattr(self, "encoder"):

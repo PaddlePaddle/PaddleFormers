@@ -24,6 +24,7 @@ import_structure = {
         "T5GemmaEncoderModel",
         "T5GemmaModel",
         "T5GemmaForConditionalGeneration",
+        "T5GemmaForCausalLM",
         "T5GemmaForSequenceClassification",
         "T5GemmaForTokenClassification",
     ],

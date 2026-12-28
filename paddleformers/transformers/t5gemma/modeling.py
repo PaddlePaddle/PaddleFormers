@@ -12,16 +12,25 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from functools import partial
 from typing import Optional, Tuple, Union
 
 import paddle
 import paddle.nn as nn
+from paddle.distributed.fleet.meta_parallel import VocabParallelEmbedding
+from paddle.distributed.fleet.utils.sequence_parallel_utils import (
+    GatherOp,
+    ScatterOp,
+    mark_as_sequence_parallel_parameter,
+)
 
 from ...generation import GenerationMixin
 from ...nn.attention.interface import ALL_ATTENTION_FUNCTIONS
 from ...nn.criterion.interface import CriterionLayer
 from ...nn.linear import Linear as GeneralLinear
 from ...nn.lm_head import LMHead as GeneralLMHead
+from ...nn.mlp import MLP as BaseMLP
+from ...utils.log import logger
 from ..activations import ACT2FN
 from ..cache_utils import Cache, DynamicCache
 from ..masking_utils import (
@@ -42,7 +51,7 @@ from .configuration import T5GemmaConfig, T5GemmaModuleConfig
 
 
 class T5GemmaRMSNorm(nn.Layer):
-    def __init__(self, hidden_size: int, eps: float = 1e-6):
+    def __init__(self, hidden_size: int, eps: float = 1e-6, input_is_parallel: bool = False):
         super().__init__()
         self.eps = eps
         self.weight = paddle.create_parameter(
@@ -50,6 +59,11 @@ class T5GemmaRMSNorm(nn.Layer):
             dtype=paddle.get_default_dtype(),
             default_initializer=nn.initializer.Constant(0.0),
         )
+        if input_is_parallel:
+            self.enable_sequence_parallel()
+
+    def enable_sequence_parallel(self):
+        mark_as_sequence_parallel_parameter(self.weight)
 
     def _norm(self, x):
         with paddle.amp.auto_cast(enable=False):
@@ -61,30 +75,37 @@ class T5GemmaRMSNorm(nn.Layer):
         return output.astype(x.dtype)
 
 
-class T5GemmaMLP(nn.Layer):
+class T5GemmaScaledWordEmbedding(nn.Embedding):
+    """Embedding that multiplies its output by sqrt(hidden_size)."""
+
     def __init__(self, config: T5GemmaModuleConfig):
-        super().__init__()
-        self.gate_proj = GeneralLinear.create(
-            config.hidden_size,
-            config.intermediate_size,
-            has_bias=False,
-            config=config,
-            tp_plan="colwise",
-        )
-        self.up_proj = GeneralLinear.create(
-            config.hidden_size,
-            config.intermediate_size,
-            has_bias=False,
-            config=config,
-            tp_plan="colwise",
-        )
-        self.down_proj = GeneralLinear.create(
-            config.intermediate_size,
-            config.hidden_size,
-            has_bias=False,
-            config=config,
-            tp_plan="rowwise",
-        )
+        super().__init__(config.vocab_size, config.hidden_size, config.pad_token_id)
+        self.register_buffer("embed_scale", paddle.tensor(config.hidden_size**0.5), persistable=False)
+
+    def forward(self, input_ids: paddle.Tensor):
+        return super().forward(input_ids) * self.embed_scale.astype(self.weight.dtype)
+
+
+class T5GemmaVocabParallelScaledWordEmbedding(VocabParallelEmbedding):
+    """Vocabulary-parallel embedding with the same sqrt(hidden_size) scaling."""
+
+    def __init__(self, config: T5GemmaModuleConfig):
+        super().__init__(config.vocab_size, config.hidden_size)
+        self.register_buffer("embed_scale", paddle.tensor(config.hidden_size**0.5), persistable=False)
+
+    def forward(self, input_ids: paddle.Tensor):
+        return super().forward(input_ids) * self.embed_scale.astype(self.weight.dtype)
+
+
+def create_t5gemma_embedding(config: T5GemmaModuleConfig):
+    if config.tensor_model_parallel_size > 1:
+        return T5GemmaVocabParallelScaledWordEmbedding(config)
+    return T5GemmaScaledWordEmbedding(config)
+
+
+class T5GemmaMLP(BaseMLP):
+    def __init__(self, config: T5GemmaModuleConfig):
+        super().__init__(config, has_bias=False)
         self.act_fn = ACT2FN[config.hidden_activation]
         self.dropout = nn.Dropout(config.dropout_rate)
 
@@ -229,7 +250,12 @@ class T5GemmaSelfAttention(nn.Layer):
         output_attentions: bool = False,
         attn_mask_startend_row_indices: Optional[paddle.Tensor] = None,
     ) -> tuple[paddle.Tensor, Optional[paddle.Tensor]]:
-        input_shape = hidden_states.shape[:-1]
+        if self.config.sequence_parallel:
+            seq_len = self.config.max_sequence_length
+            batch_size = hidden_states.shape[0] * self.config.tensor_model_parallel_size // seq_len
+            input_shape = (batch_size, seq_len)
+        else:
+            input_shape = hidden_states.shape[:-1]
         query_states = self.q_proj(hidden_states).reshape([*input_shape, -1, self.head_dim]).transpose(1, 2)
         key_states = self.k_proj(hidden_states).reshape([*input_shape, -1, self.head_dim]).transpose(1, 2)
         value_states = self.v_proj(hidden_states).reshape([*input_shape, -1, self.head_dim]).transpose(1, 2)
@@ -258,6 +284,8 @@ class T5GemmaSelfAttention(nn.Layer):
             softcap=self.attn_logit_softcapping,
         )
 
+        if self.config.sequence_parallel:
+            attn_output = attn_output.reshape([-1, attn_output.shape[-1]])
         attn_output = self.o_proj(attn_output)
         if not output_attentions:
             attn_weights = None
@@ -286,18 +314,23 @@ class T5GemmaCrossAttention(nn.Layer):
         self.q_proj = GeneralLinear.create(
             config.hidden_size, q_hidden_size, has_bias=config.attention_bias, config=config, tp_plan="colwise"
         )
+        # Encoder states are gathered to the full sequence before cross-attention, so
+        # the key/value projections must not apply another all-gather.
+        kv_linear_type = "colwise" if config.sequence_parallel else None
         self.k_proj = GeneralLinear.create(
             config.cross_attention_hidden_size,
             kv_hidden_size,
             has_bias=config.attention_bias,
-            config=config,
+            linear_type=kv_linear_type,
+            config=None if kv_linear_type else config,
             tp_plan="colwise",
         )
         self.v_proj = GeneralLinear.create(
             config.cross_attention_hidden_size,
             kv_hidden_size,
             has_bias=config.attention_bias,
-            config=config,
+            linear_type=kv_linear_type,
+            config=None if kv_linear_type else config,
             tp_plan="colwise",
         )
         self.o_proj = GeneralLinear.create(
@@ -312,11 +345,17 @@ class T5GemmaCrossAttention(nn.Layer):
         encoder_hidden_states: Optional[paddle.Tensor],
         past_key_values: Optional[Cache] = None,
         output_attentions: bool = False,
+        attn_mask_startend_row_indices: Optional[paddle.Tensor] = None,
     ) -> tuple[paddle.Tensor, Optional[paddle.Tensor]]:
         if encoder_hidden_states is None:
             raise ValueError("Encoder hidden state is required for cross attention.")
 
-        input_shape = hidden_states.shape[:-1]
+        if self.config.sequence_parallel:
+            seq_len = self.config.max_sequence_length
+            batch_size = hidden_states.shape[0] * self.config.tensor_model_parallel_size // seq_len
+            input_shape = (batch_size, seq_len)
+        else:
+            input_shape = hidden_states.shape[:-1]
         query_states = self.q_proj(hidden_states).reshape([*input_shape, -1, self.head_dim]).transpose(1, 2)
 
         if past_key_values is not None and len(past_key_values.layers) > self.layer_idx:
@@ -342,12 +381,15 @@ class T5GemmaCrossAttention(nn.Layer):
             key=key_states,
             value=value_states,
             attention_mask=attention_mask,
+            attn_mask_startend_row_indices=attn_mask_startend_row_indices,
             dropout=self.attention_dropout if self.training else 0.0,
             scaling=self.scaling,
             sliding_window=None,
             softcap=self.attn_logit_softcapping,
         )
 
+        if self.config.sequence_parallel:
+            attn_output = attn_output.reshape([-1, attn_output.shape[-1]])
         attn_output = self.o_proj(attn_output)
         if not output_attentions:
             attn_weights = None
@@ -371,11 +413,19 @@ class T5GemmaEncoderLayer(nn.Layer):
         self.layer_idx = layer_idx
         self.attention_type = config.layer_types[layer_idx]
         self.self_attn = T5GemmaSelfAttention(config=config, layer_idx=layer_idx)
-        self.pre_self_attn_layernorm = T5GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
-        self.post_self_attn_layernorm = T5GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.pre_self_attn_layernorm = T5GemmaRMSNorm(
+            config.hidden_size, eps=config.rms_norm_eps, input_is_parallel=config.sequence_parallel
+        )
+        self.post_self_attn_layernorm = T5GemmaRMSNorm(
+            config.hidden_size, eps=config.rms_norm_eps, input_is_parallel=config.sequence_parallel
+        )
         self.mlp = T5GemmaMLP(config)
-        self.pre_feedforward_layernorm = T5GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
-        self.post_feedforward_layernorm = T5GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.pre_feedforward_layernorm = T5GemmaRMSNorm(
+            config.hidden_size, eps=config.rms_norm_eps, input_is_parallel=config.sequence_parallel
+        )
+        self.post_feedforward_layernorm = T5GemmaRMSNorm(
+            config.hidden_size, eps=config.rms_norm_eps, input_is_parallel=config.sequence_parallel
+        )
         self.dropout = nn.Dropout(config.dropout_rate)
 
     def forward(
@@ -411,8 +461,12 @@ class T5GemmaDecoderLayer(T5GemmaEncoderLayer):
     def __init__(self, config: T5GemmaModuleConfig, layer_idx: int):
         super().__init__(config, layer_idx)
         self.cross_attn = T5GemmaCrossAttention(config=config, layer_idx=layer_idx)
-        self.pre_cross_attn_layernorm = T5GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
-        self.post_cross_attn_layernorm = T5GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.pre_cross_attn_layernorm = T5GemmaRMSNorm(
+            config.hidden_size, eps=config.rms_norm_eps, input_is_parallel=config.sequence_parallel
+        )
+        self.post_cross_attn_layernorm = T5GemmaRMSNorm(
+            config.hidden_size, eps=config.rms_norm_eps, input_is_parallel=config.sequence_parallel
+        )
 
     def forward(
         self,
@@ -518,94 +572,137 @@ class T5GemmaPreTrainedModel(PretrainedModel):
         )
         return shifted_input_ids
 
-    @staticmethod
-    def _prepare_decoder_attention_mask(
-        attention_mask,
-        input_shape,
-        past_key_values_length,
-        dtype,
-        sliding_window_size=None,
-        or_mask_function=None,
-    ):
-        batch_size, seq_length = input_shape
-        target_length = seq_length + past_key_values_length
-        min_dtype = paddle.finfo(dtype).min
-
-        query_pos = paddle.arange(past_key_values_length, target_length, dtype="int64").reshape([1, seq_length, 1])
-        key_pos = paddle.arange(0, target_length, dtype="int64").reshape([1, 1, target_length])
-        mask = key_pos > query_pos
-
-        if sliding_window_size is not None:
-            mask = paddle.logical_or(mask, key_pos <= (query_pos - sliding_window_size))
-
-        if or_mask_function is not None:
-            batch_idx = paddle.arange(batch_size, dtype="int64").reshape([batch_size, 1, 1])
-            q_idx = paddle.arange(seq_length, dtype="int64").reshape([1, seq_length, 1])
-            kv_idx = paddle.arange(target_length, dtype="int64").reshape([1, 1, target_length])
-            extra_keep = or_mask_function(batch_idx, None, q_idx, kv_idx)
-            mask = paddle.logical_and(mask, paddle.logical_not(extra_keep))
-
-        if attention_mask is not None:
-            padding_mask = attention_mask[:, None, :] == 0
-            mask = paddle.logical_or(mask, padding_mask)
-
-        mask = mask.astype(dtype) * min_dtype
-        return mask[:, None, :, :]
-
     @classmethod
     def _gen_aoa_config(cls, config: T5GemmaConfig):
+        model_prefix = (
+            ""
+            if cls.__name__ in ("T5GemmaModel", "T5GemmaEncoderModel", "T5GemmaEncoder", "T5GemmaDecoder")
+            else "model."
+        )
         statements = []
         for module_name in ["encoder", "decoder"]:
             module_config = getattr(config, module_name)
+            src = f"model.{module_name}"
+            dst = f"{model_prefix}{module_name}"
             statements.extend(
                 [
-                    f"model.{module_name}.embed_tokens.weight -> model.{module_name}.embed_tokens.weight",
-                    f"model.{module_name}.norm.weight -> model.{module_name}.norm.weight",
-                    f"model.{module_name}.layers.$LAYER_ID.pre_self_attn_layernorm.weight -> model.{module_name}.layers.$LAYER_ID.pre_self_attn_layernorm.weight",
-                    f"model.{module_name}.layers.$LAYER_ID.post_self_attn_layernorm.weight -> model.{module_name}.layers.$LAYER_ID.post_self_attn_layernorm.weight",
-                    f"model.{module_name}.layers.$LAYER_ID.pre_feedforward_layernorm.weight -> model.{module_name}.layers.$LAYER_ID.pre_feedforward_layernorm.weight",
-                    f"model.{module_name}.layers.$LAYER_ID.post_feedforward_layernorm.weight -> model.{module_name}.layers.$LAYER_ID.post_feedforward_layernorm.weight",
-                    f"model.{module_name}.layers.$LAYER_ID.self_attn.q_proj.weight^T -> model.{module_name}.layers.$LAYER_ID.self_attn.q_proj.weight",
-                    f"model.{module_name}.layers.$LAYER_ID.self_attn.k_proj.weight^T -> model.{module_name}.layers.$LAYER_ID.self_attn.k_proj.weight",
-                    f"model.{module_name}.layers.$LAYER_ID.self_attn.v_proj.weight^T -> model.{module_name}.layers.$LAYER_ID.self_attn.v_proj.weight",
-                    f"model.{module_name}.layers.$LAYER_ID.self_attn.o_proj.weight^T -> model.{module_name}.layers.$LAYER_ID.self_attn.o_proj.weight",
-                    f"model.{module_name}.layers.$LAYER_ID.mlp.gate_proj.weight^T -> model.{module_name}.layers.$LAYER_ID.mlp.gate_proj.weight",
-                    f"model.{module_name}.layers.$LAYER_ID.mlp.up_proj.weight^T -> model.{module_name}.layers.$LAYER_ID.mlp.up_proj.weight",
-                    f"model.{module_name}.layers.$LAYER_ID.mlp.down_proj.weight^T -> model.{module_name}.layers.$LAYER_ID.mlp.down_proj.weight",
+                    f"{src}.embed_tokens.weight -> {dst}.embed_tokens.weight",
+                    f"{src}.norm.weight -> {dst}.norm.weight",
+                    f"{src}.layers.$LAYER_ID.pre_self_attn_layernorm.weight -> {dst}.layers.$LAYER_ID.pre_self_attn_layernorm.weight",
+                    f"{src}.layers.$LAYER_ID.post_self_attn_layernorm.weight -> {dst}.layers.$LAYER_ID.post_self_attn_layernorm.weight",
+                    f"{src}.layers.$LAYER_ID.pre_feedforward_layernorm.weight -> {dst}.layers.$LAYER_ID.pre_feedforward_layernorm.weight",
+                    f"{src}.layers.$LAYER_ID.post_feedforward_layernorm.weight -> {dst}.layers.$LAYER_ID.post_feedforward_layernorm.weight",
+                    f"{src}.layers.$LAYER_ID.self_attn.q_proj.weight^T -> {dst}.layers.$LAYER_ID.self_attn.q_proj.weight",
+                    f"{src}.layers.$LAYER_ID.self_attn.k_proj.weight^T -> {dst}.layers.$LAYER_ID.self_attn.k_proj.weight",
+                    f"{src}.layers.$LAYER_ID.self_attn.v_proj.weight^T -> {dst}.layers.$LAYER_ID.self_attn.v_proj.weight",
+                    f"{src}.layers.$LAYER_ID.self_attn.o_proj.weight^T -> {dst}.layers.$LAYER_ID.self_attn.o_proj.weight",
+                    f"{src}.layers.$LAYER_ID.mlp.gate_proj.weight^T -> {dst}.layers.$LAYER_ID.mlp.gate_proj.weight",
+                    f"{src}.layers.$LAYER_ID.mlp.up_proj.weight^T -> {dst}.layers.$LAYER_ID.mlp.up_proj.weight",
+                    f"{src}.layers.$LAYER_ID.mlp.down_proj.weight^T -> {dst}.layers.$LAYER_ID.mlp.down_proj.weight",
                 ]
             )
             if module_config.attention_bias:
                 statements.extend(
                     [
-                        f"model.{module_name}.layers.$LAYER_ID.self_attn.q_proj.bias -> model.{module_name}.layers.$LAYER_ID.self_attn.q_proj.bias",
-                        f"model.{module_name}.layers.$LAYER_ID.self_attn.k_proj.bias -> model.{module_name}.layers.$LAYER_ID.self_attn.k_proj.bias",
-                        f"model.{module_name}.layers.$LAYER_ID.self_attn.v_proj.bias -> model.{module_name}.layers.$LAYER_ID.self_attn.v_proj.bias",
-                        f"model.{module_name}.layers.$LAYER_ID.self_attn.o_proj.bias -> model.{module_name}.layers.$LAYER_ID.self_attn.o_proj.bias",
+                        f"{src}.layers.$LAYER_ID.self_attn.q_proj.bias -> {dst}.layers.$LAYER_ID.self_attn.q_proj.bias",
+                        f"{src}.layers.$LAYER_ID.self_attn.k_proj.bias -> {dst}.layers.$LAYER_ID.self_attn.k_proj.bias",
+                        f"{src}.layers.$LAYER_ID.self_attn.v_proj.bias -> {dst}.layers.$LAYER_ID.self_attn.v_proj.bias",
+                        f"{src}.layers.$LAYER_ID.self_attn.o_proj.bias -> {dst}.layers.$LAYER_ID.self_attn.o_proj.bias",
                     ]
                 )
 
+        decoder_dst = f"{model_prefix}decoder"
         statements.extend(
             [
-                "model.decoder.embed_tokens.weight -> lm_head.weight",
-                "model.decoder.layers.$LAYER_ID.pre_cross_attn_layernorm.weight -> model.decoder.layers.$LAYER_ID.pre_cross_attn_layernorm.weight",
-                "model.decoder.layers.$LAYER_ID.post_cross_attn_layernorm.weight -> model.decoder.layers.$LAYER_ID.post_cross_attn_layernorm.weight",
-                "model.decoder.layers.$LAYER_ID.cross_attn.q_proj.weight^T -> model.decoder.layers.$LAYER_ID.cross_attn.q_proj.weight",
-                "model.decoder.layers.$LAYER_ID.cross_attn.k_proj.weight^T -> model.decoder.layers.$LAYER_ID.cross_attn.k_proj.weight",
-                "model.decoder.layers.$LAYER_ID.cross_attn.v_proj.weight^T -> model.decoder.layers.$LAYER_ID.cross_attn.v_proj.weight",
-                "model.decoder.layers.$LAYER_ID.cross_attn.o_proj.weight^T -> model.decoder.layers.$LAYER_ID.cross_attn.o_proj.weight",
+                f"model.decoder.layers.$LAYER_ID.pre_cross_attn_layernorm.weight -> {decoder_dst}.layers.$LAYER_ID.pre_cross_attn_layernorm.weight",
+                f"model.decoder.layers.$LAYER_ID.post_cross_attn_layernorm.weight -> {decoder_dst}.layers.$LAYER_ID.post_cross_attn_layernorm.weight",
+                f"model.decoder.layers.$LAYER_ID.cross_attn.q_proj.weight^T -> {decoder_dst}.layers.$LAYER_ID.cross_attn.q_proj.weight",
+                f"model.decoder.layers.$LAYER_ID.cross_attn.k_proj.weight^T -> {decoder_dst}.layers.$LAYER_ID.cross_attn.k_proj.weight",
+                f"model.decoder.layers.$LAYER_ID.cross_attn.v_proj.weight^T -> {decoder_dst}.layers.$LAYER_ID.cross_attn.v_proj.weight",
+                f"model.decoder.layers.$LAYER_ID.cross_attn.o_proj.weight^T -> {decoder_dst}.layers.$LAYER_ID.cross_attn.o_proj.weight",
             ]
         )
         if config.decoder.attention_bias:
             statements.extend(
                 [
-                    "model.decoder.layers.$LAYER_ID.cross_attn.q_proj.bias -> model.decoder.layers.$LAYER_ID.cross_attn.q_proj.bias",
-                    "model.decoder.layers.$LAYER_ID.cross_attn.k_proj.bias -> model.decoder.layers.$LAYER_ID.cross_attn.k_proj.bias",
-                    "model.decoder.layers.$LAYER_ID.cross_attn.v_proj.bias -> model.decoder.layers.$LAYER_ID.cross_attn.v_proj.bias",
-                    "model.decoder.layers.$LAYER_ID.cross_attn.o_proj.bias -> model.decoder.layers.$LAYER_ID.cross_attn.o_proj.bias",
+                    f"model.decoder.layers.$LAYER_ID.cross_attn.q_proj.bias -> {decoder_dst}.layers.$LAYER_ID.cross_attn.q_proj.bias",
+                    f"model.decoder.layers.$LAYER_ID.cross_attn.k_proj.bias -> {decoder_dst}.layers.$LAYER_ID.cross_attn.k_proj.bias",
+                    f"model.decoder.layers.$LAYER_ID.cross_attn.v_proj.bias -> {decoder_dst}.layers.$LAYER_ID.cross_attn.v_proj.bias",
+                    f"model.decoder.layers.$LAYER_ID.cross_attn.o_proj.bias -> {decoder_dst}.layers.$LAYER_ID.cross_attn.o_proj.bias",
+                ]
+            )
+
+        if cls.__name__ in ("T5GemmaForConditionalGeneration", "T5GemmaForCausalLM"):
+            if config.tie_word_embeddings:
+                statements.append("model.decoder.embed_tokens.weight -> lm_head.weight")
+            else:
+                statements.append("lm_head.out_proj.weight -> lm_head.weight")
+        if cls.__name__ in ("T5GemmaForSequenceClassification", "T5GemmaForTokenClassification"):
+            statements.extend(
+                [
+                    "score.out_proj.weight^T -> score.out_proj.weight",
+                    "score.out_proj.bias -> score.out_proj.bias",
                 ]
             )
         return {"aoa_statements": statements}
 
+    @classmethod
+    def _gen_inv_aoa_config(cls, config: T5GemmaConfig):
+        aoa_config = cls._gen_aoa_config(config)
+        statements = []
+        for statement in aoa_config["aoa_statements"]:
+            source, target = [part.strip() for part in statement.split("->")]
+            if target == "lm_head.weight" and source == "model.decoder.embed_tokens.weight":
+                continue
+            transposed = source.endswith("^T")
+            source = source.replace("^T", "")
+            target = target.replace("^T", "")
+            statements.append(f"{target}^T -> {source}" if transposed else f"{target} -> {source}")
+        return {"aoa_statements": statements}
+
+    @classmethod
+    def _get_tensor_parallel_mappings(cls, config: T5GemmaConfig, is_split=True):
+        from ..conversion_utils import split_or_merge_func
+
+        actions = {}
+        for module_name in ("encoder", "decoder"):
+            module_config = getattr(config, module_name)
+            fn = split_or_merge_func(
+                is_split=is_split,
+                tensor_model_parallel_size=config.tensor_model_parallel_size,
+                tensor_parallel_rank=config.tensor_parallel_rank,
+                num_attention_heads=module_config.num_attention_heads,
+            )
+            prefix = f"{module_name}."
+            actions[f"{prefix}embed_tokens.weight"] = partial(fn, is_column=False)
+            for layer_idx in range(module_config.num_hidden_layers):
+                layer_prefix = f"{prefix}layers.{layer_idx}"
+                actions[f"{layer_prefix}.self_attn.q_proj.weight"] = partial(fn, is_column=True)
+                actions[f"{layer_prefix}.self_attn.k_proj.weight"] = partial(fn, is_column=True)
+                actions[f"{layer_prefix}.self_attn.v_proj.weight"] = partial(fn, is_column=True)
+                actions[f"{layer_prefix}.self_attn.o_proj.weight"] = partial(fn, is_column=False)
+                actions[f"{layer_prefix}.mlp.gate_proj.weight"] = partial(fn, is_column=True)
+                actions[f"{layer_prefix}.mlp.up_proj.weight"] = partial(fn, is_column=True)
+                actions[f"{layer_prefix}.mlp.down_proj.weight"] = partial(fn, is_column=False)
+                if module_config.attention_bias:
+                    actions[f"{layer_prefix}.self_attn.q_proj.bias"] = partial(fn, is_column=True)
+                    actions[f"{layer_prefix}.self_attn.k_proj.bias"] = partial(fn, is_column=True)
+                    actions[f"{layer_prefix}.self_attn.v_proj.bias"] = partial(fn, is_column=True)
+                    actions[f"{layer_prefix}.self_attn.o_proj.bias"] = partial(fn, is_column=False)
+            if module_name == "decoder":
+                for layer_idx in range(module_config.num_hidden_layers):
+                    layer_prefix = f"{prefix}layers.{layer_idx}.cross_attn"
+                    actions[f"{layer_prefix}.q_proj.weight"] = partial(fn, is_column=True)
+                    actions[f"{layer_prefix}.k_proj.weight"] = partial(fn, is_column=True)
+                    actions[f"{layer_prefix}.v_proj.weight"] = partial(fn, is_column=True)
+                    actions[f"{layer_prefix}.o_proj.weight"] = partial(fn, is_column=False)
+                    if module_config.attention_bias:
+                        actions[f"{layer_prefix}.q_proj.bias"] = partial(fn, is_column=True)
+                        actions[f"{layer_prefix}.k_proj.bias"] = partial(fn, is_column=True)
+                        actions[f"{layer_prefix}.v_proj.bias"] = partial(fn, is_column=True)
+                        actions[f"{layer_prefix}.o_proj.bias"] = partial(fn, is_column=False)
+        actions["lm_head.weight"] = partial(fn, is_column=False)
+        return actions
 
 def make_default_2d_attention_mask(token_ids, hidden_states, pad_token_id):
     if token_ids is not None:
@@ -619,10 +716,15 @@ class T5GemmaEncoder(T5GemmaPreTrainedModel):
     config_class = T5GemmaModuleConfig
 
     def __init__(self, config: T5GemmaModuleConfig):
+        if config._attn_implementation == "flashmask":
+            logger.warning("T5Gemma does not support flashmask attention yet; falling back to eager attention.")
+            config._attn_implementation = "eager"
         super().__init__(config)
         self.padding_idx = config.pad_token_id
-        self.embed_tokens = nn.Embedding(config.vocab_size, config.hidden_size)
-        self.norm = T5GemmaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.embed_tokens = create_t5gemma_embedding(config)
+        self.norm = T5GemmaRMSNorm(
+            config.hidden_size, eps=config.rms_norm_eps, input_is_parallel=config.sequence_parallel
+        )
         self.rotary_emb = T5GemmaRotaryEmbedding(config=config)
         self.layers = nn.LayerList([T5GemmaEncoderLayer(config, i) for i in range(config.num_hidden_layers)])
         self.dropout = nn.Dropout(config.dropout_rate)
@@ -671,7 +773,10 @@ class T5GemmaEncoder(T5GemmaPreTrainedModel):
                 sliding_window_size=self.config.sliding_window,
             )
 
-        hidden_states = inputs_embeds * paddle.to_tensor(self.config.hidden_size**0.5, dtype=inputs_embeds.dtype)
+        hidden_states = inputs_embeds
+        if self.config.sequence_parallel:
+            hidden_states = hidden_states.reshape([-1, hidden_states.shape[-1]])
+            hidden_states = ScatterOp.apply(hidden_states)
         hidden_states = self.dropout(hidden_states)
         position_embeddings = self.rotary_emb(hidden_states, position_ids)
 
@@ -718,6 +823,9 @@ class T5GemmaEncoder(T5GemmaPreTrainedModel):
 
 class T5GemmaDecoder(T5GemmaEncoder):
     def __init__(self, config: T5GemmaModuleConfig):
+        if config._attn_implementation == "flashmask":
+            logger.warning("T5Gemma does not support flashmask attention yet; falling back to eager attention.")
+            config._attn_implementation = "eager"
         super().__init__(config)
         self.layers = nn.LayerList([T5GemmaDecoderLayer(config, i) for i in range(config.num_hidden_layers)])
 
@@ -758,7 +866,8 @@ class T5GemmaDecoder(T5GemmaEncoder):
         if not self.training and use_cache and past_key_values is None:
             past_key_values = DynamicCache(config=self.config)
         if not self.training and use_cache and cross_past_key_values is None:
-            cross_past_key_values = DynamicCache(config=self.config)
+            # Cross-attention uses full attention; do not build sliding-window cache layers.
+            cross_past_key_values = DynamicCache()
         cache_length = past_key_values.get_seq_length() if past_key_values is not None else 0
 
         if position_ids is None:
@@ -766,8 +875,17 @@ class T5GemmaDecoder(T5GemmaEncoder):
                 [batch_size, seq_length]
             )
 
-        if attention_mask is None and past_key_values is None:
+        if attention_mask is None and cache_length == 0:
             attention_mask = make_default_2d_attention_mask(input_ids, inputs_embeds, self.config.pad_token_id)
+
+        if self.config.sequence_parallel:
+            encoder_hidden_states = GatherOp.apply(encoder_hidden_states).reshape(
+                [batch_size, -1, encoder_hidden_states.shape[-1]]
+            )
+        encoder_seq_length = encoder_hidden_states.shape[1]
+        if encoder_attention_mask is None:
+            encoder_attention_mask = paddle.ones([batch_size, encoder_seq_length], dtype="int64")
+        cross_mask = self._prepare_cross_attention_mask(encoder_attention_mask, seq_length, inputs_embeds.dtype)
 
         mask_kwargs = {
             "config": self.config,
@@ -777,7 +895,7 @@ class T5GemmaDecoder(T5GemmaEncoder):
             "cache_length": cache_length,
             "attention_mask": attention_mask,
             "attn_mask_startend_row_indices": None,
-            "prepare_decoder_attention_mask": self._prepare_decoder_attention_mask,
+            "prepare_decoder_attention_mask": GenerationMixin._prepare_decoder_attention_mask,
         }
         full_mask, _ = create_causal_mask_and_row_indices(**mask_kwargs)
         mask_mapping = {"full_attention": full_mask}
@@ -785,12 +903,10 @@ class T5GemmaDecoder(T5GemmaEncoder):
             sliding_mask, _ = create_sliding_window_causal_mask_and_row_indices(**mask_kwargs)
             mask_mapping["sliding_attention"] = sliding_mask
 
-        encoder_seq_length = encoder_hidden_states.shape[1]
-        if encoder_attention_mask is None:
-            encoder_attention_mask = paddle.ones([batch_size, encoder_seq_length], dtype="int64")
-        cross_mask = self._prepare_cross_attention_mask(encoder_attention_mask, seq_length, inputs_embeds.dtype)
-
-        hidden_states = inputs_embeds * paddle.to_tensor(self.config.hidden_size**0.5, dtype=inputs_embeds.dtype)
+        hidden_states = inputs_embeds
+        if self.config.sequence_parallel:
+            hidden_states = hidden_states.reshape([-1, hidden_states.shape[-1]])
+            hidden_states = ScatterOp.apply(hidden_states)
         hidden_states = self.dropout(hidden_states)
         position_embeddings = self.rotary_emb(hidden_states, position_ids)
 
@@ -959,7 +1075,6 @@ class T5GemmaEncoderModel(T5GemmaPreTrainedModel):
 
 
 class T5GemmaForConditionalGeneration(T5GemmaPreTrainedModel, GenerationMixin):
-    enable_to_static_method = True
     _tied_weights_keys = ["lm_head.weight"]
 
     def __init__(self, config: T5GemmaConfig):
@@ -988,6 +1103,57 @@ class T5GemmaForConditionalGeneration(T5GemmaPreTrainedModel, GenerationMixin):
     def prepare_decoder_input_ids_from_labels(self, labels):
         return self._shift_right(labels)
 
+    def prepare_encoder_decoder_kwargs_for_generation(self, input_ids, model_kwargs):
+        model_kwargs = super().prepare_encoder_decoder_kwargs_for_generation(input_ids, model_kwargs)
+        encoder_output = model_kwargs.get("encoder_output")
+        if encoder_output is not None and not isinstance(encoder_output, paddle.Tensor):
+            if isinstance(encoder_output, (tuple, list)):
+                encoder_output = encoder_output[0]
+            else:
+                encoder_output = encoder_output.last_hidden_state
+            model_kwargs["encoder_output"] = encoder_output
+        return model_kwargs
+
+    def prepare_inputs_for_generation(
+        self,
+        input_ids,
+        past_key_values=None,
+        attention_mask=None,
+        encoder_outputs=None,
+        **kwargs,
+    ):
+        encoder_output = kwargs.pop("encoder_output", None)
+        if encoder_outputs is None:
+            if isinstance(encoder_output, paddle.Tensor):
+                encoder_outputs = BaseModelOutput(last_hidden_state=encoder_output)
+            else:
+                encoder_outputs = encoder_output
+        decoder_attention_mask = kwargs.pop("decoder_attention_mask", None)
+        use_cache = kwargs.pop("use_cache", True)
+        cache_length = past_key_values.get_seq_length() if past_key_values is not None else 0
+        if cache_length > 0:
+            input_ids = input_ids[:, -1:]
+        return {
+            "input_ids": None,
+            "attention_mask": attention_mask,
+            "encoder_outputs": encoder_outputs,
+            "decoder_input_ids": input_ids,
+            "decoder_attention_mask": decoder_attention_mask,
+            "past_key_values": past_key_values,
+            "use_cache": use_cache,
+            "return_dict": True,
+        }
+
+    @staticmethod
+    def update_model_kwargs_for_generation(outputs, model_kwargs, is_encoder_decoder=False, **kwargs):
+        model_kwargs = GenerationMixin.update_model_kwargs_for_generation(
+            outputs, model_kwargs, is_encoder_decoder=is_encoder_decoder, **kwargs
+        )
+        past_key_values = getattr(outputs, "past_key_values", None)
+        if past_key_values is not None:
+            model_kwargs["past_key_values"] = past_key_values
+        return model_kwargs
+
     def forward(
         self,
         input_ids: Optional[paddle.Tensor] = None,
@@ -1012,8 +1178,18 @@ class T5GemmaForConditionalGeneration(T5GemmaPreTrainedModel, GenerationMixin):
         return_dict = return_dict if return_dict is not None else self.config.use_return_dict
 
         if labels is not None and decoder_input_ids is None and decoder_inputs_embeds is None:
-            if getattr(self.config, "is_encoder_decoder", False):
-                labels = paddle.concat([paddle.full_like(labels[:, :1], -100), labels[:, :-1]], axis=1)
+            if input_ids is not None and input_ids.shape == labels.shape:
+                response_mask = labels != -100
+                if bool(response_mask.any().item()) and not bool(response_mask.all().item()):
+                    pad_token_id = self.config.pad_token_id
+                    if pad_token_id is not None:
+                        input_ids = paddle.where(response_mask, paddle.full_like(input_ids, pad_token_id), input_ids)
+                    if attention_mask is None:
+                        if pad_token_id is not None:
+                            attention_mask = (input_ids != pad_token_id).astype("int64")
+                        else:
+                            attention_mask = paddle.ones_like(input_ids)
+                    attention_mask = attention_mask * (~response_mask).astype(attention_mask.dtype)
             decoder_input_ids = self._shift_right(labels)
 
         decoder_outputs = self.model(
@@ -1075,6 +1251,9 @@ class T5GemmaForConditionalGeneration(T5GemmaPreTrainedModel, GenerationMixin):
             encoder_hidden_states=decoder_outputs.encoder_hidden_states,
             encoder_attentions=decoder_outputs.encoder_attentions,
         )
+
+
+T5GemmaForCausalLM = T5GemmaForConditionalGeneration
 
 
 class T5GemmaForSequenceClassification(T5GemmaPreTrainedModel):
@@ -1234,6 +1413,7 @@ __all__ = [
     "T5GemmaEncoderModel",
     "T5GemmaModel",
     "T5GemmaForConditionalGeneration",
+    "T5GemmaForCausalLM",
     "T5GemmaForSequenceClassification",
     "T5GemmaForTokenClassification",
 ]
