@@ -393,6 +393,62 @@ class BasePlugin(MMPluginMixin):
 
 
 @dataclass
+class JanusPlugin(BasePlugin):
+    boi_token: str = "<begin_of_image>"
+    eoi_token: str = "<end_of_image>"
+
+    @override
+    def _get_mm_inputs(
+        self,
+        images,
+        videos,
+        audios,
+        processor,
+        **kwargs,
+    ):
+        mm_inputs = {}
+        if len(images) != 0:
+            image_processor = getattr(processor, "image_processor", None)
+            images = self._regularize_images(
+                images,
+                image_max_pixels=getattr(processor, "image_max_pixels", 10**12),
+                image_min_pixels=getattr(processor, "image_min_pixels", 0),
+            )["images"]
+            mm_inputs.update(image_processor(images, return_tensors="pd"))
+        return mm_inputs
+
+    @override
+    def process_messages(
+        self,
+        messages,
+        images,
+        videos,
+        audios,
+        mm_inputs,
+        processor,
+    ):
+        self._validate_input(processor, images, videos, audios)
+        self._validate_messages(messages, images, videos, audios)
+        num_image_tokens = 0
+        messages = deepcopy(messages)
+        image_seq_len = getattr(processor, "num_image_tokens", 576)
+        image_prompt = f"{self.boi_token}{self.image_token * image_seq_len}{self.eoi_token}"
+        for message in messages:
+            content = message.get("content", "")
+            if not isinstance(content, str) or IMAGE_PLACEHOLDER not in content:
+                continue
+            while IMAGE_PLACEHOLDER in content:
+                replacement = image_prompt if self.expand_mm_tokens else self.image_token
+                content = content.replace(IMAGE_PLACEHOLDER, replacement, 1)
+                num_image_tokens += 1
+            message["content"] = content
+        if self.expand_mm_tokens and num_image_tokens != len(images):
+            raise ValueError("The number of image placeholders does not match the number of images.")
+        self.masked_tokens = [self.image_token, self.boi_token, self.eoi_token]
+        return messages
+
+
+@dataclass
 class PaddleOCRVLPlugin(BasePlugin):
     image_bos_token: str = "<|IMAGE_START|>"
     image_eos_token: str = "<|IMAGE_END|>"
@@ -1602,6 +1658,7 @@ class KimiK3Plugin(BasePlugin):
 
 PLUGINS = {
     "base": BasePlugin,
+    "janus": JanusPlugin,
     "ernie_vl": ErnieVLPlugin,
     "qwen2_vl": Qwen2VLPlugin,
     "paddleocr_vl": PaddleOCRVLPlugin,

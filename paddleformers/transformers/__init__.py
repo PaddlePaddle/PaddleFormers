@@ -240,8 +240,15 @@ import_structure = {
     "llama.modeling": ["LlamaForCausalLM", "LlamaModel", "LlamaForCausalLMPipe", "LlamaRotaryEmbedding"],
     "llama.tokenizer": ["LlamaTokenizer", "Llama3Tokenizer"],
     "llama.tokenizer_fast": ["LlamaTokenizerFast"],
-    "janus.configuration": ["JanusConfig"],
-    "janus.modeling": ["JanusPretrainedModel", "JanusModel", "JanusForCausalLM"],
+    "janus.configuration": ["JanusConfig", "JanusVisionConfig", "JanusVQVAEConfig"],
+    "janus.modeling": [
+        "JanusPreTrainedModel",
+        "JanusVisionAlignerMLP",
+        "JanusModel",
+        "JanusForConditionalGeneration",
+    ],
+    "janus.processor": ["JanusProcessor"],
+    "janus.image_processor": ["JanusImageProcessor"],
     "optimization": [
         "LinearDecayWithWarmup",
         "ConstScheduleWithWarmup",

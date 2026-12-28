@@ -956,6 +956,21 @@ register_template(
 )
 
 
+# Janus: matches the native Hugging Face chat_template.
+register_template(
+    name="janus",
+    format_user=StringFormatter(slots=["<|User|>: {{content}}\n\n<|Assistant|>: "]),
+    format_assistant=StringFormatter(slots=["{{content}}"]),
+    format_system=StringFormatter(slots=["{{content}}<｜end▁of▁sentence｜>"]),
+    format_function=FunctionFormatter(slots=["{{content}}"], tool_format="default"),
+    format_observation=StringFormatter(slots=["<|User|>: {{content}}\n\n<|Assistant|>: "]),
+    format_tools=ToolFormatter(tool_format="default"),
+    format_prefix=EmptyFormatter(slots=[{"bos_token"}]),
+    suffix=["<｜end▁of▁sentence｜>"],
+    chat_sep="<｜end▁of▁sentence｜>",
+    mm_plugin=get_mm_plugin(name="janus", image_token="<image_placeholder>"),
+)
+
 # copied from gemma template
 register_template(
     name="gemma",

@@ -18,13 +18,17 @@ from typing import TYPE_CHECKING
 from ...utils.lazy_import import _LazyModule
 
 import_structure = {
-    "configuration": ["JanusConfig"],
-    "modeling": ["JanusPretrainedModel", "JanusModel", "JanusForCausalLM"],
+    "configuration": ["JanusConfig", "JanusVisionConfig", "JanusVQVAEConfig"],
+    "modeling": ["JanusPreTrainedModel", "JanusVisionAlignerMLP", "JanusModel", "JanusForConditionalGeneration"],
+    "processor": ["JanusProcessor"],
+    "image_processor": ["JanusImageProcessor"],
 }
 
 if TYPE_CHECKING:
-    from .configuration import JanusConfig
-    from .modeling import JanusForCausalLM, JanusModel, JanusPretrainedModel
+    from .configuration import JanusConfig, JanusVisionConfig, JanusVQVAEConfig
+    from .image_processor import JanusImageProcessor
+    from .modeling import JanusForConditionalGeneration, JanusModel, JanusPreTrainedModel, JanusVisionAlignerMLP
+    from .processor import JanusProcessor
 else:
     sys.modules[__name__] = _LazyModule(
         __name__,

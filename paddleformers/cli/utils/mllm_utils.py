@@ -32,6 +32,7 @@ class MLLMModelMapping:
     paddleocr_vl = "paddleocr_vl"
     ernie4_5_moe_vl = "ernie4_5_moe_vl"
     glm4v_moe = "glm4v_moe"
+    janus = "janus"
 
 
 @dataclass
@@ -188,6 +189,14 @@ def freeze_model_parameters(model, freeze_config):
         logger.info("\n".join(log_info))
 
 
+register_multimodel_keys(
+    MultiModelKeys(
+        model_dtype=MLLMModelMapping.janus,
+        aligner="model.aligner",
+        llm=["model.language_model", "lm_head"],
+        vision="model.vision_model",
+    )
+)
 register_multimodel_keys(
     MultiModelKeys(
         model_dtype=MLLMModelMapping.qwen2_5_vl,
