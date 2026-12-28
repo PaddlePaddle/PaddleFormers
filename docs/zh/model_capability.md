@@ -17,6 +17,7 @@
 |LLaMA3|✓|✓|✓|✓|✓|
 |Mistral|x|✓|✓|x|x|
 |LLaMA4-Text|✓|✓|✓|x|x|
+|Falcon-H1|✓|✓|✓|x|x|
 |MiniCPM|x|✓|✓|x|x|
 |MiMo|✓|✓|✓|✓|x|
 |MiniMax-Text-01|✓|✓|✓|x|x|
@@ -63,6 +64,7 @@
 |LLaMA3|✓|✓|-|x|✓|✓|
 |Mistral|✓|✓|-|x|✓|x|
 |LLaMA4-Text|x|x|x|x|✓|✓|
+|Falcon-H1|x|x|-|x|✓|x|
 |MiniCPM|✓|✓|-|x|✓|x|
 |MiMo|✓|✓|-|x|✓|✓|
 |MiniMax-Text-01|x|x|x|x|✓|✓|

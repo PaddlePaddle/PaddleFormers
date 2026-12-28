@@ -139,7 +139,7 @@ with (args.output / f"{args.mode}.csv").open("w", newline="") as stream:
             writer.writerow([step - 4, value, elapsed])
             stream.flush()
         if step % 50 == 0:
-            print("minicpm", args.mode, step, value, elapsed, flush=True)
+            print("falcon_h1", args.mode, step, value, elapsed, flush=True)
 assert any((not np.array_equal(old, p.numpy()) for (old, p) in zip(first, trainable)))
 metadata.update(
     seconds=float(np.mean(durations)),

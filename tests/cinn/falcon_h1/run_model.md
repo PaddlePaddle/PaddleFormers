@@ -9,18 +9,24 @@ Falcon-H1 在每层并行结合注意力与 Mamba2 状态空间分支。本例�
 按照仓库首页安装支持 CINN 的 Paddle GPU 版本和 PaddleFormers 依赖。
 以下命令均在仓库根目录执行，使用同一张 GPU、同一环境和 FP32 精度。
 
-下载固定官方版本并校验权重、配置和分词器：
+完整官方权重已上传至 [AI Studio 模型库配套资源](https://aistudio.baidu.com/modelsdetail/56665)，
+包含权重、配置、分词器、来源记录和逐文件 SHA256 清单。
+默认从 AI Studio 公开资源地址下载并校验，无需账号令牌：
 
 ```bash
-hf download tiiuae/Falcon-H1-0.5B-Base \
-  --revision 59fb76e8c5d3fc7441b062be638e1ba0afd5c687 \
-  --local-dir weights/Falcon-H1-0.5B-Base
+curl --noproxy '*' -fL -C - -o falcon_h1_official_weights.zip \
+  'https://ai-studio-online.bj.bcebos.com/ea8926c744434773b6b593659e7e6e93f2192bb212fe4daf905d31bbf820b3a8'
+echo '1e461239ac1265e53e4300968189634a39f32515244819d1b13ed4fb3abba5f2  falcon_h1_official_weights.zip' | sha256sum -c -
+unzip falcon_h1_official_weights.zip -d weights/Falcon-H1-0.5B-Base
 export MODEL_DIR="$PWD/weights/Falcon-H1-0.5B-Base"
 export WEIGHTS_SHA256="$PWD/tests/cinn/falcon_h1/weights.sha256"
 (cd "$MODEL_DIR" && sha256sum -c "$WEIGHTS_SHA256")
 ```
 
 原始 safetensors 通过仓库 AOA 加载，无需另行转换权重。
+包内文件对应官方固定版本
+[`59fb76e8c5d3fc7441b062be638e1ba0afd5c687`](https://huggingface.co/tiiuae/Falcon-H1-0.5B-Base/tree/59fb76e8c5d3fc7441b062be638e1ba0afd5c687)。
+已有完整官方权重时，可直接指定 `MODEL_DIR` 并运行相同的逐文件校验。
 权重遵循官方 [Falcon-LLM License](https://falconllm.tii.ae/falcon-terms-and-conditions.html)，
 代码沿用 PaddleFormers Apache-2.0 许可。
 [AI Studio 项目](https://aistudio.baidu.com/projectdetail/10965089)已提供固定输入、
