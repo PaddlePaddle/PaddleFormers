@@ -23,50 +23,35 @@ from pathlib import Path
 parser = argparse.ArgumentParser(__doc__)
 parser.add_argument("--source", type=Path, required=True)
 parser.add_argument("--output", type=Path, required=True)
-parser.add_argument("--model", choices=["minicpm", "mimo", "llava"], required=True)
 parser.add_argument("--dtype", choices=["float32", "bfloat16"], default="bfloat16")
-parser.add_argument("--image-input", type=Path)
+parser.add_argument("--image-input", type=Path, required=True)
 args = parser.parse_args()
-if args.model == "llava" and args.image_input is None:
-    parser.error("LLaVA requires image inputs prepared with its image processor")
 if (args.output / "result.json").exists():
     parser.error("Results already exist; choose a new output directory")
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import numpy as np
 import paddle
+from lora_compilation import CAPTURE, compile_llava_components
 
-from paddleformers.transformers import (
-    AutoConfig,
-    AutoModelForCausalLM,
-    AutoTokenizer,
-    configuration_utils,
+from paddleformers.transformers import configuration_utils
+from paddleformers.transformers.llavaonevision1_5.configuration import (
+    Llavaonevision1_5Config,
+)
+from paddleformers.transformers.llavaonevision1_5.modeling import (
+    LLaVAOneVision1_5ForConditionalGeneration,
 )
 
 paddle.set_device("gpu:0")
 paddle.seed(42)
 paddle.jit.ignore_module([configuration_utils])
-if args.model == "llava":
-    from paddleformers.transformers.llavaonevision1_5.configuration import (
-        Llavaonevision1_5Config,
-    )
-
-    config = Llavaonevision1_5Config.from_pretrained(str(args.source))
-else:
-    config = AutoConfig.from_pretrained(str(args.source))
+config = Llavaonevision1_5Config.from_pretrained(str(args.source))
 config._attn_implementation = "eager"
 config.fuse_rms_norm = False
 config.use_cache = False
-if args.model == "llava":
-    from paddleformers.transformers.llavaonevision1_5.modeling import (
-        LLaVAOneVision1_5ForConditionalGeneration,
-    )
-
-    model_class = LLaVAOneVision1_5ForConditionalGeneration
-    config.text_config._attn_implementation = "eager"
-    config.vision_config._attn_implementation = "eager"
-    config.text_config.fuse_rms_norm = False
-else:
-    model_class = AutoModelForCausalLM
+model_class = LLaVAOneVision1_5ForConditionalGeneration
+config.text_config._attn_implementation = "eager"
+config.vision_config._attn_implementation = "eager"
+config.text_config.fuse_rms_norm = False
 model = model_class.from_pretrained(
     str(args.source),
     config=config,
@@ -76,15 +61,8 @@ model = model_class.from_pretrained(
     convert_from_hf=True,
 )
 model.eval()
-if args.image_input:
-    with np.load(args.image_input) as archive:
-        inputs = {k: paddle.to_tensor(archive[k]) for k in archive.files}
-else:
-    tokenizer = AutoTokenizer.from_pretrained(str(args.source))
-    tokens = tokenizer(
-        "Weather forecasting uses atmospheric observations and physical models to predict future weather. " * 32
-    )["input_ids"][:128]
-    inputs = {"input_ids": paddle.to_tensor([tokens])}
+with np.load(args.image_input) as archive:
+    inputs = {k: paddle.to_tensor(archive[k]) for k in archive.files}
 
 
 class Prefill(paddle.nn.Layer):
@@ -99,7 +77,7 @@ class Prefill(paddle.nn.Layer):
 wrapper = Prefill(model).eval()
 args.output.mkdir(parents=True, exist_ok=True)
 report = dict(
-    model=args.model,
+    model="llava",
     source=str(args.source),
     dtype=args.dtype,
     gpu_load_strategy="native",
@@ -107,16 +85,12 @@ report = dict(
     seed=42,
     gpu=paddle.device.cuda.get_device_name(),
     paddle=paddle.__version__,
-    input_shapes={k: list(v.shape) for k, v in inputs.items()},
-    input_sha256={k: hashlib.sha256(v.numpy().tobytes()).hexdigest() for k, v in inputs.items()},
+    input_shapes={k: list(v.shape) for (k, v) in inputs.items()},
+    input_sha256={k: hashlib.sha256(v.numpy().tobytes()).hexdigest() for (k, v) in inputs.items()},
     image_included=bool(args.image_input),
     scope="complete official model; same input/device/precision; CINN backend explicit",
-    compiler_capture="SOT automatic graph partition" if args.model == "llava" else "full_graph",
+    compiler_capture=CAPTURE,
 )
-if args.model == "llava":
-    from lora_compilation import CAPTURE
-
-    report["compiler_capture"] = CAPTURE
 
 
 def call(network):
@@ -132,23 +106,18 @@ def measure(network):
     for _ in range(20):
         last = call(network)
     paddle.device.synchronize()
-    return (time.perf_counter() - start) / 20, last.astype("float32").numpy()
+    return ((time.perf_counter() - start) / 20, last.astype("float32").numpy())
 
 
 with paddle.no_grad():
-    dynamic_seconds, reference = measure(wrapper)
-    if args.model == "llava":
-        from lora_compilation import compile_llava_components
-
-        compile_llava_components(model)
-        compiled = wrapper
-    else:
-        compiled = paddle.jit.to_static(wrapper, backend="CINN", full_graph=args.model != "llava")
+    (dynamic_seconds, reference) = measure(wrapper)
+    compile_llava_components(model)
+    compiled = wrapper
     start = time.perf_counter()
     call(compiled)
     paddle.device.synchronize()
     first_call = time.perf_counter() - start
-    cinn_seconds, actual = measure(compiled)
+    (cinn_seconds, actual) = measure(compiled)
 assert np.isfinite(reference).all() and np.isfinite(actual).all()
 delta = actual.astype("float64") - reference.astype("float64")
 relative_l2 = float(np.linalg.norm(delta) / np.linalg.norm(reference))

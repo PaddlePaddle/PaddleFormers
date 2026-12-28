@@ -541,7 +541,7 @@ class LLaVAOneVision1_5PretrainedModel(PretrainedModel):
         "fc1",
         "fc2",
         "proj",
-        "merger.mlp\.\d+",
+        r"merger.mlp\.\d+",
     ]
 
     @classmethod
