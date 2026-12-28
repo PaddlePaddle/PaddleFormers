@@ -440,7 +440,7 @@ def get_lora_target_modules(model):
             "model.vision_model.*fc1.*",
             "model.vision_model.*fc2.*",
             # Projector
-            "model.connector.*proj.*",
+            "model.connector.modality_projection.proj",
         ]
     elif model.config.model_type == "paddleocr_vl":
         target_modules = [

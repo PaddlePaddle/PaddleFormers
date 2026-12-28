@@ -74,14 +74,6 @@ class Idefics3Processor(ProcessorMixin):
         self.fake_image_token_id = (
             tokenizer.convert_tokens_to_ids(self.fake_image_token) if tokenizer is not None else None
         )
-        self.global_image_token_id = (
-            tokenizer.convert_tokens_to_ids(self.global_image_tag) if tokenizer is not None else None
-        )
-        self.row_col_ids = (
-            [tokenizer.convert_tokens_to_ids(f"<row_{i + 1}_col_{j + 1}>") for i in range(6) for j in range(6)]
-            if tokenizer is not None
-            else []
-        )
 
         if tokenizer is not None:
             tokenizer.add_special_tokens(
@@ -159,6 +151,12 @@ class Idefics3Processor(ProcessorMixin):
             elif isinstance(images, (list, tuple)) and images and is_valid_image(images[0]):
                 if text is not None:
                     n_images_in_text = [sample.count(self.image_token) for sample in text]
+                    total_images_in_text = sum(n_images_in_text)
+                    if len(images) != total_images_in_text:
+                        raise ValueError(
+                            f"The total number of {self.image_token} tokens in the prompts should be the same as the "
+                            f"number of images passed. Found {total_images_in_text} tokens and {len(images)} images."
+                        )
                     cumsum_images = [0] + list(accumulate(n_images_in_text))
                     images = [images[cumsum_images[i] : cumsum_images[i + 1]] for i in range(len(n_images_in_text))]
                 else:
@@ -168,8 +166,8 @@ class Idefics3Processor(ProcessorMixin):
         return images, text
 
     def validate_inputs(self, images=None, text=None):
-        if text is None and images is None:
-            raise ValueError("You must provide either `text` or `images`.")
+        if text is None:
+            raise ValueError("You must provide `text` input.")
         if text is not None:
             n_images_in_text = [sample.count(self.image_token) for sample in text]
             if images is not None:

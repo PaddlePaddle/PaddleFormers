@@ -63,14 +63,13 @@ def _longest_edge(size):
     return size
 
 
-def _resize_to_longest_edge(image: Image.Image, longest_edge: int, resample) -> Image.Image:
-    width, height = image.size
-    if max(width, height) == longest_edge:
-        return image
-    scale = longest_edge / max(width, height)
-    new_width = max(1, int(round(width * scale)))
-    new_height = max(1, int(round(height * scale)))
-    return image.resize((new_width, new_height), resample=resample)
+def _resize_image_to_longest_edge(image: Image.Image, size: dict, resample) -> Image.Image:
+    height, width = image.size[1], image.size[0]
+    height, width = _resize_output_size_rescale_to_max_len(height, width, max_len=_longest_edge(size))
+    height, width = _resize_output_size_scale_below_upper_bound(height, width, max_len=MAX_IMAGE_SIZE)
+    if image.size != (width, height):
+        image = image.resize((width, height), resample=resample)
+    return image
 
 
 def _resize_to_multiple_for_vision(image: Image.Image, max_size: int, resample) -> Image.Image:
@@ -96,16 +95,36 @@ def _normalize(image: Image.Image, image_mean, image_std, do_rescale, do_normali
     return array.transpose(2, 0, 1)
 
 
-def _resize_output_size_rescale_to_max_len(height, width, max_len):
-    scale = max_len / max(height, width)
-    return int(round(height * scale)), int(round(width * scale))
+def _resize_output_size_rescale_to_max_len(height, width, min_len=1, max_len=None):
+    max_len = max(height, width) if max_len is None else max_len
+    aspect_ratio = width / height
+    if width >= height:
+        width = max_len
+        height = int(width / aspect_ratio)
+        if height % 2 != 0:
+            height += 1
+    else:
+        height = max_len
+        width = int(height * aspect_ratio)
+        if width % 2 != 0:
+            width += 1
+    height = max(height, min_len)
+    width = max(width, min_len)
+    return height, width
 
 
-def _resize_output_size_scale_below_upper_bound(height, width, max_len):
-    if max(height, width) <= max_len:
-        return height, width
-    scale = max_len / max(height, width)
-    return int(round(height * scale)), int(round(width * scale))
+def _resize_output_size_scale_below_upper_bound(height, width, max_len=None):
+    max_len = max(height, width) if max_len is None else max_len
+    aspect_ratio = width / height
+    if width >= height and width > max_len:
+        width = max_len
+        height = int(width / aspect_ratio)
+    elif height > width and height > max_len:
+        height = max_len
+        width = int(height * aspect_ratio)
+    height = max(height, 1)
+    width = max(width, 1)
+    return height, width
 
 
 class Idefics3ImageProcessor(BaseImageProcessor):
@@ -190,7 +209,7 @@ class Idefics3ImageProcessor(BaseImageProcessor):
             for image in sample:
                 image = _to_pil(image)
                 if do_resize:
-                    image = _resize_to_longest_edge(image, _longest_edge(size), resample)
+                    image = _resize_image_to_longest_edge(image, size, resample)
                 if do_image_splitting:
                     image = _resize_to_multiple_for_vision(image, _longest_edge(max_image_size), resample)
                     frames, image_rows, image_cols = self.split_image(image, max_image_size, resample)
@@ -207,9 +226,8 @@ class Idefics3ImageProcessor(BaseImageProcessor):
             cols.append(sample_cols)
 
         # The model consumes a flat [num_images, channels, height, width] tensor.
-        # Keep that shape for every input batch, including callers that pass
-        # ``do_pad=False``; returning nested samples here becomes a 5-D tensor
-        # during collation and breaks batches containing more than one sample.
+        # Returning nested samples here would become a 5-D tensor during
+        # collation and break batches containing more than one sample.
         flat_images = [image for sample in processed_samples for image in sample]
         max_height = max((image.shape[-2] for image in flat_images), default=1)
         max_width = max((image.shape[-1] for image in flat_images), default=1)
@@ -245,10 +263,12 @@ class Idefics3ImageProcessor(BaseImageProcessor):
             max_size = _longest_edge(max_image_size)
             if width >= height:
                 resized_width = math.ceil(width / max_size) * max_size
-                resized_height = math.ceil((resized_width / aspect_ratio) / max_size) * max_size
+                resized_height = int(resized_width / aspect_ratio)
+                resized_height = math.ceil(resized_height / max_size) * max_size
             else:
                 resized_height = math.ceil(height / max_size) * max_size
-                resized_width = math.ceil((resized_height * aspect_ratio) / max_size) * max_size
+                resized_width = int(resized_height * aspect_ratio)
+                resized_width = math.ceil(resized_width / max_size) * max_size
             if resized_height > max_size or resized_width > max_size:
                 num_rows = math.ceil(resized_height / max_size)
                 num_cols = math.ceil(resized_width / max_size)

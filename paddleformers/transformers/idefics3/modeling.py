@@ -87,16 +87,11 @@ class Idefics3VisionEmbeddings(nn.Layer):
         position_ids = paddle.zeros([batch_size, max_patches_h * max_patches_w], dtype="int64")
 
         for batch_idx, p_attn_mask in enumerate(patch_attention_mask):
-            nb_patches_h = p_attn_mask[:, 0].astype("int64").sum()
-            nb_patches_w = p_attn_mask[0].astype("int64").sum()
+            nb_patches_h = int(p_attn_mask[:, 0].astype("int64").sum().item())
+            nb_patches_w = int(p_attn_mask[0].astype("int64").sum().item())
 
-            h_indices = paddle.arange(nb_patches_h, dtype="float32")
-            w_indices = paddle.arange(nb_patches_w, dtype="float32")
-
-            fractional_h = paddle.clip(h_indices / nb_patches_h, max=1.0 - 1e-6)
-            fractional_w = paddle.clip(w_indices / nb_patches_w, max=1.0 - 1e-6)
-            fractional_h = fractional_h.astype(pixel_values.dtype)
-            fractional_w = fractional_w.astype(pixel_values.dtype)
+            fractional_h = paddle.arange(0, 1 - 1e-6, 1 / nb_patches_h, dtype="float32")
+            fractional_w = paddle.arange(0, 1 - 1e-6, 1 / nb_patches_w, dtype="float32")
 
             bucket_h = _bucketize_right(fractional_h, boundaries)
             bucket_w = _bucketize_right(fractional_w, boundaries)
@@ -120,6 +115,7 @@ class Idefics3VisionAttention(nn.Layer):
             )
         self.scale = self.head_dim**-0.5
         self.dropout = config.attention_dropout
+        self.is_causal = False
         self.q_proj = nn.Linear(self.embed_dim, self.embed_dim)
         self.k_proj = nn.Linear(self.embed_dim, self.embed_dim)
         self.v_proj = nn.Linear(self.embed_dim, self.embed_dim)
@@ -142,8 +138,10 @@ class Idefics3VisionAttention(nn.Layer):
             key,
             value,
             attention_mask=attention_mask,
+            attn_mask_startend_row_indices=None,
             dropout=0.0 if not self.training else self.dropout,
             scaling=self.scale,
+            is_causal=False,
         )
         return self.out_proj(attn_output), attn_weights
 
@@ -367,14 +365,7 @@ class Idefics3VisionTransformer(Idefics3PreTrainedModel):
         else:
             patch_attention_mask = patch_attention_mask.astype("bool")
         hidden_states = self.embeddings(pixel_values=pixel_values, patch_attention_mask=patch_attention_mask)
-        flat_mask = patch_attention_mask.reshape([batch_size, -1]).astype("bool")
-        min_value = paddle.finfo(hidden_states.dtype).min
-        attention_mask = paddle.where(
-            flat_mask[:, None, None, :],
-            paddle.zeros([1], dtype=hidden_states.dtype),
-            paddle.full([1], min_value, dtype=hidden_states.dtype),
-        )
-        encoder_outputs = self.encoder(inputs_embeds=hidden_states, attention_mask=attention_mask)
+        encoder_outputs = self.encoder(inputs_embeds=hidden_states, attention_mask=None)
         last_hidden_state = self.post_layernorm(encoder_outputs.last_hidden_state)
         if not return_dict:
             return (last_hidden_state,)
@@ -454,6 +445,7 @@ class Idefics3Model(Idefics3PreTrainedModel):
         output_hidden_states=None,
         return_dict=True,
         cache_position=None,
+        attn_mask_startend_row_indices=None,
         **kwargs,
     ):
         output_hidden_states = (
@@ -476,6 +468,7 @@ class Idefics3Model(Idefics3PreTrainedModel):
             attention_mask=attention_mask,
             position_ids=position_ids,
             past_key_values=past_key_values,
+            attn_mask_startend_row_indices=attn_mask_startend_row_indices,
             use_cache=use_cache,
             output_hidden_states=output_hidden_states,
             return_dict=True,
@@ -540,6 +533,7 @@ class Idefics3ForConditionalGeneration(Idefics3PreTrainedModel, GenerationMixin)
         return_dict=True,
         logits_to_keep: Union[int, paddle.Tensor] = 0,
         cache_position=None,
+        attn_mask_startend_row_indices=None,
         **kwargs,
     ):
         outputs = self.model(
@@ -555,6 +549,7 @@ class Idefics3ForConditionalGeneration(Idefics3PreTrainedModel, GenerationMixin)
             output_attentions=output_attentions,
             return_dict=True,
             cache_position=cache_position,
+            attn_mask_startend_row_indices=attn_mask_startend_row_indices,
             **kwargs,
         )
         hidden_states = outputs.last_hidden_state

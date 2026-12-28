@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import unittest
@@ -21,25 +22,65 @@ from types import SimpleNamespace
 
 import paddle
 
+from PIL import Image
+
 from paddleformers.datasets.template.mm_plugin import Idefics3Plugin
-from paddleformers.transformers import AutoProcessor, Idefics3Processor
+from paddleformers.transformers import AutoProcessor, Idefics3ImageProcessor, Idefics3Processor
 from tests.testing_utils import gpu_device_initializer
 from tests.transformers.test_processing_common import ProcessorTesterMixin
 
 
-@unittest.skip("Idefics3 tiny checkpoint is not available yet.")
 class Idefics3ProcessorTest(ProcessorTesterMixin, unittest.TestCase):
     processor_class = Idefics3Processor
     model_path = "PaddleFormers/tiny-random-idefics3"
 
+    @staticmethod
+    def prepare_processor_dict():
+        return {"image_seq_len": 4}
+
     @classmethod
     def setUpClass(cls):
+        import sentencepiece as spm
+
+        from paddleformers.transformers import LlamaTokenizer
+
         cls.tmpdir = tempfile.mkdtemp()
-        processor = Idefics3Processor.from_pretrained(
-            cls.model_path,
-            size={"longest_edge": 8},
-            max_image_size={"longest_edge": 8},
-            do_image_splitting=False,
+        corpus = os.path.join(cls.tmpdir, "corpus.txt")
+        with open(corpus, "w") as f:
+            f.write("lower newer upper older image text assistant user\n" * 20)
+        prefix = os.path.join(cls.tmpdir, "tokenizer")
+        spm.SentencePieceTrainer.train(
+            input=corpus,
+            model_prefix=prefix,
+            vocab_size=120,
+            model_type="bpe",
+            character_coverage=1.0,
+            bos_id=1,
+            eos_id=2,
+            unk_id=0,
+            pad_id=3,
+            hard_vocab_limit=False,
+            minloglevel=2,
+        )
+        tokenizer = LlamaTokenizer(vocab_file=prefix + ".model")
+        tokenizer.add_special_tokens(
+            {
+                "additional_special_tokens": [
+                    "<fake_token_around_image>",
+                    "<image>",
+                    "<end_of_utterance>",
+                    "<global-img>",
+                    *[f"<row_{row}_col_{col}>" for row in range(1, 7) for col in range(1, 7)],
+                ]
+            }
+        )
+        processor = Idefics3Processor(
+            image_processor=Idefics3ImageProcessor(
+                size={"longest_edge": 8},
+                max_image_size={"longest_edge": 8},
+                do_image_splitting=False,
+            ),
+            tokenizer=tokenizer,
             image_seq_len=4,
         )
         processor.save_pretrained(cls.tmpdir)
@@ -196,6 +237,43 @@ class Idefics3ProcessorTest(ProcessorTesterMixin, unittest.TestCase):
     @unittest.skip("Idefics3ImageProcessor does not support rescale_factor.")
     def test_structured_kwargs_nested_from_dict(self):
         pass
+
+
+class Idefics3ProcessorValidationTest(unittest.TestCase):
+    def setUp(self):
+        self.processor = SimpleNamespace(
+            image_token="<image>",
+            image_processor=Idefics3ImageProcessor(
+                size={"longest_edge": 8},
+                max_image_size={"longest_edge": 8},
+                do_image_splitting=False,
+            ),
+        )
+        self.images = [Image.new("RGB", (4, 4)), Image.new("RGB", (4, 4))]
+
+    def prepare_and_validate(self, text, images):
+        layout_images, layout_text = Idefics3Processor.prepare_inputs_layout(
+            self.processor, images=images, text=text
+        )
+        Idefics3Processor.validate_inputs(self.processor, images=layout_images, text=layout_text)
+        return layout_images, layout_text
+
+    def test_rejects_extra_flat_images_for_single_placeholder(self):
+        with self.assertRaisesRegex(ValueError, "same as the number of images passed"):
+            self.prepare_and_validate(["<image>"], list(self.images))
+
+    def test_rejects_images_without_placeholders(self):
+        with self.assertRaisesRegex(ValueError, "same as the number of images passed"):
+            self.prepare_and_validate(["text"], list(self.images))
+
+    def test_accepts_matching_flat_images_and_placeholders(self):
+        layout_images, layout_text = self.prepare_and_validate(["<image><image>"], list(self.images))
+        self.assertEqual([len(sample) for sample in layout_images], [2])
+        self.assertEqual(layout_text, ["<image><image>"])
+
+    def test_rejects_fewer_images_than_placeholders(self):
+        with self.assertRaisesRegex(ValueError, "same as the number of images passed"):
+            self.prepare_and_validate(["<image><image>"], [self.images[0]])
 
 
 class Idefics3PluginTest(unittest.TestCase):

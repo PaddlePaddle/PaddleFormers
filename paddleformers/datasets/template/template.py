@@ -1195,11 +1195,11 @@ TEMPLATES["llama4"].mm_plugin = get_mm_plugin(name="base")
 
 # Idefics3: matches vLLM tokenizer_config.json chat_template exactly.
 # Key differences from llama3 template:
-#   1. suffix=["<|eot_id|>"] 鈥?model learns to output it (vLLM behavior), appended via SFTDataset
+#   1. suffix=["<|eot_id|>"] — model learns to output it (vLLM behavior), appended via SFTDataset
 #   2. chat_sep="<|eot_id|>" — matches Swift chat_sep, added between turns
-#   3. mm_plugin=idefics3 鈥?Idefics3Plugin masks visual structure tokens in loss
-# Image token expansion (<row_X_col_Y>, <global-img>, etc.) is handled by Idefics3Processor
-# internally (replace_image_token).
+#   3. mm_plugin=idefics3 — Idefics3Plugin masks visual structure tokens in loss
+# Image token expansion (<row_X_col_Y>, <global-img>, etc.) is inserted by
+# Idefics3Plugin during training and by Idefics3Processor during inference.
 register_template(
     name="idefics3",
     format_user=StringFormatter(

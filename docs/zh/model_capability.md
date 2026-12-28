@@ -48,7 +48,7 @@
 |Llama Guard 4|x|x|-|x|x|x|
 |🏛️ERNIE-4.5-VL|✓|✓|✓|x|✓|✓|
 |Phi-4-multimodal|x|x|-|x|✓|✓|
-|Idefics3|x|x|-|x|✓|✓|
+|Idefics3|✓|x|-|x|✓|✓|
 |🏛️PaddleOCR-VL|x|x|-|x|✓|✓|
 |Molmo|x|x|x|x|✓|✓|
 |Qwen2.5-VL|✓|x|-|x|✓|✓|

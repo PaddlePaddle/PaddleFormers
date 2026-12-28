@@ -260,6 +260,41 @@ class Idefics3ModelTest(ModelTesterMixin, GenerationTesterMixin, unittest.TestCa
         self.assertEqual(outputs.last_hidden_state.shape, [1, 3, config.text_config.hidden_size])
         self.assertEqual(outputs.image_hidden_states.shape, [1, 1, config.text_config.hidden_size])
 
+    def test_model_forward_with_pixel_values_batch(self):
+        config = self.model_tester.get_config()
+        model = Idefics3Model(config).eval()
+        input_ids = paddle.to_tensor(
+            [[1, self.model_tester.image_token_id, 5], [1, self.model_tester.image_token_id, 5]], dtype="int64"
+        )
+        attention_mask = paddle.ones(input_ids.shape, dtype="int64")
+        pixel_values = paddle.randn([2, 3, 8, 8], dtype="float32")
+
+        with paddle.no_grad():
+            outputs = model(
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                pixel_values=pixel_values,
+            )
+
+        self.assertEqual(outputs.last_hidden_state.shape, [2, 3, config.text_config.hidden_size])
+        self.assertEqual(outputs.image_hidden_states.shape, [2, 1, config.text_config.hidden_size])
+        self.assertFalse(bool(paddle.isnan(outputs.last_hidden_state).any().item()))
+
+    def test_expand_inputs_for_generation_expand_size_one_keeps_attention_mask(self):
+        config = self.model_tester.get_config()
+        model = Idefics3ForConditionalGeneration(config).eval()
+        input_ids = paddle.to_tensor([[1, self.model_tester.image_token_id, 5]], dtype="int64")
+        attention_mask = paddle.ones_like(input_ids)
+
+        expanded_ids, expanded_kwargs = model.expand_inputs_for_generation(
+            input_ids,
+            expand_size=1,
+            attention_mask=attention_mask,
+        )
+
+        self.assertTrue(paddle.equal_all(expanded_ids, input_ids))
+        self.assertTrue(paddle.equal_all(expanded_kwargs["attention_mask"], attention_mask))
+
     def test_expand_inputs_for_generation_keeps_per_sample_image_boundaries(self):
         config = self.model_tester.get_config()
         model = Idefics3ForConditionalGeneration(config).eval()

@@ -106,15 +106,13 @@ class Idefics3Config(PretrainedConfig):
             self.text_config._attn_implementation = kwargs["_attn_implementation"]
 
     def __setattr__(self, key, value):
-        text_config = super().__getattribute__("__dict__").get("text_config")
-        if (
-            text_config is not None
-            and key not in self._text_config_passthrough_exclusions
-            and key in text_config.__dict__
-        ):
-            setattr(text_config, key, value)
-        else:
-            super().__setattr__(key, value)
+        if key not in self._text_config_passthrough_exclusions:
+            config_dict = super().__getattribute__("__dict__")
+            for config_name in ("text_config", "vision_config"):
+                sub_config = config_dict.get(config_name)
+                if sub_config is not None and key in sub_config.__dict__:
+                    setattr(sub_config, key, value)
+        super().__setattr__(key, value)
 
     def __getattribute__(self, key):
         if key not in super().__getattribute__("_text_config_passthrough_exclusions"):
