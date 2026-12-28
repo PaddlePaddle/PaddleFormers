@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 import paddle
@@ -25,6 +26,7 @@ from paddleformers.transformers import (
     Gemma3TextConfig,
     Gemma3TextModel,
 )
+from paddleformers.transformers.gemma3_text.modeling import Gemma3RotaryEmbedding
 from tests.testing_utils import gpu_device_initializer, require_package
 from tests.transformers.test_configuration_common import ConfigTester
 from tests.transformers.test_generation_utils import GenerationTesterMixin
@@ -33,6 +35,59 @@ from tests.transformers.test_modeling_common import (
     ids_tensor,
     random_attention_mask,
 )
+
+
+class Gemma3RotaryEmbeddingRegressionTest(unittest.TestCase):
+    def setUp(self):
+        self.previous_device = paddle.get_device()
+        self.config = Gemma3TextConfig(
+            hidden_size=64,
+            num_attention_heads=2,
+            num_key_value_heads=1,
+            head_dim=32,
+            max_position_embeddings=131072,
+            rope_parameters={"rope_type": "default", "rope_theta": 10000.0},
+        )
+
+    def tearDown(self):
+        paddle.set_device(self.previous_device)
+
+    def test_rotary_embedding_preserves_static_execution(self):
+        paddle.set_device("cpu")
+        rotary = Gemma3RotaryEmbedding(self.config)
+        values = paddle.zeros([1, 4, 32], dtype="float32")
+        positions = paddle.to_tensor([[4095, 8193, 32765, 65503]], dtype="int64")
+        expected = rotary(values, positions)
+
+        class RotaryGraph(paddle.nn.Layer):
+            def __init__(self, wrapped):
+                super().__init__()
+                self.rotary = wrapped
+
+            def forward(self, values, positions):
+                return self.rotary(values, positions)
+
+        actual = paddle.jit.to_static(RotaryGraph(rotary), full_graph=True)(values, positions)
+        for left, right in zip(actual, expected):
+            np.testing.assert_allclose(left.numpy(), right.numpy(), atol=1e-6, rtol=1e-6)
+
+    @unittest.skipUnless(
+        paddle.is_compiled_with_cuda() and paddle.device.cuda.device_count() > 0,
+        "AMP RoPE precision requires a GPU",
+    )
+    def test_amp_rotary_embedding_matches_fp32_long_positions(self):
+        paddle.set_device("gpu:0")
+        rotary = Gemma3RotaryEmbedding(self.config)
+        values = paddle.zeros([1, 4, 32], dtype="float32")
+        positions = paddle.to_tensor([[4095, 8193, 32765, 65503]], dtype="int64")
+        expected = rotary(values, positions)
+        for dtype in ("float16", "bfloat16"):
+            with self.subTest(dtype=dtype), paddle.amp.auto_cast(
+                dtype=dtype, custom_white_list={"matmul", "matmul_v2"}
+            ):
+                actual = rotary(values, positions)
+            for left, right in zip(actual, expected):
+                np.testing.assert_allclose(left.numpy(), right.numpy(), atol=1e-6, rtol=1e-6)
 
 
 class Gemma3TextModelTester:
@@ -338,6 +393,27 @@ class Gemma3TextModelTester:
             self.parent.assertEqual(result[1].shape, [self.batch_size, self.seq_length, self.vocab_size])
         else:
             self.parent.assertEqual(result[0].shape, [self.batch_size, self.seq_length, self.vocab_size])
+
+
+class Gemma3CINNCompatibilityTest(unittest.TestCase):
+    def test_rms_norm_does_not_enter_python_autocast_context(self):
+        config = Gemma3TextConfig(
+            vocab_size=64,
+            hidden_size=32,
+            intermediate_size=64,
+            num_hidden_layers=1,
+            num_attention_heads=4,
+            num_key_value_heads=2,
+            head_dim=8,
+            max_position_embeddings=64,
+        )
+        model = Gemma3TextModel(config)
+        x = paddle.randn([2, 4, 32])
+
+        with mock.patch("paddle.amp.auto_cast", side_effect=AssertionError("unexpected auto_cast context")):
+            output = model.norm(x)
+
+        self.assertEqual(output.shape, x.shape)
 
 
 class Gemma3TextModelTest(ModelTesterMixin, GenerationTesterMixin, unittest.TestCase):

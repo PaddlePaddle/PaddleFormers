@@ -1,0 +1,135 @@
+{
+  "model": "Gemma3ForConditionalGeneration",
+  "variant": "high-precision reduced-depth multimodal checkpoint",
+  "source_revision": "hf-gemma-3-4b-it",
+  "text_layers": 4,
+  "vision_layers": 2,
+  "dtype": "bfloat16",
+  "checkpoint_files": [
+    {
+      "file": "README.md",
+      "bytes": 760,
+      "sha256": "5f6727825d8f4bed5a38a76adc6667ea92c5aec4e66b81f7983278bf8757f46d"
+    },
+    {
+      "file": "added_tokens.json",
+      "bytes": 35,
+      "sha256": "50b2f405ba56a26d4913fd772089992252d7f942123cc0a034d96424221ba946"
+    },
+    {
+      "file": "chat_template.json",
+      "bytes": 1615,
+      "sha256": "fe16baf728db49457cde32802cd7efc0ac8a7a9877dbe22fe3322b2d9dc6ccd9"
+    },
+    {
+      "file": "config.json",
+      "bytes": 2083,
+      "sha256": "6054201900f545db3e0fded9ed78f8779a8adc187726f108f1fed93cf6ccabaf"
+    },
+    {
+      "file": "generation_config.json",
+      "bytes": 215,
+      "sha256": "fd9324becc53c4be610db39e13a613006f09fd6ef71a95fb6320dc33157490a3"
+    },
+    {
+      "file": "model_state.pdparams",
+      "bytes": 3517742411,
+      "sha256": "33029a880dc17d16abdac2327e7891bbb1fb7483bfaaf4d962916c5fa8f4f75c"
+    },
+    {
+      "file": "original_checkpoint_manifest.json",
+      "bytes": 1917,
+      "sha256": "e746f5a52f2069dbb3455ac3d5a8d099719845715475dd426226252b69667e8e"
+    },
+    {
+      "file": "preprocessor_config.json",
+      "bytes": 570,
+      "sha256": "f688d6bb20c5017601c4011de7ca656da8485b540b05013efdaf986c0fcc918d"
+    },
+    {
+      "file": "processor_config.json",
+      "bytes": 70,
+      "sha256": "3ffd5f11778dc73e2b69b3c00535e4121e1badf7018136263cd17b5b34fbaa53"
+    },
+    {
+      "file": "special_tokens_map.json",
+      "bytes": 662,
+      "sha256": "2f7b0adf4fb469770bb1490e3e35df87b1dc578246c5e7e6fc76ecf33213a397"
+    },
+    {
+      "file": "tokenizer.json",
+      "bytes": 33384568,
+      "sha256": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795"
+    },
+    {
+      "file": "tokenizer.model",
+      "bytes": 4689074,
+      "sha256": "1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c"
+    },
+    {
+      "file": "tokenizer_config.json",
+      "bytes": 1156999,
+      "sha256": "bfe25c2735e395407beb78456ea9a6984a1f00d8c16fa04a8b75f2a614cf53e1"
+    },
+    {
+      "file": "checkpoint_manifest.json",
+      "bytes": 2144,
+      "sha256": "c9bbbe7a06be998027484c1d4e4352ae229b33ffdc414406b039b1c4e15860ad"
+    },
+    {
+      "file": "upload_manifest.json",
+      "bytes": 2058,
+      "sha256": "d204f79c66d74e05a6502f92e2d5d2fcddab6ee979006879281043305e125db6"
+    }
+  ],
+  "data_manifests": [
+    {
+      "file": "fixed-train/manifest.json",
+      "bytes": 2028,
+      "image_count": 1,
+      "max_length": 512,
+      "sha256": "bdc60398ed56e6276029890e6111cc7c1c3a01537b010fb1c0450705b2a6b6d7"
+    },
+    {
+      "file": "fixed-eval/manifest.json",
+      "bytes": 1614,
+      "image_count": 1,
+      "max_length": 512,
+      "sha256": "1424ceca4e4bf3f43f04a7caa7b601c82a49d9f08e1c3c6251944f1aa7d29feb"
+    },
+    {
+      "file": "mini/manifest.json",
+      "bytes": 3654,
+      "max_length": 2048,
+      "sha256": "748e1c593b5489b3cc3efd903fb8968b98fe494fc92cf64acb1ffd04f4edaad7"
+    },
+    {
+      "file": "long-train-100/manifest.json",
+      "bytes": 20910,
+      "image_count": 1,
+      "max_length": 512,
+      "sha256": "ce2c4c30547b2b6a2e98a9603d84a00339de6cf9daac981d19ce798e7a7bb7e5"
+    }
+  ],
+  "data_protocol": {
+    "batch_size": 1,
+    "sequence_length": 512,
+    "image_count": 1,
+    "preprocessing": "Gemma3Processor offline NPZ batches; checkpoint processor config; assistant-only labels with -100 padding",
+    "dtype": "bfloat16"
+  },
+  "checkpoint": {
+    "repo_id": "sainalu/gemma3_originalwidth_bf16_4text_2vision",
+    "revision": "master",
+    "storage_dtype": "bf16",
+    "text_layers": 4,
+    "vision_layers": 2,
+    "weight_files": [
+      {
+        "file": "model_state.pdparams",
+        "bytes": 3517742411,
+        "sha256": "33029a880dc17d16abdac2327e7891bbb1fb7483bfaaf4d962916c5fa8f4f75c"
+      }
+    ]
+  }
+}

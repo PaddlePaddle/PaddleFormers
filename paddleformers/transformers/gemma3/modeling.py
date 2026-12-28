@@ -493,6 +493,7 @@ class Gemma3PreTrainedModel(PretrainedModel):
                 model_prefix=f"{model_prefix}language_model.",
                 include_lm_head=cls.__name__ != "Gemma3Model",
                 source_prefix="language_model.",
+                max_layer_id=config.text_config.num_hidden_layers,
             )
             target_state_dict = model.state_dict()
             for hf_key, tensor in _iter_hf_tensors(pretrained_model_name_or_path):
