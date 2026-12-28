@@ -1,0 +1,16 @@
+{
+  "scope": "Pre-declared FP32 single-GPU numerical gates for the depth-reduced PaliGemma2 entry. The initial checkpoint measures loss ~1.37e2 and logits amplitude ~2.7e2 (verified before any dynamic/CINN comparison was run); the absolute tolerances below are scaled to those amplitudes (~4e-4 and ~4e-4 relative) and were fixed before the first comparison run. Not an official PaddlePaddle standard.",
+  "dtype": "float32",
+  "initial_logits_max_abs": 0.5,
+  "initial_logits_mean_abs": 0.05,
+  "argmax_agreement_rate_min": 0.99,
+  "early_loss_steps": 10,
+  "early_loss_max_abs": 0.05,
+  "gradient_sample_max_abs": 0.05,
+  "gradient_sample_relative_max_abs": 0.02,
+  "tail": {
+    "steps": 100,
+    "mae_relative": 0.05,
+    "mae_floor": 0.5
+  }
+}
