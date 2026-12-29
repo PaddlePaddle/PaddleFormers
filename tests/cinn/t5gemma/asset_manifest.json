@@ -1,0 +1,57 @@
+{
+  "model": "t5gemma",
+  "files": [
+    {
+      "root": "checkpoint",
+      "path": "checkpoint_manifest.json",
+      "bytes": 4887,
+      "sha256": "b0e71f8adac135c63473b467a0f25644bfe7c5b8174de8a770351754e2fbf512",
+      "manifest": true
+    },
+    {
+      "root": "checkpoint",
+      "path": "config.json",
+      "bytes": 3257,
+      "sha256": "acbefb31370823096ef23635c27af009df89cb0056178fda086d34425d48b306",
+      "manifest": false
+    },
+    {
+      "root": "checkpoint",
+      "path": "model.safetensors.index.json",
+      "bytes": 68078,
+      "sha256": "ae8c2904128fc6919d655686fa55f0124e4a9962de9dda4fb27b085357a11609",
+      "manifest": false
+    },
+    {
+      "root": "resource",
+      "path": "data/fixed_enc128_dec192_full/manifest.json",
+      "bytes": 9603,
+      "sha256": "2d89e7e9584432aaa03df10d53607c4cd03e1aee82c17a87994d7a4b4bb3e339",
+      "manifest": true
+    }
+  ],
+  "checkpoint": {
+    "repo_id": "sainalu/t5gemma_2b_2b_prefixlm_full_bf16",
+    "revision": "master",
+    "storage_dtype": "bf16",
+    "weight_files": [
+      {
+        "file": "model-00001-of-00003.safetensors",
+        "bytes": 4988042296,
+        "sha256": "f2781eba6fecd088a371b55f964a90657ce07fdbbb732b72abed4aa07837d8c9"
+      },
+      {
+        "file": "model-00002-of-00003.safetensors",
+        "bytes": 4988162344,
+        "sha256": "43cdee9ac484edb1e9b6d638874de7da799228763b3f6792d4c3ae2c39e12468"
+      },
+      {
+        "file": "model-00003-of-00003.safetensors",
+        "bytes": 1217595120,
+        "sha256": "98619ce0832e945775822e3c7f577a1e68313c8fe0081c2269759ff708e6599c"
+      }
+    ],
+    "encoder_layers": 26,
+    "decoder_layers": 26
+  }
+}
