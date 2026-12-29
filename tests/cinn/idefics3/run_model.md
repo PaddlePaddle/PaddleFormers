@@ -31,7 +31,16 @@ snapshot_download(repo_id='sainalu/idefics3_8b_llama3_full_bf16', revision='mast
 
 Set `CHECKPOINT_DIR=/path/to/idefics3-full` and `CINN_RESOURCE_DIR=/path/to/idefics3-full`. The repository includes the matching configuration, tokenizer/processor, `checkpoint_manifest.json`, `upload_manifest.json` and fixed NPZ batches. The PR's `asset_manifest.json` pins the uploaded manifest and weight hashes; its verifier rejects missing or changed files.
 
-CINN validation on this full checkpoint: full CINN inference: 0.1384s dynamic -> 0.1200s CINN (1.15x), predictions identical. Full FP32 AdamW training needs about 90-135 GB for these models and does not fit a single 80 GB GPU; the reduced checkpoints remain available for bounded training validation.
+CINN validation on this full checkpoint (FP32, GPU0, fixed shape, `STEPS=4`, `WARMUP=1`):
+
+| Mode | Steady step | Speedup | First call / compile |
+|---|---:|---:|---:|
+| dynamic | 0.1384s | 1.00x | - |
+| CINN | 0.1200s | 1.15x | 616.7s |
+
+- Parity: predictions identical; max_abs_logit diff 1.6e-4.
+- Runtime validation binds only fixed checkpoint weights/config and fixed data manifests/batches; optional model-card, license or metadata files and PaddleFormers source revisions are not checked.
+- Full FP32 AdamW training needs about 90-135 GB for these models and does not fit a single 80 GB GPU; the reduced checkpoints remain available for bounded training validation.
 
 | Weight file | Bytes | SHA256 |
 |---|---:|---|

@@ -405,6 +405,7 @@ class Idefics3Model(Idefics3PreTrainedModel):
             special_image_mask = input_ids == self.config.image_token_id
 
         n_image_features = image_hidden_states.shape[0] * image_hidden_states.shape[1]
+        # Host-side validation is only meaningful in eager mode.
         if paddle.in_dynamic_mode():
             n_image_tokens = int(special_image_mask.astype("int64").sum().item())
             if n_image_tokens != n_image_features:
