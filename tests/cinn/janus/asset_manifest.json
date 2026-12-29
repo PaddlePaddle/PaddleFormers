@@ -1,0 +1,57 @@
+{
+  "model": "janus",
+  "files": [
+    {
+      "root": "checkpoint",
+      "path": "checkpoint_manifest.json",
+      "bytes": 4988,
+      "sha256": "4357565e3d09bbc36b0820dfd1445575bdbf9759ecf275aa6a94d72ed37afe59",
+      "manifest": true
+    },
+    {
+      "root": "checkpoint",
+      "path": "config.json",
+      "bytes": 1940,
+      "sha256": "980d1d1f14c4e95eddaa4df6512be90127ffb345acc08461a69fd55e024f0aa9",
+      "manifest": false
+    },
+    {
+      "root": "checkpoint",
+      "path": "model.safetensors.index.json",
+      "bytes": 97278,
+      "sha256": "14f566f443d91371f495643603a233794d87b25306617a589d20033745953655",
+      "manifest": false
+    },
+    {
+      "root": "resource",
+      "path": "data/fixed_768_full/manifest.json",
+      "bytes": 5905,
+      "sha256": "9bb4290cff4296d3da69117458f13b231ee0a8b23a73d61071bb49022b130945",
+      "manifest": true
+    }
+  ],
+  "checkpoint": {
+    "repo_id": "sainalu/janus_pro_7b_full_bf16",
+    "revision": "master",
+    "storage_dtype": "bf16",
+    "weight_files": [
+      {
+        "file": "model-00001-of-00003.safetensors",
+        "bytes": 4981719342,
+        "sha256": "c75c3abf946ba6f523fa8ea3b30fb0e15cd11438677c291b277cf93eb1ca9d00"
+      },
+      {
+        "file": "model-00002-of-00003.safetensors",
+        "bytes": 4980963712,
+        "sha256": "5bccb41fbf819986c359905b5227b4476d9bfe838862499a3f987030b72eeca5"
+      },
+      {
+        "file": "model-00003-of-00003.safetensors",
+        "bytes": 4852993720,
+        "sha256": "7480680b7def008b29bca684c7c36bba3d3f47d2b585ed1a35faf15156f7c8ed"
+      }
+    ],
+    "text_layers": 30,
+    "vision_layers": 24
+  }
+}

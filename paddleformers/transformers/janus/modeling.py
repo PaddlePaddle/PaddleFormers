@@ -254,14 +254,11 @@ class JanusModel(JanusPreTrainedModel):
                     f"Image features and image tokens do not match: tokens={n_image_tokens}, "
                     f"features={flat_image_features.shape[0]}"
                 )
-        indices = paddle.nonzero(special_image_mask)
-        scattered = paddle.scatter_nd(
-            indices,
-            flat_image_features.astype(inputs_embeds.dtype),
-            inputs_embeds.shape,
+        special_image_mask = special_image_mask.unsqueeze(-1).expand_as(inputs_embeds)
+        return inputs_embeds.masked_scatter(
+            special_image_mask,
+            image_features.astype(inputs_embeds.dtype),
         )
-        keep_mask = (~special_image_mask).unsqueeze(-1).astype(inputs_embeds.dtype)
-        return inputs_embeds * keep_mask + scattered
 
     def forward(
         self,
