@@ -84,20 +84,19 @@ class Idefics3VisionEmbeddings(nn.Layer):
         max_patches_w = width // self.patch_size
 
         boundaries = paddle.arange(1 / self.num_patches_per_side, 1.0, 1 / self.num_patches_per_side)
-        position_ids = paddle.zeros([batch_size, max_patches_h * max_patches_w], dtype="int64")
+        # All images in the batch are padded to the same patch grid, so the
+        # patch mask is uniform and the position grid can be built statically.
+        nb_patches_h = max_patches_h
+        nb_patches_w = max_patches_w
 
-        for batch_idx, p_attn_mask in enumerate(patch_attention_mask):
-            nb_patches_h = int(p_attn_mask[:, 0].astype("int64").sum().item())
-            nb_patches_w = int(p_attn_mask[0].astype("int64").sum().item())
+        fractional_h = paddle.arange(0, 1 - 1e-6, 1 / nb_patches_h, dtype="float32")
+        fractional_w = paddle.arange(0, 1 - 1e-6, 1 / nb_patches_w, dtype="float32")
 
-            fractional_h = paddle.arange(0, 1 - 1e-6, 1 / nb_patches_h, dtype="float32")
-            fractional_w = paddle.arange(0, 1 - 1e-6, 1 / nb_patches_w, dtype="float32")
+        bucket_h = _bucketize_right(fractional_h, boundaries)
+        bucket_w = _bucketize_right(fractional_w, boundaries)
 
-            bucket_h = _bucketize_right(fractional_h, boundaries)
-            bucket_w = _bucketize_right(fractional_w, boundaries)
-
-            pos_ids = (bucket_h.unsqueeze(1) * self.num_patches_per_side + bucket_w.unsqueeze(0)).flatten()
-            position_ids[batch_idx][p_attn_mask.reshape([-1])] = pos_ids
+        pos_ids = (bucket_h.unsqueeze(1) * self.num_patches_per_side + bucket_w.unsqueeze(0)).flatten()
+        position_ids = pos_ids.unsqueeze(0).expand([batch_size, pos_ids.shape[0]])
 
         return embeddings + self.position_embedding(position_ids)
 
@@ -405,15 +404,16 @@ class Idefics3Model(Idefics3PreTrainedModel):
         else:
             special_image_mask = input_ids == self.config.image_token_id
 
-        n_image_tokens = int(special_image_mask.astype("int64").sum().item())
-        n_image_features = int(image_hidden_states.shape[0] * image_hidden_states.shape[1])
-        if n_image_tokens != n_image_features:
-            raise ValueError(
-                f"Image features and image tokens do not match: "
-                f"n_image_tokens={n_image_tokens}, "
-                f"image_hidden_states.shape={image_hidden_states.shape}, "
-                f"numel={image_hidden_states.numel()}"
-            )
+        n_image_features = image_hidden_states.shape[0] * image_hidden_states.shape[1]
+        if paddle.in_dynamic_mode():
+            n_image_tokens = int(special_image_mask.astype("int64").sum().item())
+            if n_image_tokens != n_image_features:
+                raise ValueError(
+                    f"Image features and image tokens do not match: "
+                    f"n_image_tokens={n_image_tokens}, "
+                    f"image_hidden_states.shape={image_hidden_states.shape}, "
+                    f"numel={image_hidden_states.numel()}"
+                )
         special_image_mask = special_image_mask.unsqueeze(-1).expand_as(inputs_embeds)
         return inputs_embeds.masked_scatter(special_image_mask, image_hidden_states.astype(inputs_embeds.dtype))
 

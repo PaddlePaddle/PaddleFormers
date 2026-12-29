@@ -1,0 +1,62 @@
+{
+  "model": "idefics3",
+  "files": [
+    {
+      "root": "checkpoint",
+      "path": "checkpoint_manifest.json",
+      "bytes": 4926,
+      "sha256": "172010937cbb54f1d62189ab76d01cee2ba88672ecb6f0209514fbaa044c21bd",
+      "manifest": true
+    },
+    {
+      "root": "checkpoint",
+      "path": "config.json",
+      "bytes": 7185,
+      "sha256": "943fff826c989b00d8646dc4d46b1ed5a1342bc4369760fa31fc82531a45c52f",
+      "manifest": false
+    },
+    {
+      "root": "checkpoint",
+      "path": "model.safetensors.index.json",
+      "bytes": 70618,
+      "sha256": "74dc7c10b50bea2ef86fb49ca7f16601119476e7167e920a8b8dbdb43070d2df",
+      "manifest": false
+    },
+    {
+      "root": "resource",
+      "path": "data/fixed_256_full/manifest.json",
+      "bytes": 5908,
+      "sha256": "4ee7d25562172c5e83539614c110dec6b6ce4a71dc5d634c549276955d179df7",
+      "manifest": true
+    }
+  ],
+  "checkpoint": {
+    "repo_id": "sainalu/idefics3_8b_llama3_full_bf16",
+    "revision": "master",
+    "storage_dtype": "bf16",
+    "weight_files": [
+      {
+        "file": "model-00001-of-00004.safetensors",
+        "bytes": 4967932424,
+        "sha256": "ef19d72d25d0040a591043b47be6f46cc05d208eb3f9317581577e3723f5b1fc"
+      },
+      {
+        "file": "model-00002-of-00004.safetensors",
+        "bytes": 4999803840,
+        "sha256": "8068f285e43b7278553738613a378718de214c2a43d019be1ba81586c0cd62b4"
+      },
+      {
+        "file": "model-00003-of-00004.safetensors",
+        "bytes": 4915917280,
+        "sha256": "532b89a16785817830280bd198d93200fd1af082dedaa2b650c3c364716cb250"
+      },
+      {
+        "file": "model-00004-of-00004.safetensors",
+        "bytes": 2040613728,
+        "sha256": "cda6d4ab485b2cbce9dfac23bc028757af9cd75fc715d1396085393ae9768204"
+      }
+    ],
+    "text_layers": 32,
+    "vision_layers": 27
+  }
+}
