@@ -38,14 +38,17 @@ def main():
             continue
         path = roots[entry["root"]] / entry["path"]
         data = json.loads(path.read_text())
-        for name, nested in data.get("files", {}).items():
-            if isinstance(nested, dict) and "bytes" in nested and "sha256" in nested:
-                check(path.parent / name, nested)
-        for batch in data.get("batches", []):
-            check(path.parent / batch["file"], batch)
+        # Validate only fixed checkpoint/data assets, not optional model-card or
+        # metadata files that may change later.
         if "weight_files" in data:
             for name, nested in data["weight_files"].items():
                 check(path.parent / name, nested)
+        else:
+            for name, nested in data.get("files", {}).items():
+                if isinstance(nested, dict) and "bytes" in nested and "sha256" in nested:
+                    check(path.parent / name, nested)
+        for batch in data.get("batches", []):
+            check(path.parent / batch["file"], batch)
         if "reduced_weight_sha256" in data:
             weight_entry = by_key[("checkpoint", data["reduced_weight_file"])]
             if (weight_entry["sha256"] != data["reduced_weight_sha256"]

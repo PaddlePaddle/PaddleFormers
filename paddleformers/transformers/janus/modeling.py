@@ -254,6 +254,7 @@ class JanusModel(JanusPreTrainedModel):
                     f"Image features and image tokens do not match: tokens={n_image_tokens}, "
                     f"features={flat_image_features.shape[0]}"
                 )
+        # masked_scatter keeps image feature merging static-graph friendly without dynamic indices.
         special_image_mask = special_image_mask.unsqueeze(-1).expand_as(inputs_embeds)
         return inputs_embeds.masked_scatter(
             special_image_mask,

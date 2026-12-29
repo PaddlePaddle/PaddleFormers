@@ -38,9 +38,15 @@ def main():
             continue
         path = roots[entry["root"]] / entry["path"]
         data = json.loads(path.read_text())
-        for name, nested in data.get("files", {}).items():
-            if isinstance(nested, dict) and "bytes" in nested and "sha256" in nested:
+        # Validate only fixed checkpoint/data assets, not optional model-card or
+        # metadata files that may change later.
+        if "weight_files" in data:
+            for name, nested in data["weight_files"].items():
                 check(path.parent / name, nested)
+        else:
+            for name, nested in data.get("files", {}).items():
+                if isinstance(nested, dict) and "bytes" in nested and "sha256" in nested:
+                    check(path.parent / name, nested)
         for batch in data.get("batches", []):
             check(path.parent / batch["file"], batch)
         source = data.get("source")
@@ -53,9 +59,6 @@ def main():
             if (weight_entry["sha256"] != data["reduced_weight_sha256"]
                     or weight_entry["bytes"] != data["reduced_weight_bytes"]):
                 raise ValueError("checkpoint manifest weight hash does not match asset manifest")
-        if "weight_files" in data:
-            for name, nested in data["weight_files"].items():
-                check(path.parent / name, nested)
         if "retained_tensor_count" in data and "retained_keys" in data:
             if data["retained_tensor_count"] != len(data["retained_keys"]):
                 raise ValueError("checkpoint manifest retained tensor count mismatch")

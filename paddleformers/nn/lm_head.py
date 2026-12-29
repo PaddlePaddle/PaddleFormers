@@ -29,6 +29,7 @@ class LMHead(nn.Layer):
         super().__init__()
         self.config = config
         self.use_bias = config.get("lm_head_bias", False)
+        # Cache this static flag so forward() avoids config.get during static graph tracing.
         self.use_fused_head_and_loss_fn = bool(config.get("use_fused_head_and_loss_fn", False))
         self.vocab_parallel = False
 
