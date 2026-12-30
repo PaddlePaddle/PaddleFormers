@@ -23,6 +23,7 @@ from paddleformers.generation import (
     ForcedBOSTokenLogitsProcessor,
     ForcedEOSTokenLogitsProcessor,
     GenerationConfig,
+    GenerationMixin,
     HammingDiversityLogitsProcessor,
     LogitsProcessorList,
     MinLengthLogitsProcessor,
@@ -750,6 +751,32 @@ class UtilsFunctionsTest:
 
 
 class GenerationUtilsTestCase(unittest.TestCase):
+    def test_beam_search_min_length_with_large_logit_gap(self):
+        class FixedLogitsModel(paddle.nn.Layer, GenerationMixin):
+            config = PretrainedConfig()
+
+            def forward(self, input_ids, **kwargs):
+                # EOS dominates, but token 5 must win while EOS is suppressed.
+                dtype = "float16" if paddle.get_device().startswith("gpu") else "float32"
+                logits = paddle.to_tensor([0, -25, -24, -23, -22, -21, -27, -28], dtype=dtype)
+                return logits.expand([input_ids.shape[0], 1, -1])
+
+        model = FixedLogitsModel()
+        for groups in (1, 2):
+            with self.subTest(num_beam_groups=groups):
+                config = GenerationConfig(
+                    decode_strategy="beam_search",
+                    num_beams=2 * groups,
+                    num_beam_groups=groups,
+                    min_new_tokens=2,
+                    max_new_tokens=4,
+                    eos_token_id=0,
+                    pad_token_id=7,
+                )
+                ids, scores = model.generate(paddle.to_tensor([[3]]), generation_config=config)
+                self.assertEqual(ids.tolist(), [[5, 5, 0]])
+                self.assertTrue(paddle.isfinite(scores).all().item())
+
     def test_get_unfinished_flag(self):
         input_ids = paddle.to_tensor([[1, 2, 3, 4, 5, 6, 7], [5, 6, 7, 8, 9, 10, 11]], dtype=paddle.int64)
 
