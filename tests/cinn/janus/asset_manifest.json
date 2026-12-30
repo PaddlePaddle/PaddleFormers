@@ -4,8 +4,8 @@
     {
       "root": "checkpoint",
       "path": "checkpoint_manifest.json",
-      "bytes": 4988,
-      "sha256": "4357565e3d09bbc36b0820dfd1445575bdbf9759ecf275aa6a94d72ed37afe59",
+      "bytes": 4977,
+      "sha256": "e5defb89aae66c2d28a75135bcfd17dc975a3bfef6eef00bd38033719aa1c768",
       "manifest": true
     },
     {
@@ -31,7 +31,7 @@
     }
   ],
   "checkpoint": {
-    "repo_id": "sainalu/janus_pro_7b_full_bf16",
+    "repo_id": "sainalu/janus-pro-7b",
     "revision": "master",
     "storage_dtype": "bf16",
     "weight_files": [

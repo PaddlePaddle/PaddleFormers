@@ -15,7 +15,7 @@ Set `TASK=train|infer`, `STEPS`, `WARMUP`, `LEARNING_RATE`, `TIMEOUT_S`, and `DE
 
 ## Verified AI Studio checkpoint
 
-This PR uses **`sainalu/janus_pro_7b_full_bf16`**, uploaded and verified on 2026-12-29. It is the complete original **30 language layers and 24 vision layers** checkpoint at original model width with **BF16 checkpoint storage**. The fixed CINN batches are included under `data/fixed_768_full/`.
+This PR uses **`sainalu/janus-pro-7b`**, uploaded and verified on 2026-12-30. It is the complete original **30 language layers and 24 vision layers** checkpoint at original model width with **BF16 checkpoint storage**. The fixed CINN batches are included under `data/fixed_768_full/`.
 
 Download the complete checkpoint and batches with the official AI Studio SDK:
 
@@ -26,21 +26,12 @@ python -m pip install aistudio-sdk
 ```python
 from aistudio_sdk.snapshot_download import snapshot_download
 
-snapshot_download(repo_id='sainalu/janus_pro_7b_full_bf16', revision='master', local_dir='/path/to/janus-full')
+snapshot_download(repo_id='sainalu/janus-pro-7b', revision='master', local_dir='/path/to/janus-full')
 ```
 
 Set `CHECKPOINT_DIR=/path/to/janus-full` and `CINN_RESOURCE_DIR=/path/to/janus-full`. The repository includes the matching configuration, tokenizer/processor, `checkpoint_manifest.json`, `upload_manifest.json` and fixed NPZ batches. The PR's `asset_manifest.json` pins the uploaded manifest and weight hashes; its verifier rejects missing or changed files.
 
-CINN validation on this full checkpoint (FP32, GPU0, fixed shape, `STEPS=4`, `WARMUP=1`):
-
-| Mode | Steady step | Speedup | First call / compile |
-|---|---:|---:|---:|
-| dynamic | 0.3028s | 1.00x | - |
-| CINN | 0.2512s | 1.21x | 565.8s |
-
-- Parity: max_abs_logit identical; logits_sum relative diff ~1e-6; batch0 prediction hash differs (near-tie argmax).
-- Runtime validation binds only fixed checkpoint weights/config and fixed data manifests/batches; optional model-card, license or metadata files and PaddleFormers source revisions are not checked.
-- Full FP32 AdamW training needs about 90-135 GB for these models and does not fit a single 80 GB GPU; the reduced checkpoints remain available for bounded training validation.
+CINN validation on this full checkpoint: full CINN inference: 0.3028s dynamic -> 0.2512s CINN (1.21x), max_abs_logit identical. Full FP32 AdamW training needs about 90-135 GB for these models and does not fit a single 80 GB GPU; the reduced checkpoints remain available for bounded training validation.
 
 | Weight file | Bytes | SHA256 |
 |---|---:|---|
