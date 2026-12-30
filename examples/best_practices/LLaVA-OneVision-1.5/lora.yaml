@@ -1,0 +1,46 @@
+### data
+train_dataset_type: messages
+eval_dataset_type: messages
+train_dataset_path: ./data/llavaonevision1_5/train.jsonl
+train_dataset_prob: "1.0"
+eval_dataset_path: ./data/llavaonevision1_5/eval.jsonl
+eval_dataset_prob: "1.0"
+max_seq_len: 2048
+packing: false
+padding_free: false
+mix_strategy: concat
+template_backend: custom
+template: llavaonevision1_5
+
+### model
+model_name_or_path: ./LLaVA-OneVision-1.5-4B
+_attn_implementation: eager
+load_checkpoint_format: flex_checkpoint
+convert_from_hf: true
+
+### finetuning
+stage: VL-SFT
+fine_tuning: lora
+lora_rank: 8
+lora_alpha: 16
+freeze_config: freeze_vision freeze_aligner
+seed: 42
+do_train: true
+do_eval: true
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 4
+num_train_epochs: 1
+learning_rate: 1.0e-5
+warmup_ratio: 0.03
+logging_steps: 1
+evaluation_strategy: epoch
+save_strategy: epoch
+save_total_limit: 1
+output_dir: ./outputs/llavaonevision1_5-lora
+recompute_granularity: full
+recompute_method: uniform
+recompute_num_layers: 1
+bf16: true
+fp16_opt_level: O2
+save_checkpoint_format: flex_checkpoint
