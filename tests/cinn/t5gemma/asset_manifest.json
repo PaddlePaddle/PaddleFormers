@@ -4,8 +4,8 @@
     {
       "root": "checkpoint",
       "path": "checkpoint_manifest.json",
-      "bytes": 4887,
-      "sha256": "b0e71f8adac135c63473b467a0f25644bfe7c5b8174de8a770351754e2fbf512",
+      "bytes": 4877,
+      "sha256": "c6eea1f943fda2f9a9bf82423c9e2d63fa8eca0ef401bdb56aa020733d144b20",
       "manifest": true
     },
     {
@@ -31,7 +31,7 @@
     }
   ],
   "checkpoint": {
-    "repo_id": "sainalu/t5gemma_2b_2b_prefixlm_full_bf16",
+    "repo_id": "sainalu/t5gemma-2b-2b-prefixlm",
     "revision": "master",
     "storage_dtype": "bf16",
     "weight_files": [
