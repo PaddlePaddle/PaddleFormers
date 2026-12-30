@@ -692,6 +692,10 @@ class MergeModel:
             merge_state_dict = ConversionMixin.convert_transpose_selected_weights(
                 merge_state_dict, self.transpose_weight_keys
             )
+            # Safetensors expects weights in row-major order.
+            for key, value in merge_state_dict.items():
+                if not value.flags.c_contiguous:
+                    merge_state_dict[key] = np.ascontiguousarray(value)
 
         logger.info("Merge tensors successfully.")
         save_file_name = os.path.join(self.merge_config.output_path, shard_file)

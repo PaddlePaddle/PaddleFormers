@@ -12,18 +12,67 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import os
 import unittest
 from tempfile import TemporaryDirectory
 
+import ml_dtypes
+import numpy as np
 from parameterized import parameterized
+from safetensors.numpy import load_file, save_file
 
 from paddleformers.mergekit import MergeConfig, MergeModel
-from paddleformers.transformers import AutoModelForCausalLM
+from paddleformers.peft import LoRAConfig
+from paddleformers.transformers import AutoModelForCausalLM, PaddleOCRVLConfig
+from paddleformers.utils import device_guard
 from tests.testing_utils import require_package
 
 
 class TestMergeModel(unittest.TestCase):
+    def test_lora_export_preserves_weight_order(self):
+        with TemporaryDirectory() as tempdir, device_guard("cpu"):
+            base_path = os.path.join(tempdir, "base")
+            lora_path = os.path.join(tempdir, "lora")
+            output_path = os.path.join(tempdir, "merged")
+            os.makedirs(base_path)
+            os.makedirs(lora_path)
+            PaddleOCRVLConfig(rope_scaling={"type": "default", "mrope_section": [16, 24, 24]}).save_pretrained(
+                base_path
+            )
+
+            target = "model.layers.0.self_attn.q_proj"
+            weight_key = target + ".weight"
+            other_key = "model.layers.0.self_attn.k_proj.weight"
+            weight = np.arange(12, dtype=np.float32).reshape(3, 4).astype(ml_dtypes.bfloat16)
+            other_weight = np.arange(8, dtype=np.float32).reshape(2, 4).astype(ml_dtypes.bfloat16)
+            save_file({weight_key: weight, other_key: other_weight}, os.path.join(base_path, "model.safetensors"))
+
+            lora_a = np.arange(8, dtype=np.float32).reshape(4, 2) / 8
+            lora_b = np.arange(6, dtype=np.float32).reshape(2, 3) / 4
+            adapter = {target + ".lora_A": lora_a, target + ".lora_B": lora_b}
+            LoRAConfig(r=2, lora_alpha=2, target_modules=[".*q_proj.*"]).save_pretrained(lora_path)
+            save_file(adapter, os.path.join(lora_path, "peft_model.safetensors"))
+            with open(os.path.join(lora_path, "peft_model.safetensors.index.json"), "w") as f:
+                json.dump({"weight_map": {key: "peft_model.safetensors" for key in adapter}}, f)
+
+            merge_config = MergeConfig(
+                base_model_path=base_path,
+                lora_model_path=lora_path,
+                output_path=output_path,
+                convert_from_hf=True,
+                save_safetensors=True,
+                n_process=1,
+            )
+            MergeModel(merge_config).merge_model()
+
+            with open(os.path.join(output_path, "model.safetensors.index.json")) as f:
+                index = json.load(f)
+            merged = load_file(os.path.join(output_path, index["weight_map"][weight_key]))
+            expected = (weight.astype(np.float32) + (lora_a @ lora_b).T).astype(ml_dtypes.bfloat16)
+            np.testing.assert_array_equal(merged[weight_key], expected)
+            np.testing.assert_array_equal(merged[other_key], other_weight)
+
     @parameterized.expand([("slerp",), ("della",), ("dare_linear",), ("ties",)])
     def test_merge_model_np(self, merge_method):
         with TemporaryDirectory() as tempdir:
