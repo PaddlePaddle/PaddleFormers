@@ -395,7 +395,7 @@ class TestVocabLoadSaveVocabulary(unittest.TestCase):
     """Tests for Vocab.load_vocabulary and save_vocabulary."""
 
     def test_save_and_load_vocabulary(self):
-        counter = collections.Counter(["hello", "world", "foo"])
+        counter = collections.Counter(["hello", "world", "foo", "词表", "🙂"])
         vocab = Vocab(counter, unk_token="<unk>", pad_token="<pad>")
 
         with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
@@ -405,6 +405,7 @@ class TestVocabLoadSaveVocabulary(unittest.TestCase):
             vocab.save_vocabulary(filepath)
             loaded = Vocab.load_vocabulary(filepath, unk_token="<unk>", pad_token="<pad>")
             self.assertEqual(len(loaded), len(vocab))
+            self.assertEqual(loaded.token_to_idx, vocab.token_to_idx)
             self.assertEqual(loaded.unk_token, "<unk>")
             self.assertEqual(loaded.pad_token, "<pad>")
         finally:
