@@ -109,9 +109,6 @@ class BaseDPODataSet:
 
                 batch_sequence, cur_len = [sequence], len(sequence.token_ids)
                 yield batch_sequence
-
-            if len(batch_sequence) > 0:
-                yield batch_sequence
         else:
             if not self.greedy_intokens:
                 # base
