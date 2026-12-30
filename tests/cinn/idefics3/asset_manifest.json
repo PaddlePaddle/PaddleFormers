@@ -4,8 +4,8 @@
     {
       "root": "checkpoint",
       "path": "checkpoint_manifest.json",
-      "bytes": 4926,
-      "sha256": "dbb3e5f5ac9d0827492a95d376f88050d88b9a4c95e5f14fc7aa2906b0694cad",
+      "bytes": 4916,
+      "sha256": "679ba68d3483d74acff6086162973db99209c10f1e34e7f8e310625e51a9ecca",
       "manifest": true
     },
     {
@@ -31,7 +31,7 @@
     }
   ],
   "checkpoint": {
-    "repo_id": "sainalu/idefics3_8b_llama3_full_bf16",
+    "repo_id": "sainalu/idefics3-8b-llama3",
     "revision": "master",
     "storage_dtype": "bf16",
     "weight_files": [
