@@ -25,6 +25,7 @@ _ALL_MODULES = ["vision", "aligner", "llm"]
 
 
 class MLLMModelMapping:
+    llava_next = "llava_next"
     llavaonevision1_5 = "llavaonevision1_5"
     fast_vlm = "fast_vlm"
     lfm2_vl = "lfm2_vl"
@@ -254,6 +255,15 @@ register_multimodel_keys(
         vision="vision_model",
     )
 )
+register_multimodel_keys(
+    MultiModelKeys(
+        model_dtype=MLLMModelMapping.llava_next,
+        aligner="model.multi_modal_projector",
+        llm=["model.language_model", "lm_head"],
+        vision="model.vision_tower",
+    )
+)
+
 register_multimodel_keys(
     MultiModelKeys(
         model_dtype=MLLMModelMapping.qwen2_5_vl,
