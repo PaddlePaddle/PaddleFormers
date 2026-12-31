@@ -783,7 +783,8 @@ class BaseSFTDataset:
             labels_chunks.append(labels_src + labels_target)
 
             accumulated_tokens_len += len(tokens_src) + len(tokens_target)
-            cur_len = accumulated_tokens_len
+            # keep room for the bos / dynamic eos that are added after the loop
+            cur_len = self.num_reserved_tokens_for_each_dialog + accumulated_tokens_len
 
         tokens_chunks.reverse()
         labels_chunks.reverse()
