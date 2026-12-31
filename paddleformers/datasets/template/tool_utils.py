@@ -72,7 +72,7 @@ GLM4_MOE_TOOL_PROMPT = (
 
 # GLM_5 template (no \n separators in tool_call format)
 GLM_5_TOOL_PROMPT = (
-    "\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\n"
+    "\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\n"
     "You are provided with function signatures within <tools></tools> XML tags:\n<tools>{tool_text}"
     "\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:"
     "\n<tool_call>{{function-name}}"
