@@ -29,6 +29,7 @@ class LMHead(nn.Layer):
         super().__init__()
         self.config = config
         self.use_bias = config.get("lm_head_bias", False)
+        self.use_fused_head_and_loss_fn = config.get("use_fused_head_and_loss_fn", False)
         self.vocab_parallel = False
 
         # apply vocab tensor parallel
@@ -90,7 +91,7 @@ class LMHead(nn.Layer):
                     Logits tensor of shape [batch_size, seq_len, vocab_size]
             ]
         """
-        if self.config.get("use_fused_head_and_loss_fn", False):
+        if self.use_fused_head_and_loss_fn:
             return (
                 hidden_states,
                 self.weight,

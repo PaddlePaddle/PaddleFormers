@@ -723,30 +723,24 @@ class MiniCPMFlashAttention2(MiniCPMAttention):
             )
             attention_mask = kwargs.pop("padding_mask")
         output_attentions = False
-        bsz, q_len, _ = hidden_states.size()
+        bsz, q_len, _ = hidden_states.shape
         q = self.q_b_proj(self.q_a_layernorm(self.q_a_proj(hidden_states)))
-        q = q.view(bsz, q_len, self.num_heads, self.q_head_dim).transpose(1, 2)
+        q = q.reshape([bsz, q_len, self.num_heads, self.q_head_dim]).transpose([0, 2, 1, 3])
         q_nope, q_pe = paddle.compat.split(q, [self.qk_nope_head_dim, self.qk_rope_head_dim], dim=-1)
         compressed_kv = self.kv_a_proj_with_mqa(hidden_states)
         compressed_kv, k_pe = paddle.compat.split(compressed_kv, [self.kv_lora_rank, self.qk_rope_head_dim], dim=-1)
-        k_pe = k_pe.view(bsz, q_len, 1, self.qk_rope_head_dim).transpose(1, 2)
-        kv = (
-            self.kv_b_proj(self.kv_a_layernorm(compressed_kv))
-            .view(bsz, q_len, self.num_heads, self.qk_nope_head_dim + self.v_head_dim)
-            .transpose(1, 2)
-        )
+        k_pe = k_pe.reshape([bsz, q_len, 1, self.qk_rope_head_dim]).transpose([0, 2, 1, 3])
+        kv = self.kv_b_proj(self.kv_a_layernorm(compressed_kv))
+        kv = kv.reshape([bsz, q_len, self.num_heads, self.qk_nope_head_dim + self.v_head_dim]).transpose([0, 2, 1, 3])
         k_nope, value_states = paddle.compat.split(kv, [self.qk_nope_head_dim, self.v_head_dim], dim=-1)
         kv_seq_len = value_states.shape[-2]
         if past_key_value is not None:
             kv_seq_len += past_key_value.get_seq_length(self.layer_idx)
         cos, sin = self.rotary_emb(value_states, seq_len=kv_seq_len)
         q_pe, k_pe = apply_rotary_pos_emb(q_pe, k_pe, cos, sin, position_ids)
-        query_states = k_pe.new_empty(bsz, self.num_heads, q_len, self.q_head_dim)
-        query_states[:, :, :, : self.qk_nope_head_dim] = q_nope
-        query_states[:, :, :, self.qk_nope_head_dim :] = q_pe
-        key_states = k_pe.new_empty(bsz, self.num_heads, q_len, self.q_head_dim)
-        key_states[:, :, :, : self.qk_nope_head_dim] = k_nope
-        key_states[:, :, :, self.qk_nope_head_dim :] = k_pe
+        k_pe = k_pe.expand([bsz, self.num_heads, q_len, self.qk_rope_head_dim])
+        query_states = paddle.cat([q_nope, q_pe], axis=-1)
+        key_states = paddle.cat([k_nope, k_pe], axis=-1)
         if self.q_head_dim != self.v_head_dim:
             value_states = paddle.compat.nn.functional.pad(value_states, [0, self.q_head_dim - self.v_head_dim])
         if past_key_value is not None:
@@ -925,18 +919,15 @@ class MiniCPMSdpaAttention(MiniCPMAttention):
                 output_attentions=output_attentions,
                 use_cache=use_cache,
             )
-        bsz, q_len, _ = hidden_states.size()
+        bsz, q_len, _ = hidden_states.shape
         q = self.q_b_proj(self.q_a_layernorm(self.q_a_proj(hidden_states)))
-        q = q.view(bsz, q_len, self.num_heads, self.q_head_dim).transpose(1, 2)
+        q = q.reshape([bsz, q_len, self.num_heads, self.q_head_dim]).transpose([0, 2, 1, 3])
         q_nope, q_pe = paddle.compat.split(q, [self.qk_nope_head_dim, self.qk_rope_head_dim], dim=-1)
         compressed_kv = self.kv_a_proj_with_mqa(hidden_states)
         compressed_kv, k_pe = paddle.compat.split(compressed_kv, [self.kv_lora_rank, self.qk_rope_head_dim], dim=-1)
-        k_pe = k_pe.view(bsz, q_len, 1, self.qk_rope_head_dim).transpose(1, 2)
-        kv = (
-            self.kv_b_proj(self.kv_a_layernorm(compressed_kv))
-            .view(bsz, q_len, self.num_heads, self.qk_nope_head_dim + self.v_head_dim)
-            .transpose(1, 2)
-        )
+        k_pe = k_pe.reshape([bsz, q_len, 1, self.qk_rope_head_dim]).transpose([0, 2, 1, 3])
+        kv = self.kv_b_proj(self.kv_a_layernorm(compressed_kv))
+        kv = kv.reshape([bsz, q_len, self.num_heads, self.qk_nope_head_dim + self.v_head_dim]).transpose([0, 2, 1, 3])
         k_nope, value_states = paddle.compat.split(kv, [self.qk_nope_head_dim, self.v_head_dim], dim=-1)
         kv_seq_len = value_states.shape[-2]
         if past_key_value is not None:
@@ -947,21 +938,18 @@ class MiniCPMSdpaAttention(MiniCPMAttention):
             kv_seq_len += past_key_value.get_seq_length(self.layer_idx)
         cos, sin = self.rotary_emb(value_states, seq_len=kv_seq_len)
         q_pe, k_pe = apply_rotary_pos_emb(q_pe, k_pe, cos, sin, position_ids)
-        query_states = k_pe.new_empty(bsz, self.num_heads, q_len, self.q_head_dim)
-        query_states[:, :, :, : self.qk_nope_head_dim] = q_nope
-        query_states[:, :, :, self.qk_nope_head_dim :] = q_pe
-        key_states = k_pe.new_empty(bsz, self.num_heads, q_len, self.q_head_dim)
-        key_states[:, :, :, : self.qk_nope_head_dim] = k_nope
-        key_states[:, :, :, self.qk_nope_head_dim :] = k_pe
+        k_pe = k_pe.expand([bsz, self.num_heads, q_len, self.qk_rope_head_dim])
+        query_states = paddle.cat([q_nope, q_pe], axis=-1)
+        key_states = paddle.cat([k_nope, k_pe], axis=-1)
         if past_key_value is not None:
             cache_kwargs = {"sin": sin, "cos": cos}
             key_states, value_states = past_key_value.update(key_states, value_states, self.layer_idx, cache_kwargs)
         if attention_mask is not None:
-            if attention_mask.size() != (bsz, 1, q_len, kv_seq_len):
+            expected_mask_shape = [bsz, 1, q_len, kv_seq_len]
+            if list(attention_mask.shape) != expected_mask_shape:
                 raise ValueError(
-                    f"Attention mask should be of size {bsz, 1, q_len, kv_seq_len}, but is {attention_mask.size()}"
+                    f"Attention mask should be of size {expected_mask_shape}, but is {list(attention_mask.shape)}"
                 )
-        if query_states.device.type == "cuda" and attention_mask is not None:
             query_states = query_states.contiguous()
             key_states = key_states.contiguous()
             value_states = value_states.contiguous()
@@ -973,8 +961,8 @@ class MiniCPMSdpaAttention(MiniCPMAttention):
             dropout_p=self.attention_dropout if self.training else 0.0,
             is_causal=self.is_causal and attention_mask is None and q_len > 1,
         )
-        attn_output = attn_output.transpose(1, 2).contiguous()
-        attn_output = attn_output.reshape(bsz, q_len, self.hidden_size)
+        attn_output = attn_output.transpose([0, 2, 1, 3]).contiguous()
+        attn_output = attn_output.reshape([bsz, q_len, self.num_heads * self.v_head_dim])
         attn_output = self.o_proj(attn_output)
         return attn_output, None, past_key_value
 
@@ -1570,11 +1558,14 @@ class MiniCPM3ForCausalLM(MiniCPM3PreTrainedModel):
         if labels is not None:
             shift_logits = logits[..., :-1, :].contiguous()
             shift_labels = labels[..., 1:].contiguous()
-            loss_fct = paddle.nn.CrossEntropyLoss(reduction="none")
-            shift_logits = shift_logits.view(-1, self.config.vocab_size)
-            shift_labels = shift_labels.view(-1)
-            shift_labels = shift_labels.to(shift_logits.device)
-            loss = loss_fct(shift_logits, shift_labels)
+            shift_logits = shift_logits.reshape([-1, logits.shape[-1]])
+            shift_labels = shift_labels.reshape([-1])
+            loss = paddle.nn.functional.cross_entropy(
+                shift_logits,
+                shift_labels,
+                ignore_index=-100,
+                reduction="none",
+            )
             valid_mask = shift_labels != -100
             loss = paddle.where(valid_mask, loss, paddle.zeros_like(loss))
             loss = loss.sum() / valid_mask.astype(loss.dtype).sum().clip(min=1)
