@@ -29,8 +29,9 @@ jobs:
       - name: Check the referenced PR is merged into dev
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_BODY_2: ${{ github.event.pull_request.body }}
         run: |
-          DEV_PR=$(echo "${{ github.event.pull_request.body }}" | grep -Eo "#[0-9]+" | head -1 | tr -d "#")
+          DEV_PR=$(echo "${PR_BODY_2}" | grep -Eo "#[0-9]+" | head -1 | tr -d "#")
           echo "Found dev PR: $DEV_PR"
 
           if [ -z "$DEV_PR" ]; then
