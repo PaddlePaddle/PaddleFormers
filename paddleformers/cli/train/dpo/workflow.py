@@ -248,10 +248,14 @@ def run_dpo(
     if training_args.pipeline_model_parallel_size > 1:
         model.config.dpo_config = None
 
-    if model_args.tokenizer_name_or_path is not None:
-        tokenizer = AutoTokenizer.from_pretrained(model_args.tokenizer_name_or_path)
-    else:
-        tokenizer = AutoTokenizer.from_pretrained(model_args.model_name_or_path)
+    # Some checkpoints ship tokenizer files that disagree with the reference
+    # tokenizer, so the model config may declare the authoritative source.
+    resolved_tokenizer_name_or_path = (
+        model_args.tokenizer_name_or_path
+        or getattr(model.config, "tokenizer_name_or_path", None)
+        or model_args.model_name_or_path
+    )
+    tokenizer = AutoTokenizer.from_pretrained(resolved_tokenizer_name_or_path)
     add_new_special_tokens(tokenizer, data_args.new_special_tokens_path)
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token_id = tokenizer.eos_token_id
