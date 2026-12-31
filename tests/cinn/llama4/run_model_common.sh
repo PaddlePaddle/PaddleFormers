@@ -26,14 +26,14 @@ case "$MODE" in dynamic|cinn) ;; *) exit 2 ;; esac
 case "$TASK" in train|infer|all) ;; *) exit 2 ;; esac
 PYTHON_BIN=${PYTHON_BIN:-python}
 export CUDA_VISIBLE_DEVICES=${GPU_ID:-0}
-"$PYTHON_BIN" "$here/verify_assets.py" "$CHECKPOINT_DIR"
+"$PYTHON_BIN" "$here/verify_assets.py" "$CHECKPOINT_DIR" --resource-dir "$CINN_RESOURCE_DIR" --config "$MODEL_CONFIG"
 output_root=${RESULTS_DIR:-$here/results}
 mkdir -p "$output_root"
 run_task() {
     local task=$1
     local output="$output_root/$MODE-$task"
     [[ ! -e "$output" ]] || { echo "Refusing to overwrite $output" >&2; exit 3; }
-    local args=(--mode "$MODE" --real --adapt --config "$MODEL_CONFIG" --output "$output")
+    local args=(--mode "$MODE" --real --adapt --config "$MODEL_CONFIG" --resource-dir "$CINN_RESOURCE_DIR" --output "$output")
     if [[ "${FREEZE_LARGE_EMBEDDINGS:-1}" = 1 ]]; then
         args+=(--freeze-large-embeddings)
     fi
