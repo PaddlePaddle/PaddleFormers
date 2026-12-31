@@ -18,6 +18,7 @@ import copy
 import inspect
 from typing import Optional, Tuple, Union
 
+import numpy as np
 import paddle
 import paddle.distributed as dist
 import paddle.nn.functional as F
@@ -123,6 +124,23 @@ def get_unfinished_flag(
     return unfinished_flag
 
 
+def _flatten_eos_token_ids(eos_token_id: Union[None, int, list[int], list[list[int]]]) -> list[int]:
+    """Flatten ``eos_token_id`` into a flat list of token ids.
+
+    ``eos_token_id`` accepts the same forms as :func:`get_unfinished_flag`: a single id, a list of ids
+    (e.g. ``generation_config.json`` of Qwen2.5 / Llama-3 instruct models) or a list of lists of ids.
+    A sequence is treated as finished when its last token is any of the returned ids.
+    """
+    if eos_token_id is None:
+        return []
+    if isinstance(eos_token_id, (int, np.integer)):
+        return [int(eos_token_id)]
+    eos_token_ids = []
+    for item in eos_token_id:
+        eos_token_ids.extend(_flatten_eos_token_ids(item))
+    return eos_token_ids
+
+
 class BeamHypotheses:
     def __init__(self, num_beams, length_penalty, early_stopping):
         """
@@ -140,13 +158,17 @@ class BeamHypotheses:
         """
         return len(self.beams)
 
-    def add(self, hyp, sum_logprobs, origin_len=0):
+    def add(self, hyp, sum_logprobs, origin_len=0, eos_token_id=None):
         """
         Add a new hypothesis to the list.
+
+        `eos_token_id` is the end-of-sequence token that finished `hyp` (it is not part of `hyp`). It is
+        recorded so that `BeamSearchScorer.finalize` can append the token that was actually generated when
+        several end-of-sequence tokens are configured.
         """
         score = sum_logprobs / (((hyp.shape[-1] - origin_len + 5) / 6) ** self.length_penalty)
         if len(self) < self.num_beams or score > self.worst_score:
-            self.beams.append((score, hyp))
+            self.beams.append((score, hyp) if eos_token_id is None else (score, hyp, eos_token_id))
             if len(self) > self.num_beams:
                 sorted_next_scores = sorted([(s, idx) for idx, (s, _) in enumerate(self.beams)])
                 del self.beams[sorted_next_scores[0][1]]
@@ -231,6 +253,7 @@ class BeamSearchScorer(object):
         next_beam_scores = paddle.zeros([batch_size, self.group_size], dtype=next_scores.dtype)
         next_beam_tokens = paddle.zeros([batch_size, self.group_size], dtype=next_tokens.dtype)
         next_beam_indices = paddle.zeros([batch_size, self.group_size], dtype=next_indices.dtype)
+        eos_token_ids = _flatten_eos_token_ids(eos_token_id)
 
         for batch_idx, beam_hyp in enumerate(self._beam_hyps):
             if self._done[batch_idx] == 1:
@@ -253,13 +276,18 @@ class BeamSearchScorer(object):
             ):
                 batch_beam_idx = batch_idx * self.group_size + next_index
                 # add to generated hypotheses if end of sentence
-                if (eos_token_id is not None) and (next_token.item() == eos_token_id):
+                if next_token.item() in eos_token_ids:
                     # If beam_token does not belong to top num_beams tokens,
                     # it should not be added
                     is_beam_token_worse_than_top_num_beams = beam_token_rank >= self.group_size
                     if is_beam_token_worse_than_top_num_beams:
                         continue
-                    beam_hyp.add(input_ids[batch_beam_idx.item()].clone(), next_score.item(), origin_len)
+                    beam_hyp.add(
+                        input_ids[batch_beam_idx.item()].clone(),
+                        next_score.item(),
+                        origin_len,
+                        eos_token_id=next_token.item(),
+                    )
 
                 else:
                     # add next predicted token since it is not eos_token
@@ -322,9 +350,10 @@ class BeamSearchScorer(object):
         for i, beam_hyp in enumerate(self._beam_hyps):
             sorted_hyps = sorted(beam_hyp.beams, key=lambda x: x[0])
             for j in range(self.num_beam_hyps_to_keep):
-                best_score, best_hyp = sorted_hyps.pop()
+                best_entry = sorted_hyps.pop()
+                best_score, best_hyp = best_entry[0], best_entry[1]
                 sent_lengths[self.num_beam_hyps_to_keep * i + j] = len(best_hyp)
-                best.append([best_hyp, best_score])
+                best.append([best_hyp, best_score, best_entry[2] if len(best_entry) > 2 else None])
 
         # prepare for adding eos
         sent_max_len = min(sent_lengths.max().item() + 1, self.max_length)
@@ -336,11 +365,15 @@ class BeamSearchScorer(object):
         decoded_score = paddle.zeros([batch_size * self.num_beam_hyps_to_keep, 1])
 
         # fill with hypotheses and eos_token_id if the latter fits in
-        for i, (hypo, score) in enumerate(best):
+        eos_token_ids = _flatten_eos_token_ids(eos_token_id)
+        for i, (hypo, score, finished_eos_token_id) in enumerate(best):
             decoded[i, : sent_lengths[i].item()] = hypo.cpu().numpy()
             decoded_score[i] = score
-            if sent_lengths[i] < self.max_length:
-                decoded[i, sent_lengths[i].item()] = eos_token_id
+            if sent_lengths[i] < self.max_length and len(eos_token_ids) > 0:
+                # use the eos token that ended this hypothesis, if any
+                decoded[i, sent_lengths[i].item()] = (
+                    finished_eos_token_id if finished_eos_token_id is not None else eos_token_ids[0]
+                )
         return decoded, decoded_score
 
 
